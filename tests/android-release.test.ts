@@ -5,6 +5,38 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
 
+test('release URLs override local development values and require a public HTTPS share origin', async () => {
+  const builder = await import('../scripts/build-android-artifact.mjs');
+  const environment = {
+    WEAVE_ARTIFACT_BACKEND_URL: 'https://api.weave.example.com/api',
+    WEAVE_ARTIFACT_WEB_URL: 'https://weave.example.com/',
+    EXPO_PUBLIC_BACKEND_URL: 'http://localhost:5001/api',
+    EXPO_PUBLIC_WEB_URL: 'http://localhost:8081',
+  };
+  assert.deepEqual(builder.artifactPublicUrls(environment), {
+    EXPO_PUBLIC_BACKEND_URL: 'https://api.weave.example.com/api',
+    EXPO_PUBLIC_WEB_URL: 'https://weave.example.com',
+  });
+  for (const invalid of [undefined, 'http://localhost:8081', 'https://127.0.0.1',
+    'https://192.168.1.3', 'https://your-web-frontend.example', 'http://weave.example.com',
+    'https://weave.example.com/api', 'https://weave.example.com/?from=app']) {
+    assert.throws(() => builder.artifactPublicUrls({ ...environment, WEAVE_ARTIFACT_WEB_URL: invalid }), /web URL/i);
+  }
+});
+
+test('release bundle verification requires both selected public URLs', async () => {
+  const builder = await import('../scripts/build-android-artifact.mjs');
+  const urls = builder.artifactPublicUrls({
+    WEAVE_ARTIFACT_BACKEND_URL: 'https://api.weave.example.com/api',
+    WEAVE_ARTIFACT_WEB_URL: 'https://weave.example.com',
+  });
+  builder.verifyBundlePublicUrls(Buffer.from(Object.values(urls).join('\0')), urls);
+  assert.throws(() => builder.verifyBundlePublicUrls(Buffer.from(`${urls.EXPO_PUBLIC_BACKEND_URL}\0http://localhost:8081`), urls), /web URL/i);
+  // Expo Router and React Native include this SDK default even in release
+  // bundles; configured app origins are validated independently above.
+  builder.verifyBundlePublicUrls(Buffer.from(`${Object.values(urls).join('\0')}\0http://localhost:8081/`), urls);
+});
+
 test('release signing requires complete external credentials and rejects a debug or checkout key', async t => {
   const builder = await import('../scripts/build-android-artifact.mjs');
   const dir = mkdtempSync(join(tmpdir(), 'weave-release-test-'));

@@ -49,6 +49,9 @@ Environment:
   WEAVE_ARTIFACT_BACKEND_URL
               Optional HTTPS API base URL ending in /api. The build defaults to
               ${DEFAULT_BACKEND_URL} and always overrides EXPO_PUBLIC_BACKEND_URL.
+  WEAVE_ARTIFACT_WEB_URL
+              Required public HTTPS website origin for repository share links.
+              Always overrides EXPO_PUBLIC_WEB_URL, including local .env values.
   WEAVE_ARTIFACT_JAVA_HOME
               Optional JDK 17 home. The script otherwise checks JAVA_HOME and
               common Homebrew/macOS JDK 17 locations.
@@ -145,6 +148,42 @@ export function validatedBackendUrl(value) {
   }
 
   return parsed.toString().replace(/\/$/, '');
+}
+
+export function artifactPublicUrls(environment = process.env) {
+  let webUrl;
+  try {
+    webUrl = new URL(environment.WEAVE_ARTIFACT_WEB_URL?.trim() ?? '');
+  } catch {
+    throw new Error('Artifact web URL is required: set WEAVE_ARTIFACT_WEB_URL to the public HTTPS website origin.');
+  }
+  if (webUrl.protocol !== 'https:' || isPrivateArtifactHostname(webUrl.hostname)
+    || webUrl.hostname.endsWith('.example') || webUrl.username || webUrl.password
+    || webUrl.pathname !== '/' || webUrl.search || webUrl.hash) {
+    throw new Error('Artifact web URL must be a public HTTPS origin without a path, credentials, query or fragment.');
+  }
+  return {
+    EXPO_PUBLIC_BACKEND_URL: validatedBackendUrl(environment.WEAVE_ARTIFACT_BACKEND_URL ?? DEFAULT_BACKEND_URL),
+    EXPO_PUBLIC_WEB_URL: webUrl.origin,
+  };
+}
+
+export function verifyBundlePublicUrls(bundleBytes, publicUrls) {
+  for (const [name, value] of Object.entries(publicUrls)) {
+    if (!bundleBytes.includes(Buffer.from(value, 'utf8'))) {
+      throw new Error(`Release bundle verification failed: ${name === 'EXPO_PUBLIC_WEB_URL' ? 'web URL' : 'backend URL'} ${value} is not embedded.`);
+    }
+  }
+  for (const forbiddenValue of [
+    'http://MISSING_CONFIG',
+    'http://localhost:3000',
+    'https://localhost:3000',
+    'http://127.0.0.1:3000',
+  ]) {
+    if (bundleBytes.includes(Buffer.from(forbiddenValue, 'utf8'))) {
+      throw new Error(`Release bundle verification failed: ${forbiddenValue} is embedded.`);
+    }
+  }
 }
 
 export function validatedAndroidArchitectures(value) {
@@ -294,9 +333,8 @@ async function main() {
   else if (process.env.WEAVE_ANDROID_SIGNING_ENV) throw new Error('The configured release-signing environment file is missing.');
   const signing = validatedSigningEnvironment();
 
-  const backendUrl = validatedBackendUrl(
-    process.env.WEAVE_ARTIFACT_BACKEND_URL ?? DEFAULT_BACKEND_URL,
-  );
+  const publicUrls = artifactPublicUrls();
+  const backendUrl = publicUrls.EXPO_PUBLIC_BACKEND_URL;
   const androidArchitectures = validatedAndroidArchitectures(
     process.env.WEAVE_ARTIFACT_ANDROID_ARCHITECTURES ?? DEFAULT_ANDROID_ARCHITECTURES,
   );
@@ -309,7 +347,7 @@ async function main() {
     ...process.env,
     WEAVE_ANDROID_KEYSTORE: signing.keystorePath,
     WEAVE_ANDROID_CERT_SHA256: signing.certificateSha256,
-    EXPO_PUBLIC_BACKEND_URL: backendUrl,
+    ...publicUrls,
     JAVA_HOME: javaHome,
     NODE_ENV: 'production',
     PATH: `${path.join(javaHome, 'bin')}${path.delimiter}${process.env.PATH ?? ''}`,
@@ -318,6 +356,7 @@ async function main() {
   };
 
   console.log(`Building signed release APK against ${backendUrl}`);
+  console.log(`Using public share origin: ${publicUrls.EXPO_PUBLIC_WEB_URL}`);
   console.log(`Using JDK 17 from ${javaHome}`);
   console.log(`Building Android ABI(s): ${androidArchitectures}`);
 
@@ -383,19 +422,7 @@ async function main() {
     throw new Error(`Gradle succeeded but the release bundle was not found at ${releaseBundle}.`);
   }
   const bundleBytes = readFileSync(releaseBundle);
-  if (!bundleBytes.includes(Buffer.from(backendUrl, 'utf8'))) {
-    throw new Error(`Release bundle verification failed: ${backendUrl} is not embedded.`);
-  }
-  for (const forbiddenValue of [
-    'http://MISSING_CONFIG',
-    'http://localhost:3000',
-    'https://localhost:3000',
-    'http://127.0.0.1:3000',
-  ]) {
-    if (bundleBytes.includes(Buffer.from(forbiddenValue, 'utf8'))) {
-      throw new Error(`Release bundle verification failed: ${forbiddenValue} is embedded.`);
-    }
-  }
+  verifyBundlePublicUrls(bundleBytes, publicUrls);
 
   const gradleOutput = path.join(
     REPOSITORY_ROOT,
@@ -433,6 +460,7 @@ async function main() {
   const digest = await sha256File(artifactPath);
   console.log(`\nArtifact: ${path.relative(REPOSITORY_ROOT, artifactPath)}`);
   console.log(`Verified backend: ${backendUrl}`);
+  console.log(`Verified share origin: ${publicUrls.EXPO_PUBLIC_WEB_URL}`);
   console.log(`Verified package: ${metadata.packageName} (${metadata.versionCode})`);
   console.log(`Signing certificate SHA-256: ${metadata.certificateSha256}`);
   console.log(`SHA-256: ${digest}`);
