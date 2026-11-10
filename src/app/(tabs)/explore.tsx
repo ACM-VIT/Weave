@@ -172,7 +172,7 @@ export default function ExploreScreen() {
         numColumns: 2,
         masonry: true,
         onCommitLayoutEffect: restorePosition,
-        optimizeItemArrangement: false,
+        optimizeItemArrangement: searching,
         getItemType: (item: SearchItem) => item.type,
         showsVerticalScrollIndicator: false,
       } : {

@@ -1,0 +1,140 @@
+diff --git a/node_modules/@shopify/flash-list/dist/recyclerview/layout-managers/MasonryLayoutManager.js b/node_modules/@shopify/flash-list/dist/recyclerview/layout-managers/MasonryLayoutManager.js
+index 181cf69..8533c0a 100644
+--- a/node_modules/@shopify/flash-list/dist/recyclerview/layout-managers/MasonryLayoutManager.js
++++ b/node_modules/@shopify/flash-list/dist/recyclerview/layout-managers/MasonryLayoutManager.js
+@@ -2,6 +2,7 @@
+ Object.defineProperty(exports, "__esModule", { value: true });
+ exports.RVMasonryLayoutManagerImpl = void 0;
+ var tslib_1 = require("tslib");
++var ConsecutiveNumbers_1 = require("../helpers/ConsecutiveNumbers");
+ var LayoutManager_1 = require("./LayoutManager");
+ /**
+  * MasonryLayoutManager implementation that arranges items in a masonry/pinterest-style layout.
+@@ -22,6 +23,44 @@ var RVMasonryLayoutManagerImpl = /** @class */ (function (_super) {
+         _this.columnHeights = (_a = _this.columnHeights) !== null && _a !== void 0 ? _a : Array(_this.maxColumns).fill(0);
+         return _this;
+     }
++    // Each column is sorted by both top and bottom; the global masonry array is not.
++    RVMasonryLayoutManagerImpl.prototype.getVisibleLayouts = function (start, end) {
++        if (!this.layouts.length || this.boundedSize <= 0) return ConsecutiveNumbers_1.ConsecutiveNumbers.EMPTY;
++        var columns = this.visibleLayoutColumns;
++        if (!columns || this.visibleLayoutCount !== this.layouts.length) {
++            columns = Array.from({ length: this.maxColumns }, function () { return []; });
++            var columnWidth = this.boundedSize / this.maxColumns;
++            for (var index = 0; index < this.layouts.length; index++) {
++                var layout = this.layouts[index];
++                var firstColumn = Math.round(layout.x / columnWidth);
++                var span = Math.max(1, Math.round(layout.width / columnWidth));
++                for (var column = firstColumn; column < Math.min(this.maxColumns, firstColumn + span); column++) columns[column].push(index);
++            }
++            this.visibleLayoutColumns = columns;
++            this.visibleLayoutCount = this.layouts.length;
++        }
++        var first = Infinity, last = -1;
++        for (var column = 0; column < columns.length; column++) {
++            var indices = columns[column], low = 0, high = indices.length;
++            while (low < high) {
++                var mid = (low + high) >>> 1, layout = this.layouts[indices[mid]];
++                if (layout.y + layout.height <= start) low = mid + 1;
++                else high = mid;
++            }
++            var firstInColumn = low;
++            high = indices.length;
++            while (low < high) {
++                var mid = (low + high) >>> 1;
++                if (this.layouts[indices[mid]].y < end) low = mid + 1;
++                else high = mid;
++            }
++            if (firstInColumn < low) {
++                first = Math.min(first, indices[firstInColumn]);
++                last = Math.max(last, indices[low - 1]);
++            }
++        }
++        return last < 0 ? ConsecutiveNumbers_1.ConsecutiveNumbers.EMPTY : new ConsecutiveNumbers_1.ConsecutiveNumbers(first, last);
++    };
+     /**
+      * Updates layout parameters and triggers recomputation if necessary.
+      * @param params New layout parameters
+@@ -117,6 +156,7 @@ var RVMasonryLayoutManagerImpl = /** @class */ (function (_super) {
+      * @param endIndex Ending index of items to recompute
+      */
+     RVMasonryLayoutManagerImpl.prototype.recomputeLayouts = function (startIndex, endIndex) {
++        this.visibleLayoutColumns = undefined;
+         // Reset column heights if starting from the beginning
+         if (startIndex === 0) {
+             this.columnHeights = Array(this.maxColumns).fill(0);
+diff --git a/node_modules/@shopify/flash-list/src/recyclerview/layout-managers/MasonryLayoutManager.ts b/node_modules/@shopify/flash-list/src/recyclerview/layout-managers/MasonryLayoutManager.ts
+index c0b41b6..04fccad 100644
+--- a/node_modules/@shopify/flash-list/src/recyclerview/layout-managers/MasonryLayoutManager.ts
++++ b/node_modules/@shopify/flash-list/src/recyclerview/layout-managers/MasonryLayoutManager.ts
+@@ -1,3 +1,4 @@
++import { ConsecutiveNumbers } from "../helpers/ConsecutiveNumbers";
+ import {
+   LayoutParams,
+   RVDimension,
+@@ -18,6 +19,8 @@ export class RVMasonryLayoutManagerImpl extends RVLayoutManager {
+   private columnHeights: number[];
+   /** Current column index for sequential placement */
+   private currentColumn = 0;
++  private visibleLayoutColumns?: number[][];
++  private visibleLayoutCount?: number;
+ 
+   /** If there's a span change for masonry layout, we need to recompute all the widths */
+   private fullRelayoutRequired = false;
+@@ -29,6 +32,48 @@ export class RVMasonryLayoutManagerImpl extends RVLayoutManager {
+     this.columnHeights = this.columnHeights ?? Array(this.maxColumns).fill(0);
+   }
+ 
++  /** Index each column independently: mixed-height masonry is not globally sorted. */
++  getVisibleLayouts(start: number, end: number): ConsecutiveNumbers {
++    if (!this.layouts.length || this.boundedSize <= 0) return ConsecutiveNumbers.EMPTY;
++    let columns = this.visibleLayoutColumns;
++    if (!columns || this.visibleLayoutCount !== this.layouts.length) {
++      columns = Array.from({ length: this.maxColumns }, () => [] as number[]);
++      const columnWidth = this.boundedSize / this.maxColumns;
++      this.layouts.forEach((layout, index) => {
++        const first = Math.round(layout.x / columnWidth);
++        const span = Math.max(1, Math.round(layout.width / columnWidth));
++        for (let column = first; column < Math.min(this.maxColumns, first + span); column++) {
++          columns![column].push(index);
++        }
++      });
++      this.visibleLayoutColumns = columns;
++      this.visibleLayoutCount = this.layouts.length;
++    }
++    let first = Infinity;
++    let last = -1;
++    for (const indices of columns) {
++      let low = 0, high = indices.length;
++      while (low < high) {
++        const mid = (low + high) >>> 1;
++        const layout = this.layouts[indices[mid]];
++        if (layout.y + layout.height <= start) low = mid + 1;
++        else high = mid;
++      }
++      const firstInColumn = low;
++      high = indices.length;
++      while (low < high) {
++        const mid = (low + high) >>> 1;
++        if (this.layouts[indices[mid]].y < end) low = mid + 1;
++        else high = mid;
++      }
++      if (firstInColumn < low) {
++        first = Math.min(first, indices[firstInColumn]);
++        last = Math.max(last, indices[low - 1]);
++      }
++    }
++    return last < 0 ? ConsecutiveNumbers.EMPTY : new ConsecutiveNumbers(first, last);
++  }
++
+   /**
+    * Updates layout parameters and triggers recomputation if necessary.
+    * @param params New layout parameters
+@@ -125,6 +170,7 @@ export class RVMasonryLayoutManagerImpl extends RVLayoutManager {
+    * @param endIndex Ending index of items to recompute
+    */
+   recomputeLayouts(startIndex: number, endIndex: number): void {
++    this.visibleLayoutColumns = undefined;
+     // Reset column heights if starting from the beginning
+     if (startIndex === 0) {
+       this.columnHeights = Array(this.maxColumns).fill(0);

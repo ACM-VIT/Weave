@@ -57,6 +57,7 @@
     "eslint": "^9.39.5",
     "eslint-config-expo": "~57.0.2",
     "expo-doctor": "^1.21.5",
+    "patch-package": "8.0.1",
     "react-native-svg-transformer": "^1.5.3",
     "react-test-renderer": "19.2.3",
     "tailwindcss": "^3.4.19",
@@ -74,7 +75,8 @@
     "test": "tsx --test --test-concurrency=4 tests/**/*.test.ts",
     "doctor": "expo-doctor",
     "export:all": "expo export --platform all",
-    "build:android:artifact": "node ./scripts/build-android-artifact.mjs"
+    "build:android:artifact": "node ./scripts/build-android-artifact.mjs",
+    "postinstall": "patch-package --error-on-fail"
   },
   "private": true,
   "allowScripts": {

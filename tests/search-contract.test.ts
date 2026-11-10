@@ -416,6 +416,7 @@ function exploreNavigation() {
     get paginationReads(){return paginationReads;},
     get refreshReads(){return refreshReads;},
     get searchKey(){return currentSearchKey;},
+    get listProps(){return root.root.findByType('ResultList').props;},
     async retry(label:string){await React.act(()=>{const button=root.root.findAllByType('Pressable').find(node=>node.findAllByType('Text').some(text=>text.props.children===label));assert.ok(button,'retained results expose recovery');button.props.onPress();});},
     get bottomPadding(){return root.root.findByType('ResultList').props.contentContainerStyle.paddingBottom;},
     get footerLabels(){return root.root.findAllByType('Text').map(node=>node.props.children);},
@@ -434,6 +435,50 @@ function exploreNavigation() {
     async close(){await React.act(()=>root.unmount());globalThis.requestAnimationFrame=originalFrame;globalThis.cancelAnimationFrame=originalCancel;},
   };
 }
+
+test('mixed search cards pack into either column without holes and remain visible through paging',async()=>{
+  const {loadSource}=await import('./support/startup-harness');
+  const base='node_modules/@shopify/flash-list/dist/recyclerview/';
+  const measurement=loadSource(base+'utils/measureLayout.js',{'react-native':{PixelRatio:{getPixelSizeForLayoutSize:(n:number)=>n,roundToNearestPixel:(n:number)=>n}}});
+  const layoutBase=loadSource(base+'layout-managers/LayoutManager.js',{'../utils/measureLayout':measurement});
+  const {RVMasonryLayoutManagerImpl}=loadSource(base+'layout-managers/MasonryLayoutManager.js',{'./LayoutManager':layoutBase});
+  const SourceMasonry=loadSource('node_modules/@shopify/flash-list/src/recyclerview/layout-managers/MasonryLayoutManager.ts',{
+    './LayoutManager':layoutBase,'../helpers/ConsecutiveNumbers':loadSource(base+'helpers/ConsecutiveNumbers.js',{}),
+  }).RVMasonryLayoutManagerImpl;
+  const {RVGridLayoutManagerImpl}=loadSource(base+'layout-managers/GridLayoutManager.js',{'./LayoutManager':layoutBase});
+  const app=exploreNavigation();await app.mount();
+  try{
+    await app.type('re');
+    const props=app.listProps;
+    for(const Masonry of [RVMasonryLayoutManagerImpl,SourceMasonry]){
+      const Manager=props.masonry?Masonry:RVGridLayoutManagerImpl;
+      const manager=new Manager({windowSize:{width:400,height:500},horizontal:false,
+        maxColumns:props.numColumns,optimizeItemArrangement:props.optimizeItemArrangement,
+        overrideItemLayout(){},getItemType:()=> 'card'});
+      const heights=[210,90,210,90,210,90,210,90,210,90,210,90];
+      for(const [count,resized] of [[6,false],[heights.length,false],[heights.length,true]] as const){
+        manager.modifyLayout([],count);
+        manager.modifyLayout(heights.slice(0,count).map((height,index)=>({index,dimensions:{width:200,height:height+(resized && index===0?100:0)}})),count);
+        manager.recomputeLayouts(0,count-1);
+        const columnBottoms=[0,0];
+        for(let index=0;index<count;index++){
+          const layout=manager.getLayout(index),column=Math.round(layout.x/200);
+          assert.equal(layout.y,Math.min(...columnBottoms),'each result must fill the shortest column, regardless of its type');
+          assert.equal(layout.y,columnBottoms[column],'cards stack without unused row height');
+          columnBottoms[column]=layout.y+layout.height;
+        }
+        assert.ok([0,2,4].some(index=>manager.getLayout(index).x!==0),'repository cards must not be assigned one dedicated column');
+        for(let offset=0;offset<manager.getLayoutSize().height;offset+=100){
+          const visible=manager.getVisibleLayouts(offset,offset+400);
+          for(let index=0;index<count;index++){
+            const layout=manager.getLayout(index);
+            if(layout.y+layout.height>offset && layout.y<offset+400)assert.ok(visible.includes(index),`visible card ${index} was dropped at scroll offset ${offset}`);
+          }
+        }
+      }
+    }
+  }finally{await app.close();}
+});
 
 test('Explore automatically pages near the end without a Load more button or duplicate requests',async()=>{
   const app=exploreNavigation();await app.mount();

@@ -17,7 +17,7 @@
       }
     },
     "android": {
-      "versionCode": 9,
+      "versionCode": 10,
       "predictiveBackGestureEnabled": false,
       "package": "com.weave.app",
       "blockedPermissions": [
