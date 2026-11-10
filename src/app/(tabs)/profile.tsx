@@ -13,6 +13,7 @@ import { apiV2 } from "@/api/client"
 import { useProfileSections } from "@/hooks/useProfileSections"
 import { ProfileHeader } from "@/components/profile/ProfileHeader"
 import { ProfileContentLists } from "@/components/profile/ProfileContentLists"
+import { CreateListPopup } from '@/components/profile/CreateListPopup'
 import { ConnectionSheet, type ProfileStatType } from "@/components/connection-sheet"
 import { useAuth } from "@/store/AuthContext"
 import { getStorageItem } from "@/utils/storage"
@@ -42,6 +43,7 @@ export default function ProfileScreen() {
   const isCompact = height < 750 || width < 360
   const reducedMotion = useReducedMotion()
   const [editVisible, setEditVisible] = useState(false)
+  const [createListOwner, setCreateListOwner] = useState<string | null>(null)
   const [photoVisible, setPhotoVisible] = useState(false)
   const [githubPreferencesVisible, setGithubPreferencesVisible] = useState(false)
   const [logoutVisible, setLogoutVisible] = useState(false)
@@ -160,13 +162,17 @@ export default function ProfileScreen() {
       <ProfileContentLists
         viewer={user?.user_id} header={header} compact={isCompact}
         horizontalPadding={horizontalPadding} maxWidth={isTablet ? 760 : 600}
-        paddingTop={Math.max(insets.top, 20) + (isTablet ? 28 : 16)}
+        paddingTop={Math.max(insets.top, 20) + (isTablet ? 40 : 28)}
         paddingBottom={Math.max(insets.bottom, 20) + (isTablet ? 28 : 16)}
         collections={sections.collections} pinned={pinnedRepositoriesQuery}
         section={activeSection}
+        onCreateList={() => { if (user?.user_id) setCreateListOwner(user.user_id) }}
         openRepository={repository => router.push(repositoryHref(repository.id))}
         openList={params => router.push(boardHref(params))}
       />
+
+      {user && createListOwner === user.user_id ? <CreateListPopup key={user.user_id} owner={user.user_id}
+        onClose={() => setCreateListOwner(null)} /> : null}
 
       {photoVisible && user ? <ProfilePhotoEditor key={user.user_id} owner={user.user_id} onClose={() => setPhotoVisible(false)} /> : null}
 

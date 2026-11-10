@@ -47,12 +47,12 @@ function profileLists() {
 }
 
 test('own profile repository and List sections render separately and pinned cards open their canonical repo',async()=>{
-  const Lists=profileLists();const opened:string[]=[];
+  const Lists=profileLists();const opened:string[]=[];let creates=0;
   const id='00000000-0000-4000-8000-000000000001';
   const props={viewer:'viewer',header:React.createElement('View'),compact:true,horizontalPadding:20,maxWidth:600,paddingTop:20,paddingBottom:20,
     collections:{data:[mapCollectionList({collection_id:'one',name:'My List',repo_count:2})],isPending:false,isError:false,refetch(){}},
     pinned:{data:[{key:'pinned',repositoryId:id,name:'repo',owner:'owner',description:'Pinned repo',primaryLanguage:null,url:'https://github.com/owner/repo',pinnedAt:'2026-10-29T00:00:00Z'}],isPending:false,isError:false,refetch(){}},
-    openList(){},openRepository:(repo:any)=>opened.push(repo.id)};
+    openList(){},openRepository:(repo:any)=>opened.push(repo.id),onCreateList:()=>{creates++;}};
   let root!:ReturnType<typeof create>;
   await act(async()=>{root=create(React.createElement(Lists,{...props,section:'Repositories'}));});
   try {
@@ -63,7 +63,52 @@ test('own profile repository and List sections render separately and pinned card
     assert.equal(root.root.findAllByType('RepoCard').length,0);
     assert.equal(root.root.findAllByProps({testID:'profile-list-collection:one'}).length,1);
     assert.equal(root.root.findAllByProps({testID:'profile-list-pinned'}).length,0,'Pinned is no longer mixed into Lists as a folder');
+    await act(async()=>root.root.findByProps({accessibilityLabel:'Create a list'}).props.onPress());
+    assert.equal(creates,1,'populated Lists retain a create action');
+    await act(async()=>root.update(React.createElement(Lists,{...props,section:'Lists',collections:{...props.collections,data:[]}})));
+    const createActions=root.root.findAllByProps({accessibilityLabel:'Create a list'});
+    assert.equal(createActions.length,1,'the empty folder icon creates a list without duplicating the header action');
+    await act(async()=>createActions[0].props.onPress());assert.equal(creates,2);
   }finally{await act(async()=>root.unmount());}
+});
+
+test('profile list creation handles failure, prevents duplicate submits and updates the owner cache', async t => {
+  const {loadSource} = await import('./support/startup-harness');
+  const {SessionLifecycle} = await import('../src/api/session-lifecycle');
+  const lifecycle=new SessionLifecycle(),client=new QueryClient({defaultOptions:{queries:{retry:false,gcTime:Infinity}}});
+  const requests:any[]=[];let resolve!: (list:unknown)=>void,reject!: (error:Error)=>void,closed=0;
+  const {CreateListPopup}=loadSource('src/components/profile/CreateListPopup.tsx',{
+    'react-native':{ActivityIndicator:'ActivityIndicator',Modal:'Modal',Pressable:'Pressable',ScrollView:'ScrollView',Text:'Text',TextInput:'TextInput',View:'View'},
+    'lucide-react-native':{FolderPlus:'FolderPlus',X:'X'},
+    '@/api/lists':{createRepositoryList:(input:any,token:string)=>{requests.push({input,token});return new Promise((yes,no)=>{resolve=yes;reject=no;});}},
+    '@/api/session-lifecycle':{authSessionLifecycle:lifecycle},
+    '@/api/profile-section-queries':await import('../src/api/profile-section-queries'),
+    '@/utils/storage':{getStorageItem:async()=> 'viewer-token'},
+    '@/components/keyboard/keyboard-layout':{KeyboardSurface:'KeyboardSurface'},
+    '@/hooks/use-modal-scroll-lock':{useModalScrollLock(){}},
+  });
+  let root!:ReturnType<typeof create>;
+  await act(async()=>{root=create(React.createElement(QueryClientProvider,{client},React.createElement(CreateListPopup,{owner:'viewer',onClose:()=>{closed++;}})));});
+  t.after(async()=>{await act(async()=>root.unmount());client.clear();});
+  const button=()=>root.root.findByProps({accessibilityLabel:'Create list'});
+  assert.equal(button().props.disabled,true);
+  await act(async()=>root.root.findByType('TextInput').props.onChangeText('  My projects  '));
+  await act(async()=>{button().props.onPress();button().props.onPress();});
+  assert.deepEqual(requests,[{input:{name:'My projects'},token:'viewer-token'}]);
+  await act(async()=>reject(new Error('Connection interrupted')));
+  assert.equal(root.root.findByProps({accessibilityRole:'alert'}).props.children,'Connection interrupted');
+  assert.equal(closed,0);
+  await act(async()=>button().props.onPress());
+  const list=mapCollectionList({collection_id:'created',name:'My projects',repo_count:0});
+  await act(async()=>resolve(list));
+  assert.equal(closed,1);
+  assert.deepEqual(client.getQueryData(['profile-content','viewer','collections']),[list]);
+  assert.equal(client.getQueryData(['profile-content','other','collections']),undefined);
+  await act(async()=>button().props.onPress());
+  await lifecycle.runTransition(async()=>{});
+  await act(async()=>resolve({...list,id:'late'}));
+  assert.equal(closed,1,'a previous account response cannot close the current UI');
+  assert.deepEqual(client.getQueryData(['profile-content','viewer','collections']),[list],'late results cannot repopulate retired caches');
 });
 
 test('rendered Lists keep ready content through pending, failed and retried independent sections', async () => {
