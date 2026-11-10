@@ -30,6 +30,7 @@ export function feed(ids: string[], reducedMotion = false, attribution?: { owner
   } });
   const requests: string[] = [];
   const events: any[] = [];
+  const navigations: unknown[] = [];
   const closeAnimations: ((result: { finished: boolean }) => void)[] = [];
   let loadComments: (cursor: string | null) => Promise<any> = async () => ({items:[],has_more:false,next_cursor:null});
   let postComment: () => Promise<any> = async () => { throw new Error('Unexpected post'); };
@@ -78,11 +79,15 @@ export function feed(ids: string[], reducedMotion = false, attribution?: { owner
     FlatList: (props: any) => {
       const [first, setFirst] = React.useState(0);
       moveSaveWindow = setFirst;
-      return props.numColumns === 2 ? React.createElement('FlatList', props,
+      if (props.numColumns === 2) return React.createElement('FlatList', props,
         props.ListHeaderComponent,
         props.data.length ? props.data.slice(first, first + props.initialNumToRender * props.numColumns).map((item: any, index: number) =>
           React.createElement(React.Fragment, {key: props.keyExtractor(item)}, props.renderItem({item, index:first+index}))) : props.ListEmptyComponent,
-      ) : React.createElement('FlatList', props);
+      );
+      return Array.isArray(props.data) && typeof props.renderItem === 'function'
+        ? React.createElement('FlatList', props, ...props.data.map((item: any, index: number) =>
+          React.createElement(React.Fragment, {key: props.keyExtractor?.(item, index) ?? index}, props.renderItem({item, index}))))
+        : React.createElement('FlatList', props);
     },
 
   };
@@ -98,6 +103,7 @@ export function feed(ids: string[], reducedMotion = false, attribution?: { owner
   }
   const mocks: Record<string, any> = {
     'react-native': native,
+    'expo-router': { router: { push: (href: unknown) => navigations.push(href) } },
     '@/api/session-lifecycle': { authSessionLifecycle },
     '@/api/client': {apiV2: async () => {throw new Error('Unexpected API call');}, apiV2Raw: async () => {throw new Error('Unexpected API call');}},
     './client': {apiV2: async () => {throw new Error('Unexpected API call');}, apiV2Raw: async () => {throw new Error('Unexpected API call');}},
@@ -189,7 +195,7 @@ export function feed(ids: string[], reducedMotion = false, attribution?: { owner
       onQueueActivity: (event: unknown) => events.push(event) })),
   );
   return {
-    requests, events, client,
+    requests, events, navigations, client,
     setPinStorageFailure(value: boolean) { pinStorageFailure = value; },
     async pins(owner = attribution?.ownerId ?? 'viewer') { return loadSource('src/services/pinnedRepositoryStorage.ts').loadPinnedRepositories(owner); },
     get saveListOrder() { return root.root.findAllByType('FlatList').find(node => node.props.numColumns === 2)!.props.data.map((list: any) => list.id); },

@@ -19,6 +19,7 @@ import {
   View,
 } from 'react-native';
 import { ArrowUp, MessageCircle, RotateCcw, X } from 'lucide-react-native';
+import { router, type Href } from 'expo-router';
 import { BlurView } from 'expo-blur';
 import { useInfiniteQuery, useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -152,6 +153,7 @@ export function CommentSheet({
   const reducedMotion = useReducedMotion();
   const insets = useSafeAreaInsets();
   const { user } = useAuth();
+  const viewerId = user?.user_id;
   const queryClient = useQueryClient();
   const queryKey = useMemo(() => ['comments', user?.user_id, repoId, 'keyset-v1'] as const, [user?.user_id, repoId]);
   const localKey = useMemo(() => ['comments-local', user?.user_id, repoId] as const, [user?.user_id, repoId]);
@@ -277,7 +279,7 @@ export function CommentSheet({
     ]).start();
   }, [height, isVisible, overlayOpacity, sheetTranslateY, reducedMotion]);
 
-  const closeAnimated = useCallback(() => {
+  const closeAnimated = useCallback((afterClose?: () => void) => {
     if (closingRef.current) return;
     closingRef.current = true;
     Keyboard.dismiss();
@@ -297,9 +299,33 @@ export function CommentSheet({
       }),
     ]).start(({ finished }) => {
       closingRef.current = false;
-      if (finished) onClose();
+      if (finished) {
+        onClose();
+        if (afterClose) requestAnimationFrame(() => afterClose());
+      }
     });
   }, [height, onClose, overlayOpacity, sheetTranslateY, reducedMotion]);
+
+  const openAuthorProfile = useCallback((comment: CommentRecord, author?: CommentAuthor) => {
+    const authorId = comment.user_id;
+    if (!viewerId || !authorId.trim() || authorId === viewerId) return;
+
+    const username = author?.username?.trim().replace(/^@/, '') || fallbackHandle(authorId).slice(1);
+    const displayName = author?.full_name?.trim();
+    const avatarUrl = author?.avatar_url?.trim();
+    const href = {
+      pathname: '/user/[username]',
+      params: {
+        username,
+        userId: authorId,
+        ...(displayName ? { displayName } : {}),
+        ...(avatarUrl ? { avatarUrl } : {}),
+        followStateKnown: 'false',
+      },
+    } as unknown as Href;
+
+    closeAnimated(() => router.push(href));
+  }, [closeAnimated, viewerId]);
 
   const createMutation = useMutation<CommentRecord, Error, CommentSubmission, OptimisticContext>({
     mutationFn: async ({ text, generation, repoId }) => {
@@ -415,14 +441,30 @@ export function CommentSheet({
       const displayName = author?.full_name?.trim()
         || author?.username?.replace(/^@/, '')
         || 'Weave user';
+      const canOpenProfile = Boolean(viewerId && item.user_id.trim() && item.user_id !== viewerId);
       return (
         <View style={styles.commentRow}>
           <CommentAvatar author={author} userId={item.user_id} />
           <View style={styles.commentContent}>
             <View style={styles.commentMeta}>
-              <Text numberOfLines={1} style={styles.handle}>
-                {displayName}
-              </Text>
+              {canOpenProfile ? (
+                <Pressable
+                  cssInterop={false}
+                  accessibilityLabel={`Open ${displayName}'s profile`}
+                  accessibilityRole="button"
+                  hitSlop={6}
+                  onPress={() => openAuthorProfile(item, author)}
+                  style={({ pressed }) => [styles.commentAuthorButton, pressed && styles.pressed]}
+                >
+                  <Text numberOfLines={1} style={[styles.handle, { maxWidth: '100%' }]}>
+                    {displayName}
+                  </Text>
+                </Pressable>
+              ) : (
+                <Text numberOfLines={1} style={styles.handle}>
+                  {displayName}
+                </Text>
+              )}
               <Text style={styles.timestamp}>{formatRelativeTime(item.created_at)}</Text>
             </View>
             <Text style={styles.commentBody}>{item.comment}</Text>
@@ -430,7 +472,7 @@ export function CommentSheet({
         </View>
       );
     },
-    [authorById],
+    [authorById, openAuthorProfile, viewerId],
   );
 
   const emptyState = (() => {
@@ -473,7 +515,7 @@ export function CommentSheet({
     <Modal
       animationType="none"
       navigationBarTranslucent
-      onRequestClose={closeAnimated}
+      onRequestClose={() => closeAnimated()}
       statusBarTranslucent
       transparent
       visible={isVisible}
@@ -483,7 +525,7 @@ export function CommentSheet({
           <BlurView intensity={12} tint="dark" style={StyleSheet.absoluteFill} />
           <Pressable
             accessibilityLabel="Close comments"
-            onPress={closeAnimated}
+            onPress={() => closeAnimated()}
             style={StyleSheet.absoluteFill}
           />
         </Animated.View>
@@ -516,7 +558,7 @@ export function CommentSheet({
                 accessibilityLabel="Close comments"
                 accessibilityRole="button"
                 hitSlop={14}
-                onPress={closeAnimated}
+                onPress={() => closeAnimated()}
                 style={({ pressed }) => [styles.closeButton, pressed && styles.pressed]}
               >
                 <X color="rgba(235,235,245,0.70)" size={12} strokeWidth={2.6} />
@@ -736,6 +778,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 7,
     marginBottom: 3,
+  },
+  commentAuthorButton: {
+    flexShrink: 1,
+    minWidth: 0,
+    maxWidth: '74%',
   },
   handle: {
     maxWidth: '74%',

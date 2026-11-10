@@ -89,3 +89,88 @@ test('comment footer restarts a rejected cursor while retaining loaded rows unti
     assert.deepEqual(app.loadedCommentIds,['fresh-one','fresh-two']);
   } finally {release();await app.unmount();}
 });
+
+test('comment author navigation waits for the sheet to close and uses the canonical user id', async () => {
+  const app = feed(['00000000-0000-4000-8000-000000000001']);
+  const peerId = '20000000-0000-4000-8000-000000000002';
+  const authorWithoutHandleId = '30000000-0000-4000-8000-000000000003';
+  const scheduledFrames: FrameRequestCallback[] = [];
+  const navigations = app.navigations;
+  const originalAnimationFrame = globalThis.requestAnimationFrame;
+  globalThis.requestAnimationFrame = callback => {
+    scheduledFrames.push(callback);
+    return scheduledFrames.length;
+  };
+  app.setCommentPages(async () => ({
+    items: [
+      {
+        comment_id: 'peer-comment', user_id: peerId,
+        repo_id: '00000000-0000-4000-8000-000000000001',
+        parent_comment_id: null, comment: 'A comment from another person', created_at: null,
+        author: { user_id: peerId, username: '@sample-author', full_name: 'Sample Author', avatar_url: null },
+      },
+      {
+        comment_id: 'unlisted-author-comment', user_id: authorWithoutHandleId,
+        repo_id: '00000000-0000-4000-8000-000000000001',
+        parent_comment_id: null, comment: 'A comment from an author without a handle', created_at: null,
+        author: { user_id: authorWithoutHandleId, username: null, full_name: null, avatar_url: null },
+      },
+      {
+        comment_id: 'own-comment', user_id: 'viewer',
+        repo_id: '00000000-0000-4000-8000-000000000001',
+        parent_comment_id: null, comment: 'My comment', created_at: null,
+        author: { user_id: 'viewer', username: 'viewer', full_name: 'Viewer Name', avatar_url: null },
+      },
+    ],
+    has_more: false,
+    next_cursor: null,
+  }));
+  try {
+    await app.mount();
+    await app.open(0, 'onCommentPress');
+    for (let attempt = 0; attempt < 50 && app.loadedCommentIds.length < 3; attempt++) {
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 1)); });
+    }
+    assert.deepEqual(app.loadedCommentIds, ['peer-comment', 'unlisted-author-comment', 'own-comment']);
+    assert.ok(app.messages.includes('Sample Author'), 'the display name remains the visible author label');
+    assert.ok(app.messages.includes('A comment from another person'), 'the comment body remains visible');
+    assert.ok(app.messages.includes('viewer'), 'the current user author label remains visible');
+    await assert.rejects(app.press("Open viewer's profile"), 'the viewer must not be routed as another author');
+
+    await app.press("Open Sample Author's profile");
+    assert.equal(app.pendingCloseAnimations, 1, 'opening a profile begins by dismissing the comments sheet');
+    assert.deepEqual(navigations, [], 'profile navigation waits for the close animation');
+
+    await app.finishClose();
+    assert.equal(app.failureModalVisible, false, 'the comments modal is removed before profile navigation');
+    assert.deepEqual(navigations, [], 'profile navigation waits for the dismissed modal frame');
+    scheduledFrames.splice(0).forEach(callback => callback(16));
+    assert.deepEqual(navigations, [{
+      pathname: '/user/[username]',
+      params: {
+        username: 'sample-author',
+        userId: peerId,
+        displayName: 'Sample Author',
+        followStateKnown: 'false',
+      },
+    }]);
+
+    navigations.length = 0;
+    await app.open(0, 'onCommentPress');
+    await app.press("Open Weave user's profile");
+    await app.finishClose();
+    assert.equal(app.failureModalVisible, false);
+    scheduledFrames.splice(0).forEach(callback => callback(32));
+    assert.deepEqual(navigations, [{
+      pathname: '/user/[username]',
+      params: {
+        username: 'user_300000',
+        userId: authorWithoutHandleId,
+        followStateKnown: 'false',
+      },
+    }], 'a missing handle must still route by the canonical comment author ID');
+  } finally {
+    globalThis.requestAnimationFrame = originalAnimationFrame;
+    await app.unmount();
+  }
+});
