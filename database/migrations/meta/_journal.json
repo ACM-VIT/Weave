@@ -455,6 +455,13 @@
       "when": 1795392000002,
       "tag": "0061_community_safety",
       "breakpoints": true
+    },
+    {
+      "idx": 65,
+      "version": "7",
+      "when": 1795392000003,
+      "tag": "0062_account_deletion",
+      "breakpoints": true
     }
   ]
 }

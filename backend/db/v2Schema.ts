@@ -74,6 +74,24 @@ export const authSessionFences = appSchema.table('auth_session_fences', {
   revokedAt: timestamp('revoked_at', { withTimezone: true }),
 });
 
+export const accountDeletions = appSchema.table('account_deletions', {
+  userId: uuid('user_id').primaryKey(),
+  requestId: uuid('request_id').notNull().unique().defaultRandom(),
+  requestedAt: timestamp('requested_at', { withTimezone: true }).notNull().defaultNow(),
+  status: text('status').notNull().default('pending'),
+  availableAt: timestamp('available_at', { withTimezone: true }).notNull().default(sql`now() + interval '2 minutes'`),
+  attempts: integer('attempts').notNull().default(0),
+  claimToken: uuid('claim_token'),
+  lastError: text('last_error'),
+  completedAt: timestamp('completed_at', { withTimezone: true }),
+}, table => [
+  index('account_deletions_ready').on(table.availableAt, table.userId).where(sql`${table.status}='pending'`),
+  check('account_deletions_status_check', sql`${table.status} IN ('pending','review','complete')`),
+  check('account_deletions_attempts_check', sql`${table.attempts} >= 0`),
+  check('account_deletions_last_error_check', sql`${table.lastError} IN ('retention','profile','storage','auth','verification')`),
+  check('deletion_receipt_state', sql`(${table.completedAt} IS NOT NULL) = (${table.status}='complete') AND (${table.status}='pending' OR ${table.claimToken} IS NULL)`),
+]);
+
 export const userGithubImports = appSchema.table('user_github_imports', {
   userId: uuid('user_id').primaryKey().references(() => appUsers.userId, { onDelete: 'cascade' }),
   revision: bigint('revision', { mode: 'bigint' }).notNull().default(0n),
@@ -99,7 +117,7 @@ export const userBlocks = appSchema.table('user_blocks', {
 
 export const safetyReports = appSchema.table('safety_reports', {
   reportId: uuid('report_id').primaryKey().defaultRandom(),
-  reporterId: uuid('reporter_id').notNull().references(() => appUsers.userId, { onDelete: 'cascade' }),
+  reporterId: uuid('reporter_id').references(() => appUsers.userId, { onDelete: 'set null' }),
   subjectId: uuid('subject_id').notNull().references(() => appUsers.userId, { onDelete: 'cascade' }),
   kind: text('kind').notNull(),
   targetId: uuid('target_id').notNull(),
@@ -674,6 +692,7 @@ export const mlOutbox = telemetrySchema.table('ml_outbox', {
   lastError: text('last_error'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 }, (table) => [
+  index('ml_outbox_account_jobs').on(table.aggregateId).where(sql`${table.jobType} IN ('feedback','onboard')`),
   index('ml_outbox_ready_idx').on(table.status, table.availableAt),
   index('ml_outbox_repository_index_lookup_idx').on(table.aggregateId, table.status, table.createdAt)
     .where(sql`${table.jobType}='repo_index'`),
