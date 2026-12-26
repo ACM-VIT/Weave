@@ -2,14 +2,14 @@ import { homeFeedQueryOptions } from '@/services/homeFeedQuery';
 import { KeyboardProvider } from 'react-native-keyboard-controller';
 import '@/global.css';
 import { useEffect, useRef, useState } from 'react';
-import { AppState, Pressable, Text, View } from 'react-native';
+import { AppState, Platform, Pressable, Text, View } from 'react-native';
 import { type Href, usePathname, useRouter, useSegments, useGlobalSearchParams } from 'expo-router';
 import Head from 'expo-router/head';
 import { useFonts } from 'expo-font';
 import * as SplashScreen from 'expo-splash-screen';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/react-query';
-import * as Sentry from '@sentry/react-native';
+import { diagnosticError, diagnosticTransaction } from '../utils/diagnostics';
 
 import { AuthProvider, useAuth } from '../store/AuthContext';
 import {
@@ -25,10 +25,17 @@ import { AppNavigationStack } from '../components/app-navigation-stack';
 SplashScreen.preventAutoHideAsync();
 
 const sentryDsn = process.env.EXPO_PUBLIC_SENTRY_DSN;
-Sentry.init({
+// Importing the native SDK alone starts a cleanup timer during static export.
+const Sentry = sentryDsn && !__DEV__ && typeof window !== 'undefined'
+  // eslint-disable-next-line @typescript-eslint/no-require-imports -- Install synchronously before rendering, on the client only.
+  ? require('@sentry/react-native') as typeof import('@sentry/react-native')
+  : null;
+Sentry?.init({
   dsn: sentryDsn,
-  enabled: Boolean(sentryDsn) && !__DEV__,
   sendDefaultPii: false,
+  beforeBreadcrumb: () => null,
+  beforeSend: diagnosticError,
+  beforeSendTransaction: diagnosticTransaction,
   tracesSampleRate: 0.1,
 });
 
@@ -51,10 +58,6 @@ function RootLayoutNav({ fontsReady }: { fontsReady: boolean }) {
   const [startupComplete, setStartupComplete] = useState(false);
   if (isReady && !startupComplete) setStartupComplete(true);
   const splashHidden = useRef(false);
-
-  useEffect(() => {
-    Sentry.setUser(user?.user_id ? { id: user.user_id } : null);
-  }, [user?.user_id]);
 
   useEffect(() => {
     if (isLoading) return;
@@ -168,4 +171,5 @@ function Layout() {
   );
 }
 
-export default Sentry.wrap(Layout);
+// The native touch wrapper adds a View absent from statically rendered HTML.
+export default Sentry && Platform.OS !== 'web' ? Sentry.wrap(Layout) : Layout;

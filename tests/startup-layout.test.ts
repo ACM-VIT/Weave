@@ -320,3 +320,31 @@ test('a non-Home landing never consumes a personalized feed page', async () => {
     } finally { await app.unmount(); app.feedClient?.clear(); }
   }
 });
+
+test('client diagnostics keep stack locations and timing without account and callback data', async () => {
+  const { diagnosticError, diagnosticTransaction } = await import('../src/utils/diagnostics');
+  const secret = 'private-code-value';
+  const url = 'https://weave.example/callback?code=' + secret;
+  const common = {
+    user: { id: secret }, request: { url }, extra: { response: secret },
+    breadcrumbs: [{ category: 'console', message: secret }],
+    contexts: { trace: { op: 'navigation', trace_id: 'trace', span_id: 'id', data: { url } } },
+  };
+  const error = diagnosticError({
+    ...common, type: undefined,
+    exception: { values: [{
+      type: 'TypeError', value: secret,
+      stacktrace: { frames: [{ filename: 'app:///index.js?code=' + secret, lineno: 8, vars: { secret } }] },
+    }] },
+  });
+  const frame = error.exception?.values?.[0].stacktrace?.frames?.[0];
+  assert.equal(frame?.filename, 'app:///index.js');
+  assert.equal(frame?.lineno, 8);
+  const transaction = diagnosticTransaction({
+    ...common, type: 'transaction', transaction: url,
+    spans: [{ trace_id: 'trace', span_id: 'child', op: 'http.client', description: url,
+      data: { url }, start_timestamp: 1, timestamp: 2 }],
+  });
+  assert.equal(transaction.spans?.[0].timestamp, 2);
+  assert.equal(JSON.stringify([error, transaction]).includes(secret), false);
+});
