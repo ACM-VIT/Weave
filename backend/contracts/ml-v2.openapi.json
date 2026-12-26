@@ -1280,6 +1280,60 @@
         "title": "OnboardingResponse",
         "type": "object"
       },
+      "ProfileErasureJob": {
+        "additionalProperties": false,
+        "properties": {
+          "job_id": {
+            "format": "uuid",
+            "title": "Job Id",
+            "type": "string"
+          },
+          "schema_version": {
+            "const": 2,
+            "title": "Schema Version",
+            "type": "integer"
+          },
+          "user_id": {
+            "format": "uuid",
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "schema_version",
+          "job_id",
+          "user_id"
+        ],
+        "title": "ProfileErasureJob",
+        "type": "object"
+      },
+      "ProfileErasureResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "erased": {
+            "const": true,
+            "title": "Erased",
+            "type": "boolean"
+          },
+          "job_id": {
+            "format": "uuid",
+            "title": "Job Id",
+            "type": "string"
+          },
+          "user_id": {
+            "format": "uuid",
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "erased",
+          "job_id",
+          "user_id"
+        ],
+        "title": "ProfileErasureResponse",
+        "type": "object"
+      },
       "ProfileWithdrawalAcknowledgement": {
         "additionalProperties": false,
         "properties": {
@@ -3369,6 +3423,12 @@
       }
     },
     "securitySchemes": {
+      "AccountErasureCapability": {
+        "description": "Restricted to the account deletion worker.",
+        "in": "header",
+        "name": "x-account-erasure-capability",
+        "type": "apiKey"
+      },
       "InternalSecret": {
         "in": "header",
         "name": "x-internal-secret",
@@ -3838,6 +3898,54 @@
           }
         ],
         "summary": "Repository Search",
+        "tags": [
+          "v2"
+        ]
+      }
+    },
+    "/api/v2/users/erase": {
+      "post": {
+        "description": "Remove one retired account's profile and permanently fence its UUID.",
+        "operationId": "erase_profile_api_v2_users_erase_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProfileErasureJob"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProfileErasureResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestValidationResponse"
+                }
+              }
+            },
+            "description": "Request validation failed"
+          }
+        },
+        "security": [
+          {
+            "AccountErasureCapability": [],
+            "InternalSecret": []
+          }
+        ],
+        "summary": "Erase Profile",
         "tags": [
           "v2"
         ]
