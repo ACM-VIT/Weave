@@ -48,6 +48,8 @@ type ReadmeCardProps = {
 };
 
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
+// Show the delivered card immediately. Skip the optional digest request on quick swipes.
+const SUMMARY_DWELL_MS = 450;
 
 export default function ReadmeCard({
   repository,
@@ -58,7 +60,15 @@ export default function ReadmeCard({
   compact = false,
 }: ReadmeCardProps) {
   const reduceMotion = useReducedMotion();
-  const summaryQuery = useRepositoryReadmeSummary(repository, isActive);
+  const [settledId, setSettledId] = React.useState<string | null>(null);
+  if (!isActive && settledId !== null) setSettledId(null);
+  React.useEffect(() => {
+    if (!isActive) return;
+    const timer = setTimeout(() => setSettledId(repository.id), SUMMARY_DWELL_MS);
+    return () => clearTimeout(timer);
+  }, [isActive, repository.id]);
+  const settled = isActive && settledId === repository.id;
+  const summaryQuery = useRepositoryReadmeSummary(repository, settled);
   const readMoreScale = useMemo(() => new Animated.Value(1), []);
   const { fontScale } = useWindowDimensions();
   const [previewHeight, setPreviewHeight] = React.useState(0);
@@ -85,7 +95,7 @@ export default function ReadmeCard({
     : summaryQuery.isError ? "Couldn’t load the README summary."
     : summaryQuery.data?.status==='failed' ? 'README summary unavailable.'
     : summaryQuery.data?.status==='pending' || summaryQuery.data?.status==='processing' ? 'Summary in progress.'
-      : summaryQuery.isLoading ? 'Checking for a summary…' : 'README summary unavailable.';
+      : !settled || summaryQuery.isLoading ? 'Checking for a summary…' : 'README summary unavailable.';
   const previewImage = useMemo(
     () => extractReadmePreviewImage(repository.readmeFull, {
       fullName: repository.fullName,
