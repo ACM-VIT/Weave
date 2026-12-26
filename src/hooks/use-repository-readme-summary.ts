@@ -4,12 +4,10 @@ import { useIsFocused } from 'expo-router';
 import { useSyncExternalStore } from 'react';
 import { AppState } from 'react-native';
 
-import { accessTokenOwner } from '@/api/access-token-owner';
 import { fetchRepositoryReadmeSummary, type RepositoryReadmeSummary } from '@/api/repositories';
 import { authSessionLifecycle } from '@/api/session-lifecycle';
 import { readmeSummaryQueryKey, resolveReadmeDigest, type ReadmeDigest } from '@/models/readme-digest';
 import { useAuth } from '@/store/AuthContext';
-import { getStorageItem } from '@/utils/storage';
 
 function watchActivity(notify: () => void) {
   const subscription = AppState.addEventListener('change', notify);
@@ -48,12 +46,11 @@ export function useRepositoryReadmeSummary(
       return state.dataUpdateCount === 1 ? 5_000 : state.dataUpdateCount === 2 ? 15_000 : false;
     },
     queryFn: async ({ signal }) => {
-      const token = await getStorageItem('access_token');
       authSessionLifecycle.assertCurrent(generation);
-      if (!token || !repository?.id || accessTokenOwner(token) !== user?.user_id) {
+      if (!repository?.id || !user?.user_id) {
         throw new Error('Sign in to read repository summaries.');
       }
-      return fetchRepositoryReadmeSummary(repository.id, token, signal);
+      return fetchRepositoryReadmeSummary(repository.id, user.user_id, signal);
     },
   });
   const pending = query.data?.status === 'pending' || query.data?.status === 'processing';

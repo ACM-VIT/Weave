@@ -45,7 +45,6 @@ import { queueActivityForViewer } from '@/services/activityOutboxClient';
 import { useAuth } from '@/store/AuthContext';
 import { formatCompactCount } from '@/utils/format-count';
 import { prepareReadmePreview, prepareReadmeSummaryDocument } from '@/utils/readme';
-import { getStorageItem } from '@/utils/storage';
 import { openRepositoryOnGitHub } from '@/services/repositoryGithubOpen';
 
 type ActionProps = {
@@ -138,10 +137,8 @@ export function RepositoryDetailScreen({ repositoryId,navigationToken }: { repos
     queryFn: async ({ signal }) => {
       authSessionLifecycle.assertCurrent(renderGeneration);
       const confirmationAtStart = confirmedMembershipRef.current;
-      const token = await getStorageItem('access_token');
-      if (!token) throw new Error('Your session has expired. Please sign in again.');
-      authSessionLifecycle.assertCurrent(renderGeneration);
-      const detail = await fetchRepositoryMetadata(repositoryId, token, signal);
+      if (!viewerUserId) throw new Error('Your session has expired. Please sign in again.');
+      const detail = await fetchRepositoryMetadata(repositoryId, viewerUserId, signal);
       authSessionLifecycle.assertCurrent(renderGeneration);
       const confirmed = confirmedMembershipRef.current;
       // A request begun before a confirmed mutation can return its old snapshot.

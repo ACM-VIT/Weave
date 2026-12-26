@@ -4,7 +4,6 @@ import { fetchRepositoryMetadata, fetchRepositoryReadme } from '@/api/repositori
 import { authSessionLifecycle } from '@/api/session-lifecycle';
 import { repositoryDetailQueryKey, repositoryMetadataQueryKey, repositoryReadmeMetadataQueryKey, repositoryReadmeQueryKey, type RepositoryDetail, type RepositoryReadmeDocument, type RepositoryReadmeMetadata } from '@/models/repository';
 import { useAuth } from '@/store/AuthContext';
-import { getStorageItem } from '@/utils/storage';
 
 function identified(repository: Pick<RepositoryDetail,'contentVersion'|'contentHash'> | undefined): repository is {contentVersion:number;contentHash:string} {
   return Boolean(repository && Number.isInteger(repository.contentVersion) && repository.contentVersion! > 0 && repository.contentHash);
@@ -25,15 +24,13 @@ export function useRepositoryReadme(repository: RepositoryDetail | undefined, ac
   const scope = `${viewer ?? ''}:${repository?.id ?? ''}:${generation}`;
   const refresh = useRef({scope, used:false});
   useLayoutEffect(() => { refresh.current = {scope,used:false}; }, [active,scope]);
-  const token = async () => {
+  const currentViewer = () => {
     authSessionLifecycle.assertCurrent(generation);
-    const value = await getStorageItem('access_token');
-    authSessionLifecycle.assertCurrent(generation);
-    if (!value) throw new Error('Your session has expired. Please sign in again.');
-    return value;
+    if (!viewer) throw new Error('Your session has expired. Please sign in again.');
+    return viewer;
   };
   const loadMetadata = async (signal?: AbortSignal) => {
-    const value = await fetchRepositoryMetadata(repository!.id, await token(), signal);
+    const value = await fetchRepositoryMetadata(repository!.id, currentViewer(), signal);
     authSessionLifecycle.assertCurrent(generation);
     // Older servers ignore the metadata projection and return the full body.
     // Seed only its verified immutable document, never viewer state or an
@@ -76,7 +73,7 @@ export function useRepositoryReadme(repository: RepositoryDetail | undefined, ac
     },
     queryFn:async({signal})=>{
       try {
-        const value = await fetchRepositoryReadme(identity!.id,identity!.contentVersion,identity!.contentHash,await token(),signal);
+        const value = await fetchRepositoryReadme(identity!.id,identity!.contentVersion,identity!.contentHash,currentViewer(),signal);
         authSessionLifecycle.assertCurrent(generation);
         return value;
       } catch (error) {

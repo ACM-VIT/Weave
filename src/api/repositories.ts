@@ -1,5 +1,5 @@
 import { parseReadmeDigest, type ReadmeDigest } from '@/models/readme-digest';
-import { apiV2 } from '@/api/client';
+import { apiV2ForOwner } from './owner-request';
 import type { RepositoryDetail, RepositoryReadmeDocument } from '@/models/repository';
 import { mapRepositoryDetail } from '@/utils/repository-mapper';
 
@@ -94,8 +94,8 @@ export type RepositoryReadmeSummary = {
   summary: ReadmeDigest | null;
 };
 
-export async function fetchRepositoryReadmeSummary(repositoryId: string, token: string, signal?: AbortSignal): Promise<RepositoryReadmeSummary> {
-  const payload=await apiV2<RepositoryReadmeSummary>(`/repositories/${encodeURIComponent(repositoryId)}/readme-summary`,{signal},token);
+export async function fetchRepositoryReadmeSummary(repositoryId: string, viewer: string, signal?: AbortSignal): Promise<RepositoryReadmeSummary> {
+  const payload=await apiV2ForOwner<RepositoryReadmeSummary>(viewer, `/repositories/${encodeURIComponent(repositoryId)}/readme-summary`, { signal });
   if (!['ready','pending','processing','failed','unavailable'].includes(payload.status)
     || !Number.isInteger(payload.content_version) || payload.content_version<1) throw new Error('The README summary response was incomplete.');
   const summary=parseReadmeDigest(payload.summary);
@@ -103,16 +103,16 @@ export async function fetchRepositoryReadmeSummary(repositoryId: string, token: 
   return {...payload,summary};
 }
 
-export async function fetchRepositoryMetadata(repositoryId: string, token: string, signal?: AbortSignal): Promise<RepositoryDetail> {
-  const payload = await apiV2<RepositoryApiPayload>(`/repositories/${encodeURIComponent(repositoryId)}?projection=metadata`, {signal}, token);
+export async function fetchRepositoryMetadata(repositoryId: string, viewer: string, signal?: AbortSignal): Promise<RepositoryDetail> {
+  const payload = await apiV2ForOwner<RepositoryApiPayload>(viewer, `/repositories/${encodeURIComponent(repositoryId)}?projection=metadata`, { signal });
   const repository = mapRepositoryDetail(payload);
   if (!repository || repository.id !== repositoryId) throw new Error('The repository response was incomplete.');
   return repository;
 }
 
 /** This endpoint never returns or patches viewer state. Preserve the canonical bytes exactly. */
-export async function fetchRepositoryReadme(repositoryId: string, contentVersion: number, contentHash: string, token: string, signal?: AbortSignal): Promise<RepositoryReadmeDocument> {
-  const payload = await apiV2<RepositoryApiPayload>(`/repositories/${encodeURIComponent(repositoryId)}/readme?content_version=${contentVersion}`, {signal}, token);
+export async function fetchRepositoryReadme(repositoryId: string, contentVersion: number, contentHash: string, viewer: string, signal?: AbortSignal): Promise<RepositoryReadmeDocument> {
+  const payload = await apiV2ForOwner<RepositoryApiPayload>(viewer, `/repositories/${encodeURIComponent(repositoryId)}/readme?content_version=${contentVersion}`, { signal });
   if (payload.repo_id !== repositoryId || payload.content_version !== contentVersion || payload.content_hash !== contentHash
     || typeof payload.readme_available !== 'boolean' || (payload.readme_available ? typeof payload.readme_md !== 'string' : payload.readme_md !== null)) {
     throw new Error('The README response did not match this repository version.');

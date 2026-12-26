@@ -663,11 +663,14 @@ test('cold detail renders metadata before one lazy canonical body and reuses it 
   const payload={repo_id:'repo',full_name:'owner/repo',name:'repo',url:'https://github.com/owner/repo',status:'active',description:'Metadata ready independently',
     content_version:7,content_hash:'canonical-hash',readme_available:true,readme:null,readme_md:null,primary_language:null,
     selected_list_ids:['confirmed-list'],viewer_saved:true,readme_source_path:'docs/README.md',readme_default_branch:'main',readme_base_url:'https://raw.githubusercontent.com/owner/repo/main/docs/'};
+  let tokenOwner = 'alice';
+  const storage = { getStorageItem: async () =>
+    'header.' + Buffer.from(JSON.stringify({ userId: tokenOwner })).toString('base64url') + '.signature' };
   const mocks:Record<string,any>={
     '@tanstack/react-query':query,'@/models/repository':models,'@/api/session-lifecycle':{authSessionLifecycle},
     '@/models/readme-digest':await import('../src/models/readme-digest'),'@/utils/repository-mapper':await import('../src/utils/repository-mapper'),
     '@/api/client':{apiV2:async(path:string)=>{requests.push(path);return path.includes('/readme?')?body:metadata;}},
-    '@/store/AuthContext':{useAuth:()=>({user:{user_id:'alice'},isLoading:false})},'@/utils/storage':{getStorageItem:async()=> 'token'},
+    '@/store/AuthContext':{useAuth:()=>({user:{user_id:'alice'},isLoading:false})},'@/utils/storage':storage,
     'react-native':{ActivityIndicator:'ActivityIndicator',Pressable:'Pressable',ScrollView:'ScrollView',Text:'Text',View:'View',
       StyleSheet:{create:(value:unknown)=>value},useWindowDimensions:()=>({width:360})},
     'expo-router':{router:{}},'react-native-safe-area-context':{useSafeAreaInsets:()=>({top:0,bottom:0})},
@@ -677,6 +680,9 @@ test('cold detail renders metadata before one lazy canonical body and reuses it 
     '@/hooks/use-repository-readme-summary':{useRepositoryReadmeSummary:()=>({})},'@/services/repositoryGithubOpen':{openRepositoryOnGitHub:async()=>false},
     '@/services/activityOutboxClient':{},
   };
+  mocks['./owner-request'] = loadSource('src/api/owner-request.ts', {
+    './client': mocks['@/api/client'], '../utils/storage': storage,
+  });
   mocks['@/api/repositories']=loadSource('src/api/repositories.ts',mocks);
   mocks['@/hooks/use-repository-readme']=loadSource('src/hooks/use-repository-readme.ts',mocks);
   const {RepositoryDetailScreen}=loadSource('src/components/repository-detail-screen.tsx',mocks);
@@ -688,7 +694,14 @@ test('cold detail renders metadata before one lazy canonical body and reuses it 
     await waitForReadmeState(()=>root.root.findAllByType('Text').some(node=>node.children.includes('Metadata ready independently')));
     assert.equal(requests.length,1,'Metadata never starts a full document transfer');
     const open=()=>root.root.findAllByType('Text').find(node=>node.children.includes('View README'))!.parent!.props.onPress();
-    await act(async()=>{open();});assert.equal(requests.length,2);assert.equal(root.root.findByType('ReadmePopup').props.loading,true);
+    tokenOwner = 'bob';
+    await act(async()=>{open();});
+    assert.equal(requests.length, 1, 'a stale sheet must not fetch with the next account token');
+    await waitForReadmeState(() => Boolean(root.root.findByType('ReadmePopup').props.errorMessage));
+    tokenOwner = 'alice';
+    await act(async()=>{root.root.findByType('ReadmePopup').props.onRetry();});
+    await waitForReadmeState(() => root.root.findByType('ReadmePopup').props.loading === true);
+    assert.equal(requests.length,2);assert.equal(root.root.findByType('ReadmePopup').props.loading,true);
     await act(async()=>{finishBody({...payload,readme_md:canonical});await body;await new Promise(resolve=>setTimeout(resolve,0));});
     await waitForReadmeState(()=>root.root.findByType('ReadmePopup').props.readmeText===canonical);
     assert.equal(root.root.findByType('ReadmePopup').props.readmeText,canonical,'No trim, truncation, or summary substitution');
