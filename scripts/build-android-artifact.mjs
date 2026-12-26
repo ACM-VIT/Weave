@@ -13,12 +13,16 @@ import {
   renameSync,
   rmSync,
 } from 'node:fs';
-import { isIP } from 'node:net';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import plugins from 'expo/config-plugins.js';
+import releaseOrigins from './release-origins.cjs';
 import { preflightOAuthContract } from './oauth-contract-preflight.mjs';
+
+const { validatedBackendUrl, repositoryLinkHost } = releaseOrigins;
+export { validatedBackendUrl };
 
 const DEFAULT_BACKEND_URL = 'https://weave-backend.krishang.dev/api';
 const DEFAULT_ANDROID_ARCHITECTURES = 'armeabi-v7a,arm64-v8a';
@@ -82,90 +86,25 @@ export function parseArguments(arguments_) {
   return { help: false, shouldPrebuild };
 }
 
-function isPrivateArtifactHostname(rawHostname) {
-  const hostname = rawHostname.trim().toLowerCase()
-    .replace(/^\[|\]$/g, '')
-    .replace(/\.$/, '');
-  if (!hostname) return true;
-  if (
-    hostname === 'localhost'
-    || hostname.endsWith('.localhost')
-    || hostname.endsWith('.local')
-    || hostname.endsWith('.internal')
-    || hostname.endsWith('.home.arpa')
-  ) return true;
-
-  const ipVersion = isIP(hostname);
-  if (ipVersion === 4) {
-    const [first, second] = hostname.split('.').map(Number);
-    return first === 0
-      || first === 10
-      || first === 127
-      || (first === 100 && second >= 64 && second <= 127)
-      || (first === 169 && second === 254)
-      || (first === 172 && second >= 16 && second <= 31)
-      || (first === 192 && second === 168);
-  }
-  if (ipVersion === 6) {
-    return hostname === '::'
-      || hostname === '::1'
-      || /^f[cd]/.test(hostname)
-      || /^fe[89ab]/.test(hostname)
-      || hostname.startsWith('::ffff:');
-  }
-  return !hostname.includes('.');
-}
-
-export function validatedBackendUrl(value) {
-  const candidate = value.trim();
-  if (!candidate || /MISSING_CONFIG/i.test(candidate)) {
-    throw new Error('Artifact backend URL must be configured and cannot contain MISSING_CONFIG.');
-  }
-
-  let parsed;
-  try {
-    parsed = new URL(candidate);
-  } catch {
-    throw new Error('Artifact backend URL must be a valid absolute URL.');
-  }
-
-  if (parsed.protocol !== 'https:') {
-    throw new Error('Artifact backend URL must use HTTPS; cleartext HTTP is rejected.');
-  }
-  if (!parsed.hostname || parsed.username || parsed.password
-    || isPrivateArtifactHostname(parsed.hostname)) {
-    throw new Error(
-      'Artifact backend URL must have a public hostname and cannot contain credentials.',
-    );
-  }
-  if (parsed.search || parsed.hash) {
-    throw new Error('Artifact backend URL cannot contain query parameters or a fragment.');
-  }
-
-  parsed.pathname = parsed.pathname.replace(/\/+$/, '');
-  if (!parsed.pathname.endsWith('/api')) {
-    throw new Error('Artifact backend URL must end in /api.');
-  }
-
-  return parsed.toString().replace(/\/$/, '');
-}
-
 export function artifactPublicUrls(environment = process.env) {
-  let webUrl;
-  try {
-    webUrl = new URL(environment.WEAVE_ARTIFACT_WEB_URL?.trim() ?? '');
-  } catch {
-    throw new Error('Artifact web URL is required: set WEAVE_ARTIFACT_WEB_URL to the public HTTPS website origin.');
-  }
-  if (webUrl.protocol !== 'https:' || isPrivateArtifactHostname(webUrl.hostname)
-    || webUrl.hostname.endsWith('.example') || webUrl.username || webUrl.password
-    || webUrl.pathname !== '/' || webUrl.search || webUrl.hash) {
-    throw new Error('Artifact web URL must be a public HTTPS origin without a path, credentials, query or fragment.');
-  }
+  const host = repositoryLinkHost(environment.WEAVE_ARTIFACT_WEB_URL);
+  if (!host) throw new Error('Artifact web URL must be a public HTTPS origin for repository links.');
   return {
     EXPO_PUBLIC_BACKEND_URL: validatedBackendUrl(environment.WEAVE_ARTIFACT_BACKEND_URL ?? DEFAULT_BACKEND_URL),
-    EXPO_PUBLIC_WEB_URL: webUrl.origin,
+    EXPO_PUBLIC_WEB_URL: `https://${host}`,
   };
+}
+
+// The JS bundle can point at a new host even when Gradle reuses an old prebuild.
+export function verifyAndroidRepositoryLink(manifest, publicUrls) {
+  const activity = plugins.AndroidConfig.Manifest.getMainActivityOrThrow(manifest);
+  const host = repositoryLinkHost(publicUrls.EXPO_PUBLIC_WEB_URL);
+  const matches = host && activity['intent-filter']?.some(filter =>
+    filter.$?.['android:autoVerify'] === 'true'
+    && filter.action?.some(action => action.$['android:name'] === 'android.intent.action.VIEW')
+    && filter.data?.some(({ $: data }) => data['android:host'] === host
+      && data['android:scheme'] === 'https' && data['android:pathPrefix'] === '/repository/'));
+  if (!matches) throw new Error('Android repository link differs from the public web URL. Re-run with --prebuild.');
 }
 
 export function verifyBundlePublicUrls(bundleBytes, publicUrls) {
@@ -388,6 +327,11 @@ async function main() {
       'android/gradlew is missing. Re-run with --prebuild to generate the Android project.',
     );
   }
+
+  const manifest = await plugins.AndroidConfig.Manifest.readAndroidManifestAsync(
+    path.join(REPOSITORY_ROOT, 'android', 'app', 'src', 'main', 'AndroidManifest.xml'),
+  );
+  verifyAndroidRepositoryLink(manifest, publicUrls);
 
   const releaseBundle = path.join(
     REPOSITORY_ROOT,

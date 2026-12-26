@@ -1,0 +1,12 @@
+{
+  "cli": {
+    "appVersionSource": "local"
+  },
+  "build": {
+    "production": {
+      "distribution": "store",
+      "environment": "production",
+      "node": "22.22.0"
+    }
+  }
+}
