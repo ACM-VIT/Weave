@@ -4,7 +4,7 @@ export default function PrivacyScreen() {
   return (
     <LegalScreen
       title="Privacy Policy"
-      updated="July 19, 2026"
+      updated="December 26, 2026"
       sections={[
         {
           heading: 'Information we process',
@@ -34,7 +34,8 @@ export default function PrivacyScreen() {
         {
           heading: 'Retention and choices',
           paragraphs: [
-            'Information is retained while needed to provide the service, satisfy legal obligations, resolve disputes, and protect the platform. You may request access, correction, export, or deletion through the support contact published with the application.',
+            'You can request deletion here or in Account and safety. Confirming signs you out and hides your profile. Cleanup removes your Weave sign-in, uploaded photos, profile, Lists, activity, comments and recommendation profile.',
+            'We keep a deletion record and an identifier to prevent old requests from restoring your account. Reports you made can remain without your account attached. Protected model and evaluation records require review before cleanup can finish. Cached copies may take time to expire.',
           ],
         },
         {

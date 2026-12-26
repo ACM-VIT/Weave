@@ -14,6 +14,7 @@ import * as Sentry from '@sentry/react-native';
 import { AuthProvider, useAuth } from '../store/AuthContext';
 import {
   pendingProtectedRepositoryRoute,
+  takeDeletionReview,
   postAuthenticationRoute,
 } from '../utils/auth-routing';
 import type { RepositoryRouteHref } from '../utils/repository-links';
@@ -44,7 +45,7 @@ function RootLayoutNav({ fontsReady }: { fontsReady: boolean }) {
   const router = useRouter();
   const inAuthGroup = segments[0] === '(auth)';
   const rootSegment = segments[0] as string | undefined;
-  const inPublicRoute = inAuthGroup || rootSegment === 'terms' || rootSegment === 'privacy';
+  const inPublicRoute = inAuthGroup || rootSegment === 'terms' || rootSegment === 'privacy' || rootSegment === 'delete-account';
   const publicRouteReady = fontsReady && inPublicRoute;
   const isReady = fontsReady && !isLoading && !startupError;
   const [startupComplete, setStartupComplete] = useState(false);
@@ -77,7 +78,10 @@ function RootLayoutNav({ fontsReady }: { fontsReady: boolean }) {
     if (!user && !inAuthGroup && !inPublicRoute) {
       router.replace('/(auth)/login');
     } else if (user) {
-      if (user.onboarding_completed === false && !inOnboardingGroup && (inAuthGroup || !inPublicRoute)) {
+      if (inAuthGroup && takeDeletionReview()) {
+        pendingProtectedRouteRef.current = null;
+        router.replace('/delete-account');
+      } else if (user.onboarding_completed === false && !inOnboardingGroup && (inAuthGroup || !inPublicRoute)) {
         router.replace('/onboarding/create-profile');
       } else if (user.onboarding_completed === true && (inAuthGroup || inOnboardingGroup)) {
         const destination = postAuthenticationRoute(pendingProtectedRouteRef.current);

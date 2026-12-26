@@ -98,9 +98,10 @@ test('font failure releases the splash only after anonymous restoration and keep
   }
 });
 
-test('privacy and terms stay reachable before login and during incomplete onboarding', async () => {
-  for (const viewer of [null, { user_id: 'new', username: 'new', onboarding_completed: false }]) {
-    const app = startup({ segments: [viewer ? 'terms' : 'privacy'], viewer });
+test('privacy, terms and account deletion stay reachable before login and during incomplete onboarding', async () => {
+  const starting = { user_id: 'new', username: 'new', onboarding_completed: false };
+  for (const [route, viewer] of [['privacy', null], ['terms', starting], ['delete-account', null], ['delete-account', starting]] as const) {
+    const app = startup({ segments: [route], viewer });
     await app.mount();
     try {
       await act(async () => { app.session.resolve(viewer ? 'stored-token' : null); app.fonts.resolve(); });

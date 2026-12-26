@@ -29,7 +29,7 @@ export default function LegalScreen({
       }}
     >
       <View className="w-full max-w-[720px] self-center">
-        <Pressable accessibilityRole="button" onPress={() => router.back()} className="self-start py-3 pr-6">
+        <Pressable accessibilityRole="button" onPress={() => router.canGoBack() ? router.back() : router.replace('/')} className="self-start py-3 pr-6">
           <Text className="text-[#63E08A] font-nataSemiBold">Back</Text>
         </Pressable>
         <Text className="text-white text-[30px] font-nataBold mt-5">{title}</Text>
@@ -44,6 +44,9 @@ export default function LegalScreen({
             ))}
           </View>
         ))}
+        <Pressable accessibilityRole="link" onPress={() => router.push('/delete-account')} className="min-h-[48px] justify-center">
+          <Text className="text-[#87E49E] font-nataSemiBold">Delete your Weave account</Text>
+        </Pressable>
       </View>
     </ScrollView>
   );

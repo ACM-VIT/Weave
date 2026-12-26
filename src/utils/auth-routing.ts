@@ -36,3 +36,23 @@ export function postAuthenticationRoute(
 ): RepositoryRouteHref | typeof AUTHENTICATED_HOME_ROUTE {
   return pendingRoute ?? AUTHENTICATED_HOME_ROUTE;
 }
+
+// Remember only a return to the explanation screen, never confirmation,
+// account details or a caller-provided URL. Web OAuth may reload the page.
+const reviewKey = 'weave.deletion-review';
+let pendingReview = 0;
+export function beginDeletionReview() {
+  pendingReview = Date.now() + 10 * 60_000;
+  try { if (typeof sessionStorage !== 'undefined') sessionStorage.setItem(reviewKey, String(pendingReview)); } catch { /* native or private tab */ }
+}
+
+export function takeDeletionReview() {
+  let expiresAt = pendingReview;
+  pendingReview = 0;
+  try {
+    if (typeof sessionStorage === 'undefined') return expiresAt > Date.now();
+    expiresAt = Number(sessionStorage.getItem(reviewKey)) || expiresAt;
+    sessionStorage.removeItem(reviewKey);
+  } catch { /* native or private tab */ }
+  return expiresAt > Date.now();
+}

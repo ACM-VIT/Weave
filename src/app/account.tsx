@@ -109,9 +109,10 @@ function AccountSettings({ viewer }: { viewer: string }) {
               </>
             )}
         </Section>
-        <Section label="Policies">
+        <Section label="Account and privacy">
           <Row label="Privacy policy" onPress={() => router.push('/privacy')} />
           <Row label="Terms of use" onPress={() => router.push('/terms')} />
+          <Row label="Delete account" onPress={() => router.push('/delete-account')} />
         </Section>
       </ScrollView>
       {choice && <DecisionSheet viewer={viewer} choice={choice} onClose={() => setChoice(null)} />}
