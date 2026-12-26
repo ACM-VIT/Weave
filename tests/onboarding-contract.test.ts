@@ -117,10 +117,10 @@ describe("onboarding taxonomy", () => {
         onboardingSave: save, reconcileOnboarding: async () => { checks++; } }) },
       '../../utils/storage': { getItemAsync: async () => 'fixture' },
       '../../api/onboarding': { setupOnboarding: async () => ({ completed: true }) },
-      ...Object.fromEntries(['ProgressBar', 'PrimaryButton', 'TechChip', 'LogoPlaceholder', 'StepHeader'].map(name => [
+      ...Object.fromEntries(['ProgressBar', 'PrimaryButton'].map(name => [
         `@/components/onboarding/${name}`, { __esModule: true, default: name },
       ])),
-      '@/constants/onboarding': { SKILL_CATEGORIES: [], INTEREST_CATEGORIES: [{ id: 'web', title: 'Web', interests: [{ id: 'react', name: 'React' }] }] },
+      '@/constants/onboarding': { SKILL_CATEGORIES: [] },
     }).default;
     let updateDraft!: (data: unknown) => void;
     let draft: any, show!: (value: boolean) => void;
@@ -134,8 +134,12 @@ describe("onboarding taxonomy", () => {
     await React.act(async () => { root = create(React.createElement(onboarding.OnboardingProvider, null, React.createElement(Flow))); });
     try {
       await React.act(async () => root.root.findByProps({ accessibilityLabel: 'AI & ML' }).props.onPress());
+      const technology = () => root.root.findByProps({ accessibilityLabel: 'Technologies (optional)' });
+      await React.act(async () => technology().props.onChangeText('TypeScript, React Native'));
+      // Back can unmount the input before a blur event is delivered.
       await React.act(async () => show(false));
       await React.act(async () => show(true));
+      assert.equal(technology().props.value, 'TypeScript, React Native');
       assert.deepEqual(draft.interests, ['machine learning']);
       assert.equal(root.root.findByProps({ accessibilityLabel: 'AI & ML' }).props.accessibilityState.checked, true);
       await React.act(async () => root.root.findByProps({ accessibilityLabel: 'AI & ML' }).props.onPress());
@@ -165,7 +169,6 @@ describe("onboarding taxonomy", () => {
 
   test('replacing skill categories removes hidden interests before Finish can submit them', async () => {
     const React = await import('react'); const { create } = await import('react-test-renderer');
-    const { ONBOARDING_INTERESTS } = await import('../backend/contracts/onboardingTaxonomy');
     (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
     const onboarding = loadSource('src/store/OnboardingContext.tsx', {});
     const submitted: any[] = [];
@@ -179,10 +182,10 @@ describe("onboarding taxonomy", () => {
         completeOnboarding: async (data: unknown) => { submitted.push(data); },
         reconcileOnboarding: async () => {}, onboardingSave: { status: 'idle', message: null },
       }) },
-      ...Object.fromEntries(['ProgressBar', 'PrimaryButton', 'TechChip', 'LogoPlaceholder', 'StepHeader'].map(name => [
+      ...Object.fromEntries(['ProgressBar', 'PrimaryButton'].map(name => [
         `@/components/onboarding/${name}`, { __esModule: true, default: name },
       ])),
-      '@/constants/onboarding': { SKILL_CATEGORIES: [], INTEREST_CATEGORIES: ONBOARDING_INTERESTS },
+      '@/constants/onboarding': { SKILL_CATEGORIES: [] },
     }).default;
     let draft: any, updateDraft!: (updates: any) => void, show!: (visible: boolean) => void;
     function Flow() {
@@ -215,43 +218,39 @@ describe("onboarding taxonomy", () => {
     } finally { await React.act(async () => root.unmount()); }
   });
 
-  test('rendered skill and tech controls expose checked state and Space toggles only once', async t => {
-    const previousRaf = globalThis.requestAnimationFrame, previousCancel = globalThis.cancelAnimationFrame;
-    globalThis.requestAnimationFrame = (callback => setTimeout(() => callback(performance.now()), 1)) as any;
-    globalThis.cancelAnimationFrame = (handle => clearTimeout(handle)) as any;
-    t.after(() => { globalThis.requestAnimationFrame = previousRaf; globalThis.cancelAnimationFrame = previousCancel; });
-    const React = await import('react'); const { create } = await import('react-test-renderer');
-    const nativeRequire = createRequire(path.resolve('package.json'));
-    // Real RN Web Pressable/Animated host rendering; icon rendering is unrelated.
-    const web = nativeRequire('react-native-web');
+  test('the topic picker exposes checked state and Space toggles once even when held', async () => {
+    const React = await import('react');
+    const { create } = await import('react-test-renderer');
+    const web = createRequire(path.resolve('package.json'))('react-native-web');
+    const onboarding = loadSource('src/store/OnboardingContext.tsx', {});
+    const Screen = loadSource('src/components/onboarding/PreferencesScreen.tsx', {
+      'react-native': { View: web.View, Pressable: web.Pressable, Platform: web.Platform, Text: web.Text, TextInput: () => null },
+      'lucide-react-native': { Check: () => null },
+      '@/components/keyboard/keyboard-layout': { KeyboardForm: web.View },
+      '@/components/onboarding/ProgressBar': () => null,
+      '@/components/onboarding/PrimaryButton': () => null,
+      '@/constants/onboarding': { SKILL_CATEGORIES: [] },
+      './GitHubImportPanel': { GitHubImportPanel: () => null },
+      '../../store/OnboardingContext': onboarding,
+      '../../store/AuthContext': { useAuth: () => ({ onboardingSave: { status: 'idle' } }) },
+    }).default;
     (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
-    for (const name of ['SkillCard', 'TechChip']) {
-      const Control = loadSource(`src/components/onboarding/${name}.tsx`, {
-        'react-native': web, 'lucide-react-native': { Check: () => null },
-      }).default;
-      let root!: ReturnType<typeof create>, presses = 0;
-      function Selection() {
-        const [selected, setSelected] = React.useState(false);
-        return React.createElement(Control, { title: name, image: null, selected, onPress: () => { presses++; setSelected(value => !value); } });
-      }
-      await React.act(async () => { root = create(React.createElement(Selection)); });
-      try {
-        const host = () => root.root.findAllByType('div').find(node => node.props['aria-label'] === name)!;
-        assert.ok(host(), 'selection controls need a stable accessible name');
-        assert.equal(host().props.role, 'checkbox');
-        assert.equal(host().props['aria-checked'], false);
-        let prevented = false;
-        // DOM event delivery needs Chromium. Here dispatch the RNW host's actual
-        // key handler to protect Space support independently of that opt-in run.
-        const event = { key: ' ', repeat: false, preventDefault() { prevented = true; }, stopPropagation() {},
-          target: { getAttribute: (attribute: string) => attribute === 'role' ? 'checkbox' : null, tagName: 'DIV' } };
-        await React.act(async () => host().props.onKeyDown(event));
-        assert.equal(prevented, true);
-        assert.equal(presses, 1);
-        assert.equal(host().props['aria-checked'], true);
-        await React.act(async () => host().props.onKeyDown({ ...event, repeat: true }));
-        assert.equal(presses, 1, 'holding Space must not repeatedly toggle');
-      } finally { await React.act(async () => root.unmount()); }
-    }
+    let root!: ReturnType<typeof create>;
+    await React.act(async () => {
+      root = create(React.createElement(onboarding.OnboardingProvider, null, React.createElement(Screen)));
+    });
+    try {
+      const host = () => root.root.findAllByType('div').find(node => node.props['aria-label'] === 'AI & ML')!;
+      assert.equal(host().props.role, 'checkbox');
+      assert.equal(host().props['aria-checked'], false);
+      let prevented = false;
+      const event = { key: ' ', repeat: false, preventDefault() { prevented = true; }, stopPropagation() {},
+        target: { getAttribute: (attribute: string) => attribute === 'role' ? 'checkbox' : null, tagName: 'DIV' } };
+      await React.act(async () => host().props.onKeyDown(event));
+      assert.equal(prevented, true);
+      assert.equal(host().props['aria-checked'], true);
+      await React.act(async () => host().props.onKeyDown({ ...event, repeat: true }));
+      assert.equal(host().props['aria-checked'], true);
+    } finally { await React.act(async () => root.unmount()); }
   });
 });

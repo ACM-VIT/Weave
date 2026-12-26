@@ -8,6 +8,7 @@ interface DateOfBirthFieldProps {
 export default function DateOfBirthField({ value, onChange }: DateOfBirthFieldProps) {
   return (
     <LoginInput
+      accessibilityLabel="Date of birth, YYYY-MM-DD"
       placeholder="YYYY-MM-DD"
       value={value}
       onChangeText={onChange}

@@ -1,1 +1,1 @@
-export { default } from '@/components/onboarding/PreferencesScreen';
+export { default } from './step1';

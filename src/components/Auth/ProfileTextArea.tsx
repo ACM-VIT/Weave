@@ -9,7 +9,7 @@ export default function ProfileTextArea({ value, onChangeText, ...rest }: Props)
   return (
     <View>
       <Text
-        className="text-white text-[15px] mb-3 font-nata"
+        className="text-white text-[15px] mb-2 font-nata"
       >
         Bio (optional)
       </Text>
@@ -24,18 +24,18 @@ export default function ProfileTextArea({ value, onChangeText, ...rest }: Props)
         value={value}
         onChangeText={onChangeText}
         maxLength={2000}
-        className="bg-[#1C1C1E]
- border border-[rgba(255,255,255,0.14)]
+        className="bg-[#171719]
+ border border-[#585860]
  rounded-xl
- h-[90px]
- px-5
+ min-h-[78px] pb-3
+ px-4
  pt-4
  text-white
- text-[15px]
- font-nata outline-none"
+ text-[16px]
+ font-nata"
         {...rest}
       />
-      <Text className="mt-1 text-right text-[12px] text-[rgba(235,235,245,0.45)] font-nata">
+      <Text className="mt-1 text-right text-[12px] text-[#A6A6AE] font-nata">
         {value?.length ?? 0} / 2000 characters
       </Text>
     </View>

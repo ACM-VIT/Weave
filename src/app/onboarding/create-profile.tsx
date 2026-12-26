@@ -1,28 +1,28 @@
 import { KeyboardForm } from '@/components/keyboard/keyboard-layout';
 import { useRouter } from "expo-router";
 import { useState } from "react";
-import {  Text, View } from "react-native";
-import { useOnboarding } from "../../store/OnboardingContext";
-import { useAuth } from "../../store/AuthContext";
-import { isValidDateOfBirth } from "../../utils/date-of-birth";
-import { isValidUsername, normalizeUsername, USERNAME_GUIDANCE } from "../../utils/username";
+import { Text, View } from "react-native";
+import { useOnboarding } from "@/store/OnboardingContext";
+import { useAuth } from "@/store/AuthContext";
+import { isValidDateOfBirth } from "@/utils/date-of-birth";
+import { isValidUsername, normalizeUsername, USERNAME_GUIDANCE } from "@/utils/username";
 
+import ProgressBar from "@/components/onboarding/ProgressBar";
 import DateOfBirthField from "@/components/Auth/date-of-birth-field";
 import PrimaryButton from "@/components/Auth/PrimaryButton";
 import ProfileInput from "@/components/Auth/ProfileInput";
 import ProfileTextArea from "@/components/Auth/ProfileTextArea";
-import SectionLabel from "@/components/Auth/SectionLabel";
 import TermsFooter from "@/components/Auth/TermsFooter";
 
 export default function CreateProfile() {
   const router = useRouter();
-  const { updateData } = useOnboarding();
+  const { data, updateData } = useOnboarding();
   const { user } = useAuth();
-  
-  const [fullName, setFullName] = useState(user?.full_name || "");
-  const [username, setUsername] = useState(user?.username || "");
-  const [dateOfBirth, setDateOfBirth] = useState(user?.date_of_birth || "");
-  const [bio, setBio] = useState("");
+
+  const [fullName, setFullName] = useState(data.full_name ?? user?.full_name ?? "");
+  const [username, setUsername] = useState(data.username ?? user?.username ?? "");
+  const [dateOfBirth, setDateOfBirth] = useState(data.date_of_birth ?? user?.date_of_birth ?? "");
+  const [bio, setBio] = useState(data.bio ?? user?.bio ?? "");
 
   const normalizedUsername = normalizeUsername(username);
   const isFullNameValid = fullName.trim().length > 0;
@@ -30,9 +30,9 @@ export default function CreateProfile() {
   const isDateOfBirthValid = isValidDateOfBirth(dateOfBirth);
   const isProfileValid = isFullNameValid && isUsernameValid && isDateOfBirthValid;
 
-  const handleCreateAccount = () => {
+  const continueToInterests = () => {
     if (isProfileValid) {
-      updateData({ 
+      updateData({
         username: normalizedUsername,
         full_name: fullName.trim(),
         date_of_birth: dateOfBirth,
@@ -48,32 +48,15 @@ export default function CreateProfile() {
       showsVerticalScrollIndicator={false}
       contentContainerStyle={{ paddingBottom: 50 }}
     >
-      <View className="px-8 pt-14 w-full" style={{ maxWidth: 450, alignSelf: 'center' }}>
-
-        {/* Heading */}
-        <View className="items-center mt-4">
-          <Text
-            
-            className="text-white text-[32px] text-center font-nataBold"
-          >
-            Create your{" "}
-            <Text className="text-white font-nataBold">
-              Wea<Text className="text-[#63E08A]">v</Text>e
-            </Text>
-            {" "}
-            <Text className="text-[#63E08A] font-nataBold">account</Text>
-          </Text>
-
-          <Text
-            
-            className="text-[rgba(235,235,245,0.6)] text-[14px] text-center mt-3 font-nata"
-          >
-            Let&apos;s set up your profile.
-          </Text>
-        </View>
-
-        {/* Profile details */}
-        <View className="mt-8">
+      <View className="px-5 w-full" style={{ maxWidth: 490, alignSelf: 'center' }}>
+        <ProgressBar step={1} />
+        <Text accessibilityRole="header" className="text-white text-[27px] font-nataBold">
+          Set up your profile
+        </Text>
+        <Text className="text-[#B9B9C3] text-[14px] leading-5 mt-2 font-nata">
+          Your name, username and bio are public.
+        </Text>
+        <View className="mt-4">
           <ProfileInput
             title="Full Name"
             placeholder="Enter your full name"
@@ -81,7 +64,7 @@ export default function CreateProfile() {
             onChangeText={setFullName}
           />
 
-          <View className="mt-4">
+          <View className="mt-3">
             <ProfileInput
               title="Username"
               placeholder="Choose a username"
@@ -96,8 +79,8 @@ export default function CreateProfile() {
             </Text>
           ) : null}
 
-          <View className="mt-4">
-            <SectionLabel title="Date of Birth" />
+          <View className="mt-3">
+            <Text className="text-white text-[15px] mb-2 font-nata">Date of birth</Text>
             <DateOfBirthField value={dateOfBirth} onChange={setDateOfBirth} />
             {dateOfBirth.length > 0 && !isDateOfBirthValid ? (
               <Text className="text-[#FF453A] text-[13px] font-nata mt-1 ml-1">
@@ -107,21 +90,18 @@ export default function CreateProfile() {
           </View>
         </View>
 
-        {/* Bio */}
         <View className="mt-4">
-            <ProfileTextArea value={bio} onChangeText={setBio} />
+          <ProfileTextArea value={bio} onChangeText={setBio} />
         </View>
 
-        {/* Create Account */}
-        <View className="mt-8">
+        <View className="mt-4">
           <PrimaryButton
-            label="Create Account"
-            onPress={handleCreateAccount}
+            label="Continue"
+            onPress={continueToInterests}
             disabled={!isProfileValid}
           />
         </View>
 
-        {/* Terms */}
         <TermsFooter />
 
       </View>

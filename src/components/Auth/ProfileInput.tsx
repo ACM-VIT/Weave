@@ -1,4 +1,5 @@
-import { Text, TextInput, View, TextInputProps } from "react-native";
+import { Text, View, type TextInputProps } from "react-native";
+import LoginInput from "./LoginInput";
 
 interface ProfileInputProps extends TextInputProps {
   title: string;
@@ -12,30 +13,14 @@ export default function ProfileInput({
 }: ProfileInputProps) {
   return (
     <View>
-      <Text
-        className="text-white text-[15px] mb-3 font-nata"
-      >
-        {title}
-      </Text>
-
-      <View
-        className="h-[56px]
-        bg-[#1C1C1E]
-        border border-[rgba(255,255,255,0.14)]
-        rounded-xl
-        px-5
-        justify-center"
-      >
-        <TextInput
+      <Text className="text-white text-[15px] mb-2 font-nata">{title}</Text>
+      <LoginInput
         accessibilityLabel={title}
         autoCapitalize={title === "Username" ? "none" : "words"}
         autoCorrect={title !== "Username"}
-          placeholder={placeholder}
-          placeholderTextColor="#A6A6AE"
-          className="text-white text-[15px] font-nata outline-none w-full h-full"
-          {...rest}
-        />
-      </View>
+        placeholder={placeholder}
+        {...rest}
+      />
     </View>
   );
 }
