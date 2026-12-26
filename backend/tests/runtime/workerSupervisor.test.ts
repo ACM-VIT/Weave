@@ -196,7 +196,7 @@ for(const failure of ['summary_provider_daily_quota_exhausted','claim-error']) t
   } finally {release();}
   const outcome=await observed;assert.equal(calls,2);
   if(failure==='claim-error'){assert.ok('error' in outcome);assert.equal(outcome.error.message,'claim-error');}
-  else {assert.ok('result' in outcome);assert.deepEqual(outcome.result,{processed:2,failures:1});}
+  else {assert.ok('result' in outcome);assert.deepEqual(outcome.result,{processed:2,failures:1,blockedBy:failure});}
 });
 
 test('stop wakes idle workers without waiting for their next poll or claiming more work',async()=>{
