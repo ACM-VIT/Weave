@@ -35,9 +35,12 @@ test('repository index HTTP delivery commits its summary before ACK and durable 
   // fixture using the same scratch target.
   await sqlClient`TRUNCATE app.repos,telemetry.ml_outbox CASCADE`;
   const user = crypto.randomUUID();
-  await sqlClient`INSERT INTO auth.users(id) VALUES(${user}::uuid)`;
-  await sqlClient`INSERT INTO app.users(user_id,username,status)
-    VALUES(${user}::uuid,${'summary_'+user.replaceAll('-', '')},'active')`;
+  const secondViewer = crypto.randomUUID();
+  for (const viewer of [user, secondViewer]) {
+    await sqlClient`INSERT INTO auth.users(id) VALUES(${viewer}::uuid)`;
+    await sqlClient`INSERT INTO app.users(user_id,username,status)
+      VALUES(${viewer}::uuid,${'summary_'+viewer.replaceAll('-', '')},'active')`;
+  }
   const requests: MlRepositoryIndexJob[] = [];
   const invalidCases = ['summary', 'repo_id', 'content_version', 'model_version', 'prompt_version', 'format_version'] as const;
   const malformed = new Map<string, typeof invalidCases[number]>();
@@ -112,16 +115,16 @@ test('repository index HTTP delivery commits its summary before ACK and durable 
     return sqlClient`SELECT summary_id,content_version,summary,active,created_at,artifact_revision
       FROM app.repo_card_summaries WHERE repo_id=${repoId}::uuid ORDER BY content_version`;
   }
-  async function readFeed(repoId: string) {
-    const [projection] = await feed.listActiveRepositories([repoId], user);
+  async function readFeed(repoId: string, viewer = user) {
+    const [projection] = await feed.listActiveRepositories([repoId], viewer);
     assert.ok(projection);
     const requestId = crypto.randomUUID();
-    const serve = await feed.createServe({ feed_request_id: requestId, user_id: user,
+    const serve = await feed.createServe({ feed_request_id: requestId, user_id: viewer,
       session_id: crypto.randomUUID(), feed_version: 1n, generation_id: null, source: 'personalized',
       model_version: 'summary-delivery-fixture', next_cursor: null,
       items: [{ repo_id: repoId, score: 1, source: 'semantic', model_version: 'summary-delivery-fixture',
         summary_id: projection.summary_id, position: 0, repository: projection }] });
-    const replay = await feed.getServeByRequest(user, requestId);
+    const replay = await feed.getServeByRequest(viewer, requestId);
     assert.equal(replay?.serve_id, serve.serve_id);
     assert.equal(replay?.items[0]?.repository.summary, projection.summary);
     return replay!.items[0]!.repository;
@@ -184,7 +187,9 @@ test('repository index HTTP delivery commits its summary before ACK and durable 
     assert.equal(staleClaimCheckedWhileClaimed, true);
     assert.equal((await state(failedJob)).status, 'delivered');
     assert.equal((await summaries(failed)).length, 1);
-    assert.ok((await readFeed(failed)).summary);
+    // A previous delivery still excludes the project after its summary activates.
+    assert.deepEqual(await feed.listExposureEligibleRepositoryIds(user, [failed]), []);
+    assert.ok((await readFeed(failed, secondViewer)).summary);
     assert.equal(await outbox.completeRepositoryIndex(failedClaim, responses.get(String(failedClaim.payload.job_id))!), false,
       'expired claim cannot write after recovery completed');
 
@@ -200,7 +205,7 @@ test('repository index HTTP delivery commits its summary before ACK and durable 
     assert.equal((await state(newJob)).status, 'delivered');
     const versions = await summaries(reordered);
     assert.deepEqual(versions.map(row => [Number(row.content_version), row.active]), [[1, false], [2, true]]);
-    assert.equal((await readFeed(reordered)).summary, versions[1].summary);
+    assert.equal((await readFeed(reordered, secondViewer)).summary, versions[1].summary);
 
     for (const invalidCase of invalidCases) {
       const invalid = await repository();
@@ -228,5 +233,7 @@ test('repository index HTTP delivery commits its summary before ACK and durable 
   } finally {
     server.closeAllConnections();
     await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+    await sqlClient`DELETE FROM app.users WHERE user_id IN (${user}::uuid, ${secondViewer}::uuid)`;
+    await sqlClient`DELETE FROM auth.users WHERE id IN (${user}::uuid, ${secondViewer}::uuid)`;
   }
 });
