@@ -902,8 +902,10 @@ integration('registered v2 HTTP paths complete controlled integration flows', as
     );
     assert.equal(collectionRepos.status, 200);
     const collectionRepoItems = (await collectionRepos.json()) as {
-      data: { items: Array<ViewerAwareRepositoryListItem & { full_name: string }> };
+      data: { items: Array<ViewerAwareRepositoryListItem & { full_name: string }>; list: { name: string; visibility: string } };
     };
+    assert.equal(collectionRepoItems.data.list.name, 'Research');
+    assert.equal(collectionRepoItems.data.list.visibility, 'private');
     assert.equal(collectionRepoItems.data.items[0].repo_id, repoId);
     assert.equal(collectionRepoItems.data.items[0].full_name, 'owner/http-repo');
     assert.equal(collectionRepoItems.data.items[0].viewer_reaction, 'like');
@@ -1073,9 +1075,15 @@ integration('registered v2 HTTP paths complete controlled integration flows', as
     assert.equal(boardListItems[0].selected, true);
     const boardRepos = await fetch(`${base}/api/v2/boards/${boardId}/repositories`, { headers: authHeaders });
     assert.equal(boardRepos.status, 200);
-    const boardRepoItems = ((await boardRepos.json()) as {
-      data: { items: ViewerAwareRepositoryListItem[] };
-    }).data.items;
+    const { data: { items: boardRepoItems, list: boardDetails } } = await boardRepos.json() as {
+      data: { items: ViewerAwareRepositoryListItem[]; list: { name: string; user_id: string; visibility: string } };
+    };
+    assert.equal(boardDetails.name, 'Read later');
+    assert.equal(boardDetails.user_id, userId);
+    assert.equal(boardDetails.visibility, 'private');
+    const denied = await fetch(`${base}/api/v2/boards/${boardId}/repositories`, { headers: otherViewerHeaders });
+    assert.equal(denied.status, 404);
+    assert.ok(!(await denied.text()).includes('Read later'));
     assert.equal(boardRepoItems.length, 1);
     assert.equal(boardRepoItems[0].viewer_reaction, 'like');
     assert.equal(boardRepoItems[0].viewer_saved, true);

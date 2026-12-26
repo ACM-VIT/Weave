@@ -1002,11 +1002,6 @@ export async function listCollectionRepos(req: AuthRequest, res: Response): Prom
   const page = productPaging(req, res, { endpoint: 'collection-repositories', viewer: id, resource: collection,
     selection: null, sort: 'added_at:desc,repo_id:desc' });
   if (page === undefined) return;
-  const owned = await sqlClient`
-    SELECT 1 FROM app.board_collections
-    WHERE collection_id=${collection}::uuid AND user_id=${id}::uuid
-  `;
-  if (!owned.length) return sendError(res, 404, 'Collection not found.');
   const rows = await sqlClient`
     SELECT
       to_char(cr.added_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS __page_timestamp,
@@ -1060,7 +1055,12 @@ export async function listCollectionRepos(req: AuthRequest, res: Response): Prom
     ORDER BY cr.added_at DESC,cr.repo_id DESC
     LIMIT ${page ? page.limit + 1 : null}
   `;
-  sendSuccess(res, 200, productPageResult(rows, page, 'repo_id'));
+  const owned = await sqlClient`
+    SELECT user_id,name,description,'private' AS visibility FROM app.board_collections
+    WHERE collection_id=${collection}::uuid AND user_id=${id}::uuid
+  `;
+  if (!owned.length) return sendError(res, 404, 'Collection not found.');
+  sendSuccess(res, 200, { ...productPageResult(rows, page, 'repo_id'), list: owned[0] });
 }
 
 export async function createBoard(req: AuthRequest, res: Response): Promise<void> {
@@ -1098,11 +1098,6 @@ export async function listBoardRepos(req: AuthRequest, res: Response): Promise<v
   const page = productPaging(req, res, { endpoint: 'board-repositories', viewer: id, resource: board,
     selection: null, sort: 'added_at:desc,repo_id:desc' });
   if (page === undefined) return;
-  const allowed = await sqlClient`
-    SELECT 1 FROM app.boards b JOIN app.users owner ON owner.user_id=b.user_id AND owner.status='active'
-    WHERE b.board_id=${board}::uuid AND (b.user_id=${id}::uuid OR
-      (b.visibility IN ('public','unlisted') AND b.user_id NOT IN (SELECT app.social_exclusions(${id}::uuid))))`;
-  if (!allowed.length) return sendError(res, 404, 'Board not found.');
   const rows = await sqlClient`
     SELECT
       to_char(br.added_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS __page_timestamp,
@@ -1158,7 +1153,12 @@ export async function listBoardRepos(req: AuthRequest, res: Response): Promise<v
     ORDER BY br.added_at DESC,br.repo_id DESC
     LIMIT ${page ? page.limit + 1 : null}
   `;
-  sendSuccess(res, 200, productPageResult(rows, page, 'repo_id'));
+  const allowed = await sqlClient`
+    SELECT b.user_id,b.name,b.description,b.visibility,owner.username FROM app.boards b JOIN app.users owner ON owner.user_id=b.user_id AND owner.status='active'
+    WHERE b.board_id=${board}::uuid AND (b.user_id=${id}::uuid OR
+      (b.visibility IN ('public','unlisted') AND b.user_id NOT IN (SELECT app.social_exclusions(${id}::uuid))))`;
+  if (!allowed.length) return sendError(res, 404, 'Board not found.');
+  sendSuccess(res, 200, { ...productPageResult(rows, page, 'repo_id'), list: allowed[0] });
 }
 
 export async function addBoardRepo(req: AuthRequest, res: Response): Promise<void> {
