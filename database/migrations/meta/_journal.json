@@ -469,6 +469,13 @@
       "when": 1795392000004,
       "tag": "0063_account_deletion_admission",
       "breakpoints": true
+    },
+    {
+      "idx": 67,
+      "version": "7",
+      "when": 1795392000005,
+      "tag": "0064_account_function_lookup_paths",
+      "breakpoints": true
     }
   ]
 }
