@@ -9,6 +9,7 @@ import {
   FlatList,
   Keyboard,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -153,6 +154,9 @@ export function SavePopup({
   const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const searchInputRef = useRef<TextInput>(null);
   const createInputRef = useRef<TextInput>(null);
+  const createButton = useRef<View>(null);
+  const restoreCreateFocus = useRef(false);
+  const submitting = useRef(false);
   const [search, setSearch] = useState('');
   const [localSelection, setLocalSelection] = useState(() => ({
     scope: selectionScope,
@@ -337,7 +341,10 @@ export function SavePopup({
 
   useEffect(() => {
     if (!isCreating) {
-      createInputRef.current?.blur();
+      if (restoreCreateFocus.current) {
+        restoreCreateFocus.current = false;
+        createButton.current?.focus();
+      }
       return;
     }
     const focusTimer = setTimeout(() => createInputRef.current?.focus(), 180);
@@ -367,6 +374,7 @@ export function SavePopup({
         overrides: new Map(current.scope === selectionScope ? current.overrides : []).set(listMembershipKey(list), true),
       }));
       setIsCreating(false);
+      setSearch('');
       setNewListName('');
       setMessage({ type: 'success', text: `${list.name} created and selected.` });
       await haptic('success');
@@ -379,6 +387,7 @@ export function SavePopup({
       if (authSessionLifecycle.isCurrent(generation)) setMessage({ type: 'error', text: error instanceof Error ? error.message : 'Could not create List.' });
     },
     onSettled: (_result, _error, generation) => {
+      submitting.current = false;
       if (authSessionLifecycle.isCurrent(generation)) setPending(current => ({ ...current, create: false }));
     },
   });
@@ -506,6 +515,7 @@ export function SavePopup({
       if (mountedRef.current) closeTimer.current = setTimeout(closeAnimated, 900);
     },
     onSettled: (_result, _error, input) => {
+      submitting.current = false;
       if (authSessionLifecycle.isCurrent(input.generation)) setPending(current => ({ ...current, save: false }));
     },
   });
@@ -528,14 +538,33 @@ export function SavePopup({
   };
 
   const beginListCreation = () => {
-    if (creationBlocked) return;
+    if (creationBlocked || submitting.current) return;
+    if (closeTimer.current) clearTimeout(closeTimer.current);
     setMessage(null);
+    restoreCreateFocus.current = true;
     setIsCreating(true);
     void haptic();
   };
 
+  const cancelCreation = () => {
+    if (mutationBusy || submitting.current) return;
+    setIsCreating(false);
+    setNewListName('');
+  };
+  const submitCreation = () => {
+    if (!newListName.trim() || creationBlocked || submitting.current) return;
+    submitting.current = true;
+    createMutation.mutate(renderGeneration);
+  };
+
   const removing = selectedIds.size === 0 && (serverSelectedIds.size > 0 || saved === true);
   const confirmingRemoval = removing && removalScope === selectionScope;
+  const requestClose = () => {
+    // A submitted mutation keeps running against its row if the sheet closes.
+    if (isCreating && !mutationBusy && !submitting.current) cancelCreation();
+    else if (confirmingRemoval) setRemovalScope(null);
+    else closeAnimated();
+  };
   const saveDisabled = mutationBusy
     || (selectedIds.size === 0 && !removing)
     || listsQuery.isLoading
@@ -548,14 +577,14 @@ export function SavePopup({
     <Modal
       animationType="none"
       navigationBarTranslucent
-      onRequestClose={closeAnimated}
+      onRequestClose={requestClose}
       presentationStyle="overFullScreen"
       statusBarTranslucent
       transparent
       visible
     >
       <View style={styles.root}>
-        <Pressable accessibilityLabel="Close save sheet" accessibilityRole="button" onPress={closeAnimated} style={StyleSheet.absoluteFill}>
+        <Pressable accessible={false} focusable={false} onPress={requestClose} style={StyleSheet.absoluteFill}>
           <Animated.View style={[styles.overlay, { backgroundColor: palette.overlay, opacity: overlayOpacity }]}>
             <BlurView intensity={22} tint="dark" style={StyleSheet.absoluteFill} />
           </Animated.View>
@@ -579,7 +608,9 @@ export function SavePopup({
               },
             ]}
           >
-            <View style={{ flexShrink: 1, minHeight: 0 }} accessibilityElementsHidden={isCreating} importantForAccessibility={isCreating ? "no-hide-descendants" : "auto"}>
+            <View style={{ flexShrink: 1, minHeight: 0 }} accessibilityElementsHidden={isCreating}
+              importantForAccessibility={isCreating ? 'no-hide-descendants' : 'auto'}
+              {...(Platform.OS === 'web' ? { inert: isCreating } : {})}>
             <FlatList
               style={{ flexGrow: 0, flexShrink: 1, minHeight: 0 }}
               data={filteredLists}
@@ -598,7 +629,7 @@ export function SavePopup({
                   <View style={styles.headerText}>
                     <Text style={[styles.title, { color: palette.text }]}>Save repository</Text>
                     <Text numberOfLines={1} style={[styles.subtitle, { color: palette.secondary }]}>
-                      {repoName ? `Add ${repoName} to one or more Lists` : 'Choose one or more Lists'}
+                      {repoName || 'Choose one or more Lists'}
                     </Text>
                   </View>
                   <Pressable accessibilityLabel="Close" accessibilityRole="button" hitSlop={14} onPress={closeAnimated} style={[styles.closeButton, { backgroundColor: palette.elevated }]}>
@@ -606,7 +637,7 @@ export function SavePopup({
                   </Pressable>
                 </View>
 
-                <View style={[styles.search, { backgroundColor: palette.elevated, borderColor: palette.border }]}>
+                {lists.length > 0 && <View style={[styles.search, { backgroundColor: palette.elevated, borderColor: palette.border }]}>
                   <Search color={palette.tertiary} size={19} />
                   <TextInput
                     ref={searchInputRef}
@@ -622,12 +653,13 @@ export function SavePopup({
                       <X color={palette.tertiary} size={17} />
                     </Pressable>
                   ) : null}
-                </View>
+                </View>}
 
                 {repository?.id === repoId && viewerUserId ? (
                   <View style={styles.pinSection}>
                     <Pressable
                       accessibilityLabel="Pin to profile"
+                      accessibilityHint="Only on this device. This takes effect immediately and does not save to a List."
                       accessibilityRole="checkbox"
                       aria-checked={isPinned}
                       accessibilityState={{ checked: isPinned, disabled: pinDisabled, busy: pinBusy }}
@@ -636,7 +668,10 @@ export function SavePopup({
                       style={[styles.pinRow, { backgroundColor: isPinned ? `${palette.accent}16` : palette.elevated, borderColor: isPinned ? palette.accent : palette.border }]}
                     >
                       <Pin color={isPinned ? palette.accent : palette.secondary} size={18} />
-                      <Text style={[styles.pinLabel, { color: palette.text }]}>Pin to profile</Text>
+                      <View style={styles.pinCopy}>
+                        <Text style={[styles.pinLabel, { color: palette.text }]}>Pin to profile</Text>
+                        <Text style={[styles.pinHint, { color: palette.secondary }]}>On this device only · Updates instantly</Text>
+                      </View>
                       {pinBusy || pinsQuery.isPending ? <ActivityIndicator color={palette.accent} size="small" /> : (
                         <View style={[styles.checkbox, { backgroundColor: isPinned ? palette.accent : 'transparent', borderColor: isPinned ? palette.accent : palette.tertiary }]}>
                           {isPinned ? <Check color={palette.accentText} size={13} strokeWidth={3} /> : null}
@@ -661,7 +696,7 @@ export function SavePopup({
                       accessibilityState={{ disabled: listsQuery.isFetching }}
                       disabled={listsQuery.isFetching}
                       onPress={() => void listsQuery.refetch()}
-                      style={{ minHeight: 44, paddingHorizontal: 20, justifyContent: 'center', borderRadius: 12, backgroundColor: palette.elevated }}
+                      style={{ minHeight: 48, paddingHorizontal: 20, justifyContent: 'center', borderRadius: 12, backgroundColor: palette.elevated }}
                     >
                       <Text style={{ color: palette.text }}>Retry</Text>
                     </Pressable>
@@ -699,7 +734,7 @@ export function SavePopup({
                         </Animated.View>
                       </View>
                       <View style={styles.collectionCopy}>
-                        <Text numberOfLines={1} style={[styles.collectionName, { color: palette.text }]}>{list.name}</Text>
+                        <Text numberOfLines={2} style={[styles.collectionName, { color: palette.text }]}>{list.name}</Text>
                         <Text numberOfLines={1} style={[styles.collectionMeta, { color: palette.secondary }]}>
                           {list.repositoryCount} {list.repositoryCount === 1 ? 'repository' : 'repositories'}
                         </Text>
@@ -744,7 +779,7 @@ export function SavePopup({
                 </View>
               ) : null}
 
-              {!message && !listsQuery.isLoading && !listsQuery.isError && (
+              {(!message || selectedIds.size > 0 && !isSaving) && !listsQuery.isLoading && !listsQuery.isError && (
                 <Text accessibilityLiveRegion="polite" style={[styles.selectionCount, { color: palette.secondary }]}>
                   {confirmingRemoval ? 'Remove this repository from all your Lists?'
                     : removing ? 'No Lists selected. Removing will clear this save.'
@@ -767,7 +802,7 @@ export function SavePopup({
                     pointerEvents="none"
                     style={{
                       flex: 1,
-                      minHeight: 44,
+                      minHeight: 48,
                       paddingHorizontal: 10,
                       flexDirection: 'row',
                       alignItems: 'center',
@@ -775,12 +810,13 @@ export function SavePopup({
                       gap: 7,
                     }}
                   >
-                    <Plus color={palette.accent} size={18} strokeWidth={2.4} />
+                    {!confirmingRemoval && <Plus color={palette.accent} size={18} strokeWidth={2.4} />}
                     <Text numberOfLines={1} style={[styles.newButtonText, { color: palette.text }]}>
                       {confirmingRemoval ? 'Cancel' : 'New List'}
                     </Text>
                   </View>
                   <Pressable
+                    ref={createButton}
                     accessibilityLabel={confirmingRemoval ? 'Cancel removal' : 'Create new List'}
                     accessibilityRole="button"
                     accessibilityState={{ disabled: creationBlocked }}
@@ -793,6 +829,7 @@ export function SavePopup({
                 <View
                   style={[
                     styles.saveButtonFrame,
+                    !removing && !saveDisabled && styles.saveGlow,
                     { backgroundColor: removing ? '#FF918C' : palette.saveAccent },
                     saveDisabled && styles.disabled,
                   ]}
@@ -801,7 +838,7 @@ export function SavePopup({
                     pointerEvents="none"
                     style={{
                       flex: 1,
-                      minHeight: 44,
+                      minHeight: 48,
                       paddingHorizontal: 12,
                       alignItems: 'center',
                       justifyContent: 'center',
@@ -809,7 +846,7 @@ export function SavePopup({
                   >
                     {isSaving ? <ActivityIndicator color={palette.saveAccentText} /> : (
                       <Text style={[styles.saveText, { color: palette.saveAccentText }]}>
-                        {confirmingRemoval ? 'Confirm' : removing ? 'Remove' : 'Save'}
+                        {confirmingRemoval ? 'Remove all' : removing ? 'Remove' : 'Save'}
                       </Text>
                     )}
                   </View>
@@ -820,7 +857,7 @@ export function SavePopup({
                     accessibilityState={{ disabled: saveDisabled }}
                     disabled={saveDisabled}
                     onPress={() => {
-                      if (!repoId || saveDisabled) return;
+                      if (!repoId || saveDisabled || submitting.current) return;
                       if (removing && !confirmingRemoval) {
                         setMessage(null);
                         setRemovalScope(selectionScope);
@@ -835,6 +872,7 @@ export function SavePopup({
                         ...(impressionEventId?{impression_event_id:impressionEventId}:{}),
                         position: position ?? null,
                       }));
+                      submitting.current = true;
                       saveMutation.mutate({ listIds: [...selectedIds], event, generation: renderGeneration });
                     }}
                     style={StyleSheet.absoluteFill}
@@ -848,10 +886,10 @@ export function SavePopup({
               <View accessibilityViewIsModal style={styles.creationOverlay}>
                 <BlurView intensity={18} tint="dark" style={StyleSheet.absoluteFill} />
                 <Pressable
-                  accessibilityLabel="Cancel List creation"
-                  accessibilityRole="button"
+                  accessible={false}
+                  focusable={false}
                   disabled={mutationBusy}
-                  onPress={() => { setIsCreating(false); setNewListName(''); setMessage(null); }}
+                  onPress={cancelCreation}
                   style={[StyleSheet.absoluteFill, styles.creationDim]}
                 />
                 <ScrollView keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" style={{ maxHeight: "100%", width: "100%", maxWidth: 350 }} contentContainerStyle={[styles.createPanel, { backgroundColor: palette.elevatedStrong, borderColor: palette.border }]}>
@@ -865,7 +903,7 @@ export function SavePopup({
                       accessibilityRole="button"
                       disabled={mutationBusy}
                       hitSlop={14}
-                      onPress={() => { setIsCreating(false); setNewListName(''); setMessage(null); }}
+                      onPress={cancelCreation}
                       style={[styles.createClose, { backgroundColor: palette.elevated }]}
                     >
                       <X color={palette.secondary} size={18} />
@@ -877,7 +915,7 @@ export function SavePopup({
                     ref={createInputRef}
                     maxLength={100}
                     onChangeText={(value) => { setNewListName(value); if (message) setMessage(null); }}
-                    onSubmitEditing={() => { if (newListName.trim() && !creationBlocked) createMutation.mutate(renderGeneration); }}
+                    onSubmitEditing={submitCreation}
                     placeholder="List name"
                     placeholderTextColor={palette.secondary}
                     returnKeyType="done"
@@ -891,7 +929,7 @@ export function SavePopup({
                     accessibilityRole="button"
                     accessibilityState={{ disabled: !newListName.trim() || creationBlocked }}
                     disabled={!newListName.trim() || creationBlocked}
-                    onPress={() => { if (newListName.trim() && !creationBlocked) createMutation.mutate(renderGeneration); }}
+                    onPress={submitCreation}
                     style={({ pressed }) => [
                       styles.createSubmit,
                       { backgroundColor: removing ? '#FF918C' : palette.saveAccent },
@@ -922,14 +960,16 @@ const styles = StyleSheet.create({
   headerText: { flex: 1, gap: 3 },
   title: { fontFamily: 'NataSans-Bold', fontSize: 19, lineHeight: 24 },
   subtitle: { fontFamily: 'NataSans-Regular', fontSize: 12, lineHeight: 16 },
-  closeButton: { width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center' },
-  search: { minHeight: 43, marginHorizontal: 14, borderWidth: 1, borderRadius: 13, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', gap: 8 },
-  searchInput: { flex: 1, minHeight: 41, fontFamily: 'NataSans-Regular', fontSize: 13 },
+  closeButton: { width: 48, height: 48, borderRadius: 24, alignItems: 'center', justifyContent: 'center' },
+  search: { minHeight: 48, marginHorizontal: 14, borderWidth: 1, borderRadius: 13, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', gap: 8 },
+  searchInput: { flex: 1, minHeight: 46, fontFamily: 'NataSans-Regular', fontSize: 13 },
   pinSection: { marginHorizontal: 14, marginTop: 12, gap: 6 },
   pinRow: { minHeight: 48, borderRadius: 13, borderWidth: 1, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', gap: 10 },
-  pinLabel: { flex: 1, fontFamily: 'NataSans-SemiBold', fontSize: 13.5 },
+  pinCopy: { flex: 1, gap: 2, paddingVertical: 5 },
+  pinHint: { fontFamily: 'NataSans-Regular', fontSize: 12, lineHeight: 17 },
+  pinLabel: { fontFamily: 'NataSans-SemiBold', fontSize: 13.5 },
   pinError: { fontFamily: 'NataSans-Regular', fontSize: 12, lineHeight: 16 },
-  pinRetry: { minHeight: 44, justifyContent: 'center' },
+  pinRetry: { minHeight: 48, justifyContent: 'center' },
   collectionList: { padding: 14, gap: 9 },
   loadingList: { minHeight: 190, position: 'relative' },
   previewLoadingOverlay: { position: 'absolute', left: 0, top: 0, right: 0, bottom: 0, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(29,29,31,0.34)' },
@@ -958,18 +998,18 @@ const styles = StyleSheet.create({
   footerActions: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   newButtonFrame: {
     flex: 1,
-    minHeight: 44,
+    minHeight: 48,
     borderWidth: 1.2,
     borderRadius: 13,
     overflow: 'hidden',
   },
   saveButtonFrame: {
     flex: 1.12,
-    minHeight: 44,
+    minHeight: 48,
     borderRadius: 13,
     overflow: 'hidden',
-    boxShadow: '0 4px 14px rgba(48,209,88,0.28)',
   },
+  saveGlow: { boxShadow: '0 4px 14px rgba(48,209,88,0.28)' },
   newButtonText: { flexShrink: 1, fontFamily: 'NataSans-SemiBold', fontSize: 12.5 },
   creationOverlay: { position: 'absolute', left: 0, top: 0, right: 0, bottom: 0, zIndex: 20, alignItems: 'center', justifyContent: 'center', padding: 18 },
   creationDim: { backgroundColor: 'rgba(4,6,4,0.78)' },
@@ -977,11 +1017,11 @@ const styles = StyleSheet.create({
   createHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   createHeading: { flex: 1, gap: 2 },
   createTitle: { fontFamily: 'NataSans-Bold', fontSize: 15 },
-  createSubtitle: { fontFamily: 'NataSans-Regular', fontSize: 11, lineHeight: 15 },
-  createClose: { width: 34, height: 34, borderRadius: 11, alignItems: 'center', justifyContent: 'center' },
-  createInput: { minHeight: 44, borderWidth: 1, borderRadius: 12, paddingHorizontal: 12, fontFamily: 'NataSans-Regular', fontSize: 13 },
+  createSubtitle: { fontFamily: 'NataSans-Regular', fontSize: 13, lineHeight: 18 },
+  createClose: { width: 48, height: 48, borderRadius: 24, alignItems: 'center', justifyContent: 'center' },
+  createInput: { minHeight: 48, borderWidth: 1, borderRadius: 12, paddingHorizontal: 12, fontFamily: 'NataSans-Regular', fontSize: 13 },
   createError: { fontFamily: 'NataSans-Medium', fontSize: 11.5, lineHeight: 16 },
-  createSubmit: { minHeight: 44, borderRadius: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7 },
+  createSubmit: { minHeight: 48, borderRadius: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7 },
   createSubmitText: { fontFamily: 'NataSans-SemiBold', fontSize: 13.5 },
   messageRow: { minHeight: 22, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7 },
   messageText: { flexShrink: 1, fontFamily: 'NataSans-Medium', fontSize: 12, textAlign: 'center' },

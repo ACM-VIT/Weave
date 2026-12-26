@@ -129,9 +129,15 @@ describe("Membership and save sheet lifecycle", () => {
       await app.press('Save repository to selected Lists');
       assert.deepEqual(sent, []);
       await app.press('List, 0 repositories');
-      assert.equal(app.button('List, 0 repositories').props['aria-checked'], true);
-      await app.press('Save repository to selected Lists');
-      assert.deepEqual(sent, [['collection:list']]);
+      await app.press('Create new List');
+      assert.equal(app.hasNewListForm, true);
+      await app.requestClose();
+      await app.finishClose();
+      assert.equal(app.hasNewListForm, false);
+      assert.equal(app.button('List, 0 repositories').props['aria-checked'], true, 'Back keeps the pending selection');
+      const save = app.button('Save repository to selected Lists').props.onPress;
+      await act(async () => { save(); save(); });
+      assert.deepEqual(sent, [['collection:list']], 'a rapid double press submits a single event');
       await app.press('List, 0 repositories');
       await app.press('Remove repository from Lists');
       await app.press('Cancel removal');
