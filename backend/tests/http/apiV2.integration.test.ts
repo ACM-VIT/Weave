@@ -36,7 +36,7 @@ const deferredFixtureManifest = deriveReadmeMediaManifest({
 
 async function seed(): Promise<void> {
   await sqlClient`
-    TRUNCATE app.social_profiles,app.users,app.repos,app.trending_snapshots,
+    TRUNCATE app.account_deletions,app.social_profiles,app.users,app.repos,app.trending_snapshots,
       telemetry.ml_outbox,telemetry.generation_attempts CASCADE
   `;
   await sqlClient`
@@ -1590,6 +1590,7 @@ integration('registered v2 HTTP paths complete controlled integration flows', as
       const remove = (headers: ReturnType<typeof headersFor>, target = owner) =>
         fetch(base + '/api/auth/delete-account', { method: 'POST', headers,
           body: JSON.stringify({ user_id: target, confirmation: 'delete' }) });
+      await assert.rejects(sqlClient`INSERT INTO app.account_deletions(user_id) VALUES(${owner}::uuid)`, /retirement is incomplete/);
       const recent = headersFor(started);
       assert.equal((await remove(headersFor())).status, 403, 'refresh alone cannot authorize deletion');
       assert.equal((await remove(headersFor(new Date(Date.now() - 360_000).toISOString()))).status, 403);
