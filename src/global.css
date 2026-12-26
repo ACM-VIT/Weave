@@ -17,11 +17,11 @@
     outline-offset: 3px;
   }
   @supports selector(:has(*)) {
-    #explore-search:has(input:focus-visible) {
+    :is(#explore-search, #list-search):has(input:focus-visible) {
       outline: 2px solid #63E08A;
       outline-offset: 2px;
     }
-    #explore-search input:focus-visible {
+    :is(#explore-search, #list-search) input:focus-visible {
       outline: none !important;
     }
   }

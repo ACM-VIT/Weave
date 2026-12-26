@@ -24,7 +24,7 @@ describe("Membership and save sheet lifecycle", () => {
       await app.open(0, 'onSavePress');
       assert.deepEqual(app.saveListOrder, ['a', 'b']);
       await app.press('B, 0 repositories'); await app.press('Save repository to selected Lists');
-      await waitForReadmeState(() => app.button('B, 1 repositories')?.props.accessibilityState.checked === true);
+      await waitForReadmeState(() => app.button('B, 1 repository')?.props.accessibilityState.checked === true);
       assert.deepEqual(app.saveListOrder, ['a', 'b'], 'the refreshed recently-saved order must not move cards in an open sheet');
       await app.requestClose(); await app.finishClose(); await app.open(0, 'onSavePress');
       assert.deepEqual(app.saveListOrder, ['b', 'a'], 'the next opening adopts the refreshed server order');
@@ -64,12 +64,12 @@ describe("Membership and save sheet lifecycle", () => {
       await app.press('Pin to profile');
       await waitForReadmeState(() => app.messages.includes('Could not update pin. Try again.'));
       assert.equal(app.button('Pin to profile').props.accessibilityState.checked, false);
-      assert.equal(app.button('Selected, 1 repositories').props.accessibilityState.checked, true);
+      assert.equal(app.button('Selected, 1 repository').props.accessibilityState.checked, true);
       assert.deepEqual(await app.pins(), []);
       app.setPinStorageFailure(false);
       await app.press('Pin to profile');
       await waitForReadmeState(() => app.button('Pin to profile').props.accessibilityState.checked === true);
-      assert.equal(app.button('Selected, 1 repositories').props.accessibilityState.checked, true);
+      assert.equal(app.button('Selected, 1 repository').props.accessibilityState.checked, true);
     } finally { await app.unmount(); }
   });
   test('reading alone never fetches List memberships and an explicit Save touch warms the picker', async () => {
@@ -88,7 +88,7 @@ describe("Membership and save sheet lifecycle", () => {
       assert.equal(app.mountedOverlays, 0);
       await app.open(0, 'onSavePress');
       assert.deepEqual(app.requests, ['save:repo']);
-      assert.equal(app.button('Warmed List, 1 repositories').props.accessibilityState.checked, true);
+      assert.equal(app.button('Warmed List, 1 repository').props.accessibilityState.checked, true);
       assert.equal(app.button('Save repository to selected Lists').props.disabled, false);
     } finally {await app.unmount();}
   });
@@ -156,14 +156,14 @@ describe("Membership and save sheet lifecycle", () => {
     app.client.setQueryData(['repository-lists','viewer',repo],lists,{updatedAt:1});
     await app.mountStandaloneSave(repo);
     try {
-      assert.equal(app.button('C, 1 repositories').props.disabled,false);
+      assert.equal(app.button('C, 1 repository').props.disabled,false);
       assert.equal(app.button('Save repository to selected Lists').props.disabled,true,'saving waits for the complete current baseline');
-      await app.press('C, 1 repositories');
+      await app.press('C, 1 repository');
       await act(async()=>{finish(lists.map(list=>({...list,selected:list.id==='B'})));await new Promise(resolve=>setTimeout(resolve,0));});
-      await waitForReadmeState(() => app.button('B, 1 repositories').props.accessibilityState.checked);
-      assert.equal(app.button('A, 1 repositories').props.accessibilityState.checked,false);
-      assert.equal(app.button('B, 1 repositories').props.accessibilityState.checked,true);
-      assert.equal(app.button('C, 1 repositories').props.accessibilityState.checked,true);
+      await waitForReadmeState(() => app.button('B, 1 repository').props.accessibilityState.checked);
+      assert.equal(app.button('A, 1 repository').props.accessibilityState.checked,false);
+      assert.equal(app.button('B, 1 repository').props.accessibilityState.checked,true);
+      assert.equal(app.button('C, 1 repository').props.accessibilityState.checked,true);
       await app.press('Save repository to selected Lists');
       assert.deepEqual(submitted.sort(),['collection:B','collection:C']);
     } finally {await app.unmount();}
@@ -477,8 +477,8 @@ describe("Swipe admission", () => {
 });
 
 
-test('the windowed save grid retains offscreen memberships while filtering and creating a List', async()=>{
-  const app=feed([],true);const submitted:string[][]=[];
+test('the windowed List picker retains offscreen memberships while filtering and creating a List', async()=>{
+  const app=feed([], true, { platform: 'web' });const submitted:string[][]=[];
   app.setSave(async(_repo, selected)=>{
     submitted.push([...selected]);
     return {saved:true,selectedListIds:selected,saveStateChanged:false};
@@ -492,7 +492,8 @@ test('the windowed save grid retains offscreen memberships while filtering and c
     await waitForReadmeState(()=>app.messages.includes('List 00000'));
     assert.ok(!app.messages.includes('List 04999'),'the selected tail membership is outside the render window');
     await app.moveListWindow(2500);
-    await app.press('List 02500, 2500 repositories');
+    const row = app.button('List 02500, 2500 repositories');
+    await act(async () => row.props.onKeyDown({ key: ' ', preventDefault() {} }));
     await app.moveListWindow(0);
     assert.ok(!app.messages.includes('List 02500'));
     await app.moveListWindow(2500);

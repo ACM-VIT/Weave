@@ -1,3 +1,4 @@
+import { checkboxProps } from '../../utils/checkbox';
 import { useRef, useState } from 'react';
 import { Platform, Pressable, Text, TextInput, View } from 'react-native';
 import { KeyboardForm } from '@/components/keyboard/keyboard-layout';
@@ -91,15 +92,8 @@ export default function PreferencesScreen({ onBack }: { onBack?: () => void }) {
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: 10 }}>
             {TOPICS.map(topic => {
               const checked = selected.includes(topic.id);
-              return <Pressable key={topic.id} accessibilityRole="checkbox" accessibilityLabel={topic.label}
-                accessibilityState={{ checked, disabled: blocked }} aria-checked={checked} disabled={blocked}
-                {...(Platform.OS === 'web' ? { onKeyDown: (event: React.KeyboardEvent) => {
-                  if (event.key === ' ') {
-                    event.preventDefault();
-                    if (!event.repeat && !blocked) toggleTopic(topic.id, topic.interest);
-                  }
-                } } : {})}
-                onPress={() => toggleTopic(topic.id, topic.interest)}
+              return <Pressable key={topic.id} accessibilityLabel={topic.label}
+                {...checkboxProps(Platform.OS, checked, blocked, () => toggleTopic(topic.id, topic.interest))}
                 style={{ width: '48%', minHeight: 56, paddingHorizontal: 9, paddingVertical: 12, borderRadius: 12,
                   flexDirection: 'row', alignItems: 'center', borderWidth: 1,
                   borderColor: checked ? '#63E08A' : 'rgba(255,255,255,0.14)',

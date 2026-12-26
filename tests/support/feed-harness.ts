@@ -79,9 +79,9 @@ export function feed(ids: string[], reducedMotion = false, attribution?: { owner
     FlatList: (props: any) => {
       const [first, setFirst] = React.useState(0);
       moveSaveWindow = setFirst;
-      if (props.numColumns === 2) return React.createElement('FlatList', props,
+      if (props.accessibilityLabel === 'Choose Lists') return React.createElement('FlatList', props,
         props.ListHeaderComponent,
-        props.data.length ? props.data.slice(first, first + props.initialNumToRender * props.numColumns).map((item: any, index: number) =>
+        props.data.length ? props.data.slice(first, first + props.initialNumToRender * (props.numColumns ?? 1)).map((item: any, index: number) =>
           React.createElement(React.Fragment, {key: props.keyExtractor(item)}, props.renderItem({item, index:first+index}))) : props.ListEmptyComponent,
       );
       return Array.isArray(props.data) && typeof props.renderItem === 'function'
@@ -202,7 +202,7 @@ export function feed(ids: string[], reducedMotion = false, attribution?: { owner
     requests, events, navigations, client,
     setPinStorageFailure(value: boolean) { pinStorageFailure = value; },
     async pins(owner = attribution?.ownerId ?? 'viewer') { return loadSource('src/services/pinnedRepositoryStorage.ts').loadPinnedRepositories(owner); },
-    get saveListOrder() { return root.root.findAllByType('FlatList').find(node => node.props.numColumns === 2)!.props.data.map((list: any) => list.id); },
+    get saveListOrder() { return root.root.findAllByType('FlatList').find(node => node.props.accessibilityLabel === 'Choose Lists')!.props.data.map((list: any) => list.id); },
     async moveListWindow(index: number) { await act(async () => { moveSaveWindow(index); }); },
     async setViewable(value: boolean) { viewable = value; await act(async () => { root.update(renderRows()); }); },
     get swipe() {return root.root.findAllByType('GestureDetector').find(node => node.props.gesture.config.activeOffsetX !== undefined)!.props;},

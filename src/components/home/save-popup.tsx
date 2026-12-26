@@ -1,3 +1,4 @@
+import { checkboxProps } from '../../utils/checkbox';
 import { authSessionLifecycle } from '@/api/session-lifecycle';
 import { useReducedMotion } from 'react-native-reanimated';
 import { KeyboardSurface } from '@/components/keyboard/keyboard-layout';
@@ -83,7 +84,6 @@ type SavePopupProps = {
 
 const SHEET_HORIZONTAL_MARGIN = 24;
 const SHEET_MAX_WIDTH = 480;
-const COLLECTION_GRID_GAP = 12;
 
 const palette = {
   background: REFERENCE_THEME.surface,
@@ -100,30 +100,6 @@ const palette = {
   overlay: 'rgba(0,0,0,0.70)',
   danger: REFERENCE_THEME.danger,
 };
-
-function ListLayoutPreview({ loading = false }: { loading?: boolean }) {
-  return (
-    <View style={styles.loadingList}>
-      <View accessibilityLabel="List card layout" style={styles.skeletonGrid}>
-        {[0, 1, 2, 3].map((item) => (
-          <View key={item} style={[styles.skeleton, { backgroundColor: palette.elevated, borderColor: palette.border }]}>
-            <View style={styles.skeletonTopRow}>
-              <View style={[styles.skeletonIcon, { backgroundColor: palette.elevatedStrong }]} />
-              <View style={[styles.skeletonCheck, { borderColor: palette.tertiary }]} />
-            </View>
-            <View style={[styles.skeletonLine, { backgroundColor: palette.elevatedStrong }]} />
-            <View style={[styles.skeletonLineShort, { backgroundColor: palette.elevatedStrong }]} />
-          </View>
-        ))}
-      </View>
-      {loading ? (
-        <View accessibilityLabel="Loading Lists" accessibilityLiveRegion="polite" style={styles.previewLoadingOverlay}>
-          <ActivityIndicator color={palette.accent} size="small" />
-        </View>
-      ) : null}
-    </View>
-  );
-}
 
 export function SavePopup({
   isVisible,
@@ -275,7 +251,7 @@ export function SavePopup({
     );
   }, [lists, search]);
   const sheetWidth = Math.min(Math.max(width - SHEET_HORIZONTAL_MARGIN, 0), SHEET_MAX_WIDTH);
-  const sheetMaxHeight = Math.min(460, height * 0.82);
+  const sheetMaxHeight = Math.min(620, height * 0.90);
 
   const haptic = useCallback(async (kind: 'selection' | 'success' = 'selection') => {
     if (process.env.EXPO_OS === 'web') return;
@@ -286,7 +262,7 @@ export function SavePopup({
     }
   }, []);
 
-  const closeAnimated = useCallback(() => {
+  const closeAnimated = () => {
     Keyboard.dismiss();
     Animated.parallel([
       Animated.timing(translateY, {
@@ -310,7 +286,7 @@ export function SavePopup({
       setLocalSelection({ scope: selectionScope, overrides: new Map() });
       onClose();
     });
-  }, [modalHeight, onClose, overlayOpacity, selectionScope, translateY, reducedMotion]);
+  };
 
   useEffect(() => {
     if (!isVisible) return;
@@ -376,7 +352,7 @@ export function SavePopup({
       setIsCreating(false);
       setSearch('');
       setNewListName('');
-      setMessage({ type: 'success', text: `${list.name} created and selected.` });
+      setMessage({ type: 'success', text: 'List created and selected.' });
       await haptic('success');
       if (!authSessionLifecycle.isCurrent(generation)) return;
       await queryClient.invalidateQueries({
@@ -615,12 +591,11 @@ export function SavePopup({
               style={{ flexGrow: 0, flexShrink: 1, minHeight: 0 }}
               data={filteredLists}
               keyExtractor={listMembershipKey}
-              numColumns={2}
-              initialNumToRender={4}
+              accessibilityLabel="Choose Lists"
+              initialNumToRender={8}
               maxToRenderPerBatch={4}
               windowSize={3}
               extraData={selectedIds}
-              columnWrapperStyle={styles.collectionRow}
               contentContainerStyle={{ paddingBottom: filteredLists.length ? 14 : 0 }}
               keyboardDismissMode="on-drag"
               keyboardShouldPersistTaps="handled"
@@ -637,12 +612,15 @@ export function SavePopup({
                   </Pressable>
                 </View>
 
-                {lists.length > 0 && <View style={[styles.search, { backgroundColor: palette.elevated, borderColor: palette.border }]}>
+                {lists.length > 0 && <View nativeID="list-search" style={[styles.search, { backgroundColor: palette.elevated, borderColor: palette.border }]}>
                   <Search color={palette.tertiary} size={19} />
                   <TextInput
                     ref={searchInputRef}
                     accessibilityLabel="Search Lists"
-                    onChangeText={setSearch}
+                    onChangeText={text => {
+                      if (localMessage?.type === 'success') setLocalMessage(null);
+                      setSearch(text);
+                    }}
                     placeholder="Search Lists"
                     placeholderTextColor={palette.secondary}
                     style={[styles.searchInput, { color: palette.text }]}
@@ -660,11 +638,10 @@ export function SavePopup({
                     <Pressable
                       accessibilityLabel="Pin to profile"
                       accessibilityHint="Only on this device. This takes effect immediately and does not save to a List."
-                      accessibilityRole="checkbox"
-                      aria-checked={isPinned}
-                      accessibilityState={{ checked: isPinned, disabled: pinDisabled, busy: pinBusy }}
-                      disabled={pinDisabled}
-                      onPress={() => { pinMutation.mutate({ pinned: !isPinned, generation: renderGeneration }); void haptic(); }}
+                      {...checkboxProps(Platform.OS, isPinned, pinDisabled, () => {
+                        pinMutation.mutate({ pinned: !isPinned, generation: renderGeneration });
+                        void haptic();
+                      }, pinBusy)}
                       style={[styles.pinRow, { backgroundColor: isPinned ? `${palette.accent}16` : palette.elevated, borderColor: isPinned ? palette.accent : palette.border }]}
                     >
                       <Pin color={isPinned ? palette.accent : palette.secondary} size={18} />
@@ -707,59 +684,41 @@ export function SavePopup({
                 const membershipId = listMembershipKey(list);
                 const selected = selectedIds.has(membershipId);
                 const accent = list.color || palette.accent;
+                const count = `${list.repositoryCount} ${list.repositoryCount === 1 ? 'repository' : 'repositories'}`;
                 return (
-                  <View
-                    style={[
-                      styles.collectionCard,
-                      {
-                        backgroundColor: selected ? `${accent}16` : palette.elevated,
-                        borderColor: selected ? accent : palette.border,
-                      },
-                    ]}
+                  <Pressable cssInterop={false}
+                    accessibilityLabel={`${list.name}, ${count}`}
+                    {...checkboxProps(Platform.OS, selected, selectionBlocked, () => toggleList(membershipId))}
+                    style={({ pressed }) => [styles.collectionRow, {
+                      opacity: pressed ? 0.75 : 1,
+                      backgroundColor: selected ? `${accent}16` : palette.elevated,
+                      borderColor: selected ? accent : palette.border,
+                    }]}
                   >
-                    <View pointerEvents="none" style={styles.collectionCardContent}>
-                      <View style={styles.collectionTopRow}>
-                        <View style={[styles.collectionIcon, { backgroundColor: `${accent}20` }]}>
-                          {list.icon ? (
-                            <Text style={styles.emoji}>{list.icon}</Text>
-                          ) : (
-                            <FolderHeart color={accent} size={18} />
-                          )}
-                        </View>
-                        <Animated.View style={[
-                          styles.checkbox,
-                          { backgroundColor: selected ? accent : 'transparent', borderColor: selected ? accent : palette.tertiary },
-                        ]}>
-                          {selected ? <Check color="#101510" size={13} strokeWidth={3} /> : null}
-                        </Animated.View>
-                      </View>
-                      <View style={styles.collectionCopy}>
-                        <Text numberOfLines={2} style={[styles.collectionName, { color: palette.text }]}>{list.name}</Text>
-                        <Text numberOfLines={1} style={[styles.collectionMeta, { color: palette.secondary }]}>
-                          {list.repositoryCount} {list.repositoryCount === 1 ? 'repository' : 'repositories'}
-                        </Text>
-                      </View>
+                    <View style={[styles.collectionIcon, { backgroundColor: `${accent}20` }]}>
+                      {list.icon ? <Text style={styles.emoji}>{list.icon}</Text> : <FolderHeart color={accent} size={18} />}
                     </View>
-                    <Pressable
-                      accessibilityLabel={`${list.name}, ${list.repositoryCount} repositories`}
-                      accessibilityRole="checkbox"
-                      aria-checked={selected}
-                      accessibilityState={{ checked: selected, disabled: selectionBlocked }}
-                      disabled={selectionBlocked}
-                      onPress={() => toggleList(membershipId)}
-                      style={StyleSheet.absoluteFill}
-                    />
-                  </View>
+                    <View style={styles.collectionCopy}>
+                      <Text style={[styles.collectionName, { color: palette.text }]}>{list.name}</Text>
+                      <Text style={[styles.collectionMeta, { color: palette.secondary }]}>{count}</Text>
+                    </View>
+                    <View style={[styles.checkbox, {
+                      backgroundColor: selected ? accent : 'transparent', borderColor: selected ? accent : palette.tertiary,
+                    }]}>
+                      {selected ? <Check color="#101510" size={13} strokeWidth={3} /> : null}
+                    </View>
+                  </Pressable>
                 );
               }}
               ListEmptyComponent={
                 <View style={styles.collectionList}>
                   {listsQuery.isLoading && lists.length === 0 ? (
-                    <ListLayoutPreview loading />
+                    <ActivityIndicator accessibilityLabel="Loading Lists" accessibilityLiveRegion="polite"
+                      style={{ minHeight: 96 }} color={palette.accent} />
                   ) : listsQuery.isError && lists.length === 0 ? null : (
                     <View style={styles.centerState}>
-                      <Sparkles color={palette.accent} size={30} />
-                      <Text style={[styles.stateTitle, { color: palette.text }]}>
+                      {!search && <Sparkles color={palette.accent} size={30} />}
+                      <Text accessibilityLiveRegion="polite" style={[styles.stateTitle, { color: palette.text }]}>
                         {search ? 'No matching Lists' : 'Create your first List'}
                       </Text>
                       <Text style={[styles.stateBody, { color: palette.secondary }]}>
@@ -811,7 +770,7 @@ export function SavePopup({
                     }}
                   >
                     {!confirmingRemoval && <Plus color={palette.accent} size={18} strokeWidth={2.4} />}
-                    <Text numberOfLines={1} style={[styles.newButtonText, { color: palette.text }]}>
+                    <Text style={[styles.newButtonText, { color: palette.text, flexShrink: 1, textAlign: 'center' }]}>
                       {confirmingRemoval ? 'Cancel' : 'New List'}
                     </Text>
                   </View>
@@ -845,7 +804,7 @@ export function SavePopup({
                     }}
                   >
                     {isSaving ? <ActivityIndicator color={palette.saveAccentText} /> : (
-                      <Text style={[styles.saveText, { color: palette.saveAccentText }]}>
+                      <Text style={[styles.saveText, { color: palette.saveAccentText, textAlign: 'center' }]}>
                         {confirmingRemoval ? 'Remove all' : removing ? 'Remove' : 'Save'}
                       </Text>
                     )}
@@ -962,7 +921,7 @@ const styles = StyleSheet.create({
   subtitle: { fontFamily: 'NataSans-Regular', fontSize: 12, lineHeight: 16 },
   closeButton: { width: 48, height: 48, borderRadius: 24, alignItems: 'center', justifyContent: 'center' },
   search: { minHeight: 48, marginHorizontal: 14, borderWidth: 1, borderRadius: 13, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', gap: 8 },
-  searchInput: { flex: 1, minHeight: 46, fontFamily: 'NataSans-Regular', fontSize: 13 },
+  searchInput: { flex: 1, minWidth: 0, minHeight: 46, fontFamily: 'NataSans-Regular', fontSize: 13 },
   pinSection: { marginHorizontal: 14, marginTop: 12, gap: 6 },
   pinRow: { minHeight: 48, borderRadius: 13, borderWidth: 1, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', gap: 10 },
   pinCopy: { flex: 1, gap: 2, paddingVertical: 5 },
@@ -971,26 +930,15 @@ const styles = StyleSheet.create({
   pinError: { fontFamily: 'NataSans-Regular', fontSize: 12, lineHeight: 16 },
   pinRetry: { minHeight: 48, justifyContent: 'center' },
   collectionList: { padding: 14, gap: 9 },
-  loadingList: { minHeight: 190, position: 'relative' },
-  previewLoadingOverlay: { position: 'absolute', left: 0, top: 0, right: 0, bottom: 0, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(29,29,31,0.34)' },
-  skeletonGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: COLLECTION_GRID_GAP },
-  skeleton: { flexBasis: '45%', maxWidth: '49%', minHeight: 108, flexGrow: 1, flexShrink: 0, borderWidth: 1, borderRadius: 15, padding: 10, gap: 8 },
-  skeletonTopRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  skeletonIcon: { width: 32, height: 32, borderRadius: 10 },
-  skeletonCheck: { width: 20, height: 20, borderWidth: 1.4, borderRadius: 7 },
-  skeletonLine: { width: '72%', height: 9, borderRadius: 5 },
-  skeletonLineShort: { width: '48%', height: 7, borderRadius: 4 },
-  collectionRow: { paddingHorizontal: 14, marginTop: COLLECTION_GRID_GAP, columnGap: COLLECTION_GRID_GAP },
-  collectionCard: { flexBasis: '45%', maxWidth: '49%', minHeight: 92, flexGrow: 1, flexShrink: 0, borderWidth: 1.2, borderRadius: 16, overflow: 'hidden', boxShadow: '0 4px 14px rgba(0,0,0,0.18)' },
-  collectionCardContent: { flex: 1, padding: 10, gap: 7 },
-  collectionTopRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  collectionRow: { marginHorizontal: 14, marginTop: 10, minHeight: 64, padding: 10, flexDirection: 'row',
+    alignItems: 'center', gap: 10, borderWidth: 1, borderRadius: 13 },
   collectionIcon: { width: 32, height: 32, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
   emoji: { fontSize: 17 },
-  collectionCopy: { gap: 1 },
+  collectionCopy: { gap: 3, flex: 1, minWidth: 0 },
   collectionName: { fontFamily: 'NataSans-SemiBold', fontSize: 13.5, lineHeight: 18 },
-  collectionMeta: { fontFamily: 'NataSans-Regular', fontSize: 10.5, lineHeight: 14, fontVariant: ['tabular-nums'] },
+  collectionMeta: { fontFamily: 'NataSans-Regular', fontSize: 12, lineHeight: 16, fontVariant: ['tabular-nums'] },
   checkbox: { width: 20, height: 20, borderRadius: 7, borderWidth: 1.4, alignItems: 'center', justifyContent: 'center' },
-  centerState: { minHeight: 174, paddingHorizontal: 24, alignItems: 'center', justifyContent: 'center', gap: 8 },
+  centerState: { minHeight: 108, paddingHorizontal: 12, alignItems: 'center', justifyContent: 'center', gap: 8 },
   stateTitle: { fontFamily: 'NataSans-Bold', fontSize: 16, textAlign: 'center' },
   stateBody: { fontFamily: 'NataSans-Regular', fontSize: 12.5, lineHeight: 18, textAlign: 'center' },
   footer: { flexShrink: 0, marginTop: 8, borderTopWidth: 1, paddingHorizontal: 14, paddingTop: 10, paddingBottom: 14, gap: 9 },
