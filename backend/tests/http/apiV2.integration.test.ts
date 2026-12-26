@@ -1578,9 +1578,12 @@ integration('registered v2 HTTP paths complete controlled integration flows', as
 
     await t.test('deletion requires fresh sign-in, revokes every session and cannot target another account', async () => {
       const owner = crypto.randomUUID();
+      const githubProfile = crypto.randomUUID();
       const { authAttemptStartedAt, issueRefreshToken } = await import('../../services/authSessionService.js');
       await sqlClient`INSERT INTO auth.users(id) VALUES (${owner}::uuid)`;
       await sqlClient`INSERT INTO app.users(user_id,username) VALUES (${owner}::uuid,${owner})`;
+      await sqlClient`INSERT INTO app.social_profiles(profile_id,handle,profile_kind,claimed_by_user_id,display_name,avatar_url)
+        VALUES (${githubProfile}::uuid,'project-maintainer','user',${owner}::uuid,'Account name','https://example.test/photo')`;
       const started = await authAttemptStartedAt();
       await issueRefreshToken(owner, started);
       const headersFor = (authTime?: string) => ({
@@ -1629,6 +1632,12 @@ integration('registered v2 HTTP paths complete controlled integration flows', as
       assert.deepEqual((await Promise.all([run(),run()])).sort(), ['auth','idle']);
       await ready();
       assert.equal(await run(), 'complete');
+      const external = await fetch(base + '/api/v2/profiles/' + githubProfile, { headers: authHeaders });
+      assert.equal(external.status, 200);
+      const { data } = await external.json() as { data: { handle: string; display_name: string | null; avatar_url: string | null } };
+      assert.equal(data.handle, 'project-maintainer');
+      assert.equal(data.display_name, null);
+      assert.equal(data.avatar_url, null);
       const [survivor] = await sqlClient`SELECT c.parent_comment_id,e.comments_count,
         (SELECT count(*)::int FROM app.comments WHERE repo_id=e.repo_id) AS actual
         FROM app.comments c JOIN app.repo_engagement e USING(repo_id) WHERE c.comment_id=${reply.comment_id}::uuid`;
