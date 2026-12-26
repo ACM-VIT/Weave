@@ -1,3 +1,4 @@
+import { apiV2ForOwner } from './owner-request';
 import { throwIfAborted } from '../utils/abort-signal';
 import { apiV2 } from './client';
 import { getStorageItem } from '../utils/storage';
@@ -75,4 +76,24 @@ export async function getCommentsKeysetPage(repoId: string, cursor: string | nul
   throwIfAborted(signal);
   if (!token) throw new Error('Your session has expired.');
   return requestCommentsKeysetPage(repoId, cursor, path => apiV2<unknown>(path, { signal }, token));
+}
+
+export async function editComment(owner: string, original: CommentRecord, text: string) {
+  const updated = normalizeComment(await apiV2ForOwner(owner,
+    `/comments/${encodeURIComponent(original.comment_id)}`, {
+      method: 'PATCH', body: JSON.stringify({ body: text.trim() }),
+    }));
+  if (!updated || updated.comment_id !== original.comment_id || updated.repo_id !== original.repo_id || updated.user_id !== owner) {
+    throw new Error('The edited comment could not be verified.');
+  }
+  return updated;
+}
+
+export async function deleteComment(owner: string, commentId: string) {
+  const result = await apiV2ForOwner<{comments_count: number}>(owner,
+    `/comments/${encodeURIComponent(commentId)}?return=count`, { method: 'DELETE' });
+  if (!Number.isSafeInteger(result.comments_count) || result.comments_count < 0) {
+    throw new Error('The new comment count could not be verified.');
+  }
+  return result.comments_count;
 }

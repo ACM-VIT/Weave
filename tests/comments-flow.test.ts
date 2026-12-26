@@ -45,7 +45,10 @@ test('reopening comments during an in-flight post cannot submit that draft twice
   app.setPost(() => { posts++; return new Promise(resolve => { finish = resolve; }); });
   await app.mount();
   try {
-    await app.open(0, 'onCommentPress'); await app.type('Post once'); await app.submit();
+    await app.open(0, 'onCommentPress'); await app.type('Post once');
+    const send = app.input.props.onSubmitEditing;
+    await act(async () => { send(); send(); });
+    assert.equal(posts, 1, 'two events before the next render submit once');
     await app.requestClose(); await app.finishClose();
     await app.open(0, 'onCommentPress');
     assert.equal(app.input.props.editable, false);
@@ -150,8 +153,6 @@ test('comment author navigation waits for the sheet to close and uses the canoni
       params: {
         username: 'sample-author',
         userId: peerId,
-        displayName: 'Sample Author',
-        followStateKnown: 'false',
       },
     }]);
 
@@ -166,7 +167,6 @@ test('comment author navigation waits for the sheet to close and uses the canoni
       params: {
         username: 'user_300000',
         userId: authorWithoutHandleId,
-        followStateKnown: 'false',
       },
     }], 'a missing handle must still route by the canonical comment author ID');
   } finally {

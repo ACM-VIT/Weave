@@ -153,6 +153,7 @@ export function feed(ids: string[], reducedMotion = false, attribution?: { owner
       createSaveCollection: () => createCollection(),
       saveRepositoryToCollections: () => saveRepository(),
     },
+    '@/api/safety': { reasons: { spam: 'Spam or scams' } },
     '../../api/comments': {
       getCommentsKeysetPage: async (id: string, cursor: string | null) => { requests.push(`comments:${id}`); return loadComments(cursor); },
       getCommentAuthor: async () => { requests.push('author'); return {}; },
@@ -173,9 +174,10 @@ export function feed(ids: string[], reducedMotion = false, attribution?: { owner
     }).outputText;
     const boundary = (specifier: string) => {
       if (specifier in mocks) return mocks[specifier];
-      if (specifier === '../action-sheet') return loadSource('src/components/action-sheet.tsx');
+      if (specifier === '@/components/community-menu') return loadSource('src/components/community-menu.tsx');
+      if (specifier === '@/components/action-sheet' || specifier === '../action-sheet') return loadSource('src/components/action-sheet.tsx');
       if (specifier.startsWith('@/')) return loadSource(`src/${specifier.slice(2)}.ts`);
-      if (/^\.\/(CommentSheet|ReadmePopup|FeedReadmePopup|save-popup|share-repository-sheet|RepositoryScreen)$/.test(specifier)) {
+      if (/^\.\/(CommentActions|CommentSheet|ReadmePopup|FeedReadmePopup|save-popup|share-repository-sheet|RepositoryScreen)$/.test(specifier)) {
         return loadSource(`src/components/home/${specifier.slice(2)}.tsx`);
       }
       return nativeRequire(specifier);

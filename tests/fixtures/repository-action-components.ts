@@ -54,6 +54,7 @@ export function loadActionComponent(path: string, overrides: Record<string, any>
     'lucide-react-native': new Proxy({}, { get: (_, key) => typeof key === 'string' ? key : undefined }),
     '@/api/repositories': { repositoryDetailQueryKey: () => ['repository'], repositoryMetadataQueryKey:()=>['repository'], fetchRepositoryMetadata:async()=>repository, fetchRepositoryDetail: async () => repository },
     '@/constants/theme': { REFERENCE_THEME },
+    '@/components/keyboard/keyboard-layout': { KeyboardSurface: 'KeyboardSurface' },
     '@/hooks/use-modal-scroll-lock': { useModalScrollLock() {} },
     '@/hooks/use-repository-readme': {useRepositoryReadme:()=>({})},
     '@/hooks/use-repository-readme-summary': { useRepositoryReadmeSummary: () => ({ digest: null }) },

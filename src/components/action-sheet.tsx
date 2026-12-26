@@ -4,6 +4,7 @@ import { useReducedMotion } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { REFERENCE_THEME as theme } from '@/constants/theme';
+import { KeyboardSurface } from '@/components/keyboard/keyboard-layout';
 import { useModalScrollLock } from '@/hooks/use-modal-scroll-lock';
 
 /** Mount only while open. The platform modal owns focus and the back gesture. */
@@ -20,7 +21,7 @@ export function ActionSheet({ title, children, onClose, closeLabel = 'Cancel', b
   const label = busy ? 'Close' : closeLabel;
   return (
     <Modal transparent visible animationType={reducedMotion ? 'none' : 'fade'} onRequestClose={close}>
-      <View style={[styles.overlay, { paddingTop: insets.top + 16, paddingBottom: insets.bottom + 12 }]}>
+      <KeyboardSurface style={[styles.overlay, { paddingTop: insets.top + 16, paddingBottom: insets.bottom + 12 }]}>
         <Pressable accessible={false} focusable={false} onPress={close} style={StyleSheet.absoluteFill} />
         <View accessibilityViewIsModal style={styles.panel}>
           <ScrollView bounces={false} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>
@@ -32,7 +33,7 @@ export function ActionSheet({ title, children, onClose, closeLabel = 'Cancel', b
             </Pressable>
           </ScrollView>
         </View>
-      </View>
+      </KeyboardSurface>
     </Modal>
   );
 }
