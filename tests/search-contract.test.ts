@@ -341,7 +341,7 @@ test('Explore tab intent keeps stale histories and coalesces work for the select
   const cached={pages:[{items:['one'],nextOffset:20},{items:['two'],nextOffset:40},{items:['three'],nextOffset:60}],pageParams:[0,20,40]};
   client.setQueryData(key,cached,{updatedAt:1});
   try {
-    await prepareBrowseTab(client,'alice','Latest');
+    await prepareBrowseTab(client,'alice','Latest','weekly');
     assert.deepEqual(requests,[]);
     await Promise.all([prepareBrowseTab(client,'alice','Trending'),prepareBrowseTab(client,'alice','Trending')]);
     assert.deepEqual(requests,['/repositories/trending']);
@@ -353,7 +353,7 @@ test('Explore tab intent keeps stale histories and coalesces work for the select
 function exploreNavigation() {
   const filename = resolve('src/app/(tabs)/explore.tsx'), nativeRequire = createRequire(filename);
   let focused = true, viewer = 'viewer-a', physicalOffset = 0, sequence = 0, contentHeight = 6000;
-  let offline = false, paginationReads = 0, refreshReads = 0;
+  let expensive = false, offline = false, paginationReads = 0, refreshReads = 0;
   let currentSearchKey: unknown;
   const pagination: any = {hasNextPage:true,isFetching:false,isFetchingNextPage:false,isFetchNextPageError:false};
   let finishPage: (() => void) | undefined;
@@ -365,7 +365,7 @@ function exploreNavigation() {
   const List = React.forwardRef(function NavigationList(props: any, ref) {
     React.useImperativeHandle(ref, () => ({
       scrollToOffset: ({offset}: {offset:number}) => { physicalOffset = Math.min(offset,contentHeight-600); },
-      getScrollableNode: () => ({scrollHeight:contentHeight,clientHeight:600}),
+      getScrollableNode: () => ({scrollHeight:contentHeight,clientHeight:600,scrollTop:physicalOffset}),
     }));
     return React.createElement('ResultList', props, props.data.map((item: any) => React.createElement(React.Fragment,{key:item.id},props.renderItem({item}))),props.ListHeaderComponent,props.ListFooterComponent);
   });
@@ -374,14 +374,14 @@ function exploreNavigation() {
   const javascript = ts.transpileModule(readFileSync(filename,'utf8'), {fileName:filename,
     compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX,esModuleInterop:true}}).outputText;
   new Function('require','module','exports',javascript)((name:string) => {
-    if(name==='react-native')return {Platform:{OS:'web'},FlatList:List,View:'View',Text:'Text',Pressable:'Pressable',ScrollView:'ScrollView',StatusBar:'StatusBar',ActivityIndicator:'ActivityIndicator'};
+    if(name==='react-native')return {Platform:{OS:'web'},useWindowDimensions:()=>({width:820,fontScale:1}),FlatList:List,View:'View',Text:'Text',Pressable:'Pressable',ScrollView:'ScrollView',StatusBar:'StatusBar',ActivityIndicator:'ActivityIndicator'};
     if(name==='@shopify/flash-list')return {FlashList:List};
     if(name==='expo-router')return {router:{push(){}},useFocusEffect:(effect:()=>void|(()=>void))=>{
       const active=focused;
       React.useEffect(()=>active?effect():undefined,[active,effect]);
     }};
     if(name==='expo-crypto')return {randomUUID:()=>`search-${++sequence}`};
-    if(name==='@react-native-community/netinfo')return {useNetInfo:()=>({isConnected:!offline})};
+    if(name==='@react-native-community/netinfo')return {useNetInfo:()=>({isConnected:!offline,details:{isConnectionExpensive:expensive}})};
     if(name==='react-native-safe-area-context')return {useSafeAreaInsets:()=>({top:0,bottom:0})};
     if(name==='@/store/AuthContext')return {useAuth:()=>({user:{user_id:viewer}})};
     if(name==='@tanstack/react-query')return {useQueryClient:()=>({}),useInfiniteQuery:(options:any)=>{if(options.queryKey[0]==='explore-search')currentSearchKey=options.queryKey;return ({
@@ -402,17 +402,18 @@ function exploreNavigation() {
     async mount(){await render();},
     async end(){await React.act(()=>root.root.findByType('ResultList').props.onEndReached?.());},
     async pagination(state:Record<string,unknown>){Object.assign(pagination,state);await render();},
-    async network(value:boolean){offline=!value;await render();},
+    async network(value:boolean, metered = false){offline=!value;expensive=metered;await render();},
     async type(value:string){await React.act(()=>root.root.findByType('SearchBar').props.onChangeText(value));},
     async finishPage(){await React.act(async()=>{finishPage?.();await Promise.resolve();});},
     get paginationReads(){return paginationReads;},
     get refreshReads(){return refreshReads;},
     get searchKey(){return currentSearchKey;},
     get listProps(){return root.root.findByType('ResultList').props;},
-    async retry(label:string){await React.act(()=>{const button=root.root.findAllByType('Pressable').find(node=>node.findAllByType('Text').some(text=>text.props.children===label));assert.ok(button,'retained results expose recovery');button.props.onPress();});},
+    async press(label:string){await React.act(()=>{const button=root.root.findAllByType('Pressable').find(node=>node.findAllByType('Text').some(text=>text.props.children===label));assert.ok(button,'retained results expose recovery');button.props.onPress();});},
     get bottomPadding(){return root.root.findByType('ResultList').props.contentContainerStyle.paddingBottom;},
     get footerLabels(){return root.root.findAllByType('Text').map(node=>node.props.children);},
     get footerSpinners(){return root.root.findAllByType('ActivityIndicator').length;},
+    scrollBeforeEvent(offset:number){physicalOffset=offset;},
     async scroll(offset:number){physicalOffset=offset;await React.act(()=>root.root.findByType('ResultList').props.onScroll?.({nativeEvent:{contentOffset:{y:offset}}}));},
     async interrupt(){await React.act(()=>root.root.findByType('ResultList').props.onScrollBeginDrag?.());},
     async open(){await React.act(()=>root.root.findByType('RepoCard').props.onPress());},
@@ -472,18 +473,26 @@ test('mixed search cards pack into either column without holes and remain visibl
   }finally{await app.close();}
 });
 
-test('Explore automatically pages near the end without a Load more button or duplicate requests',async()=>{
+test('Explore limits each scroll to one page and keeps explicit loading available on metered connections',async()=>{
   const app=exploreNavigation();await app.mount();
   try {
     assert.ok(app.bottomPadding<=24,'the navigator already reserves the tab bar');
-    assert.ok(!app.footerLabels.includes('Load more'));
-    await app.end();await app.end();
+    assert.ok(app.footerLabels.includes('Load more'));
+    await app.end();
+    assert.equal(app.paginationReads,0,'initial layout cannot consume another page');
+    await app.interrupt();await app.end();await app.end();
     assert.equal(app.paginationReads,1,'repeated end events before a rerender must share one flight');
     await app.pagination({isFetching:true,isFetchingNextPage:true});
     assert.equal(app.footerSpinners,1);
     await app.end();assert.equal(app.paginationReads,1);
     await app.finishPage();await app.pagination({isFetching:false,isFetchingNextPage:false});
-    await app.end();assert.equal(app.paginationReads,2);
+    await app.end();assert.equal(app.paginationReads,1,'an appended page cannot trigger another without user intent');
+    await app.interrupt();await app.end();assert.equal(app.paginationReads,2);
+    await app.finishPage();
+    await app.network(true,true);await app.interrupt();await app.end();
+    assert.equal(app.paginationReads,2,'metered connections wait for an explicit action');
+    await app.press('Load more');await app.press('Load more');
+    assert.equal(app.paginationReads,3,'rapid taps share a single page');
     await app.finishPage();
   } finally {await app.close();}
 });
@@ -491,15 +500,15 @@ test('Explore automatically pages near the end without a Load more button or dup
 test('Explore automatic pagination stops on errors, offline, exhaustion and inactive screens',async()=>{
   const app=exploreNavigation();await app.mount();
   try {
-    await app.pagination({isFetchNextPageError:true});await app.end();
+    await app.pagination({isFetchNextPageError:true});await app.interrupt();await app.end();
     assert.equal(app.paginationReads,0);assert.ok(app.footerLabels.includes('Try again'));
-    await app.pagination({isFetchNextPageError:false});await app.network(false);await app.end();
-    await app.network(true);await app.pagination({hasNextPage:false});await app.end();
-    await app.pagination({hasNextPage:true});await app.focus(false);await app.end();
+    await app.pagination({isFetchNextPageError:false});await app.network(false);await app.interrupt();await app.end();
+    await app.network(true);await app.pagination({hasNextPage:false});await app.interrupt();await app.end();
+    await app.pagination({hasNextPage:true});await app.focus(false);await app.interrupt();await app.end();
     assert.equal(app.paginationReads,0);
-    await app.focus(true);await app.type('x');await app.end();
+    await app.focus(true);await app.type('x');await app.interrupt();await app.end();
     assert.equal(app.paginationReads,0,'short queries cannot issue pages');
-    await app.type('repo');await app.end();
+    await app.type('repo');await app.interrupt();await app.end();
     assert.equal(app.paginationReads,1,'search results also auto-page');
     await app.finishPage();
   } finally {await app.close();}
@@ -509,11 +518,11 @@ test('Explore retained results recover from failed refreshes and expired searche
   const app=exploreNavigation();await app.mount();
   try {
     await app.pagination({isError:true,isFetchNextPageError:false});
-    await app.retry('Try again');assert.equal(app.refreshReads,1);
+    await app.press('Try again');assert.equal(app.refreshReads,1);
     await app.type('repo');
     await app.pagination({error:Object.assign(new Error('expired'),{status:410})});
     const previous=app.searchKey;
-    await app.retry('Restart search');
+    await app.press('Restart search');
     assert.notDeepEqual(app.searchKey,previous,'expired searches restart with a new session');
     assert.equal(app.refreshReads,1,'an expired snapshot cannot be refetched');
   }finally{await app.close();}
@@ -522,7 +531,8 @@ test('Explore retained results recover from failed refreshes and expired searche
 test('Explore restores the scrolled list after repository Back without retaining hidden zero offsets', async () => {
   const app=exploreNavigation();await app.mount();
   try {
-    await app.frame();await app.scroll(915);await app.open();
+    // On web a tap can precede dispatch of the most recent scroll event.
+    await app.frame();await app.scroll(200);app.scrollBeforeEvent(915);await app.open();
     await app.focus(false);await app.scroll(0);
     await app.focus(true);await app.frame();await app.frame();
     assert.equal(app.offset,0,'focus can precede the retained list content layout');

@@ -142,24 +142,26 @@ export default function RepoCard({
   }
 
   return (
-    <Pressable
+    <Pressable cssInterop={false}
       accessibilityHint="Opens this repository"
       accessibilityLabel={`Open ${repo.name} by ${repo.owner}`}
       accessibilityRole="link"
       onPress={onPress}
-      style={{
+      style={({pressed}) => ({
+        opacity: pressed ? 0.75 : 1,
         borderRadius: 16,
         backgroundColor: '#1C1C1E',
         padding: 14,
-      }}
+      })}
     >
       <Text
         style={{
           color: '#FFFFFF',
-          fontSize: 14,
+          fontFamily: 'NataSans-SemiBold',
+          fontSize: 16,
           fontWeight: '600',
           letterSpacing: 0,
-          lineHeight: 18.9,
+          lineHeight: 22,
         }}
       >
         {repo.name}
@@ -168,23 +170,23 @@ export default function RepoCard({
         ellipsizeMode="tail"
         numberOfLines={4}
         style={{
-          color: 'rgba(235, 235, 245, 0.55)',
-          fontSize: 11.5,
-          lineHeight: 16.675,
+          color: '#B8B8C0',
+          fontSize: 13,
+          lineHeight: 19,
           marginTop: 5,
         }}
       >
         {cardSummary}
       </Text>
       {showMetrics ? (
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 11, marginTop: 8 }}>
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 11, marginTop: 8 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
             <StarIcon />
-            <Text style={{ color: 'rgba(235, 235, 245, 0.55)', fontSize: 11.5, fontWeight: '500' }}>{formatCompactCount(repo.stats.stars)}</Text>
+            <Text style={{ color: '#B8B8C0', fontSize: 13, fontWeight: '500' }}>{formatCompactCount(repo.stats.stars)}</Text>
           </View>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
             <ForkIcon />
-            <Text style={{ color: 'rgba(235, 235, 245, 0.55)', fontSize: 11.5, fontWeight: '500' }}>{formatCompactCount(repo.stats.forks)}</Text>
+            <Text style={{ color: '#B8B8C0', fontSize: 13, fontWeight: '500' }}>{formatCompactCount(repo.stats.forks)}</Text>
           </View>
         </View>
       ) : null}

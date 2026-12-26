@@ -32,10 +32,10 @@ export async function fetchExploreRepos(
   return { items, nextOffset, availablePeriods: data.available_periods, period: data.period };
 }
 
-/** Shared by the selected screen and bounded idle prefetching. */
+/** Only Trending has a period. Keep the same Latest history across period changes. */
 export function exploreBrowseQueryOptions(viewer: string | undefined, tab: TabName, period?: string) {
   return {
-    queryKey: ['exploreRepos', viewer, tab, period] as const,
+    queryKey: ['exploreRepos', viewer, tab, tab === 'Trending' ? period : undefined] as const,
     queryFn: ({pageParam, signal}: {pageParam: number; signal: AbortSignal}) => fetchExploreRepos(tab, '', pageParam, signal, period),
     initialPageParam: 0,
     getNextPageParam: (page: ExploreRepoPage) => page.nextOffset,

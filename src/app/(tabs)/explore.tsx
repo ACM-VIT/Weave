@@ -2,7 +2,7 @@ import { rememberRepositoryPreview } from '@/services/repositoryPreview';
 import { TabScreen } from '@/components/navigation/TabScreen';
 import { KeyboardSurface } from '@/components/keyboard/keyboard-layout';
 import { useCallback, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, FlatList, Platform, Pressable, ScrollView, StatusBar, Text, View } from 'react-native';
+import { ActivityIndicator, FlatList, Platform, Pressable, ScrollView, StatusBar, Text, useWindowDimensions, View } from 'react-native';
 import { FlashList } from '@shopify/flash-list';
 import { router, useFocusEffect } from 'expo-router';
 import { randomUUID } from 'expo-crypto';
@@ -29,7 +29,7 @@ function SearchRow({ item, onOpen }: { item: SearchItem; onOpen: (item: SearchIt
   return <Pressable cssInterop={false} accessibilityRole="button" accessibilityLabel={`Open ${item.type === 'person' ? 'profile' : 'List'} ${title}`} onPress={open}
     style={({ pressed }) => ({ padding: 16, gap: 5, borderRadius: 16, backgroundColor: '#1C1C1E', opacity: pressed ? 0.7 : 1 })}>
     <Text style={{ color: '#63E6A9', fontSize: 11, fontWeight: '700' }}>{item.type === 'person' ? 'PERSON' : 'LIST'}</Text>
-    <Text numberOfLines={1} style={{ color: '#FFFFFF', fontSize: 16, fontWeight: '600' }}>{title}</Text>
+    <Text numberOfLines={2} style={{ color: '#FFFFFF', fontSize: 16, fontWeight: '600' }}>{title}</Text>
     <Text numberOfLines={2} style={{ color: '#B8B8C0', fontSize: 13, lineHeight: 19 }}>{subtitle}</Text>
   </Pressable>;
 }
@@ -85,11 +85,15 @@ function ExploreScreen() {
     if (searching && isSearchExpired(search.error)) restartSearch();
     else void current.refetch();
   };
-  const twoColumns = searching || activeTab === 'Latest';
-  const ResultsList = twoColumns ? FlashList<SearchItem> : FlatList<SearchItem>;
+  const { width, fontScale } = useWindowDimensions();
+  const grid = searching || activeTab === 'Latest';
+  const availableWidth = Math.min(width, 1024) / Math.max(1, fontScale);
+  const columns = searching ? (availableWidth >= 680 ? 2 : 1)
+    : availableWidth >= 800 ? 3 : availableWidth >= 360 ? 2 : 1;
+  const ResultsList = grid ? FlashList<SearchItem> : FlatList<SearchItem>;
   const periods = browse.data?.pages[0]?.availablePeriods ?? [];
-  const selectedPeriod = browse.data?.pages[0]?.period ?? period;
-  const listKey = JSON.stringify([user?.user_id, searching ? [group, query, searchId] : [activeTab, selectedPeriod]]);
+  const selectedPeriod = activeTab === 'Trending' ? browse.data?.pages[0]?.period ?? period : undefined;
+  const listKey = JSON.stringify([user?.user_id, grid ? columns : 1, searching ? [group, query, searchId] : [activeTab, selectedPeriod]]);
   const listRef = useRef<{
     scrollToOffset: (options: {offset:number;animated:boolean}) => void;
     getScrollableNode?: () => unknown;
@@ -98,11 +102,22 @@ function ExploreScreen() {
   const returnPosition = useRef<{key:string;offset:number} | null>(null);
   const focused = useRef(false);
   const paginationFlights = useRef(new Set<string>());
-  const loadNextPage = () => {
-    if (!focused.current || offline || composing || !user?.user_id || items.length === 0
-      || (searching && query.length < MIN_SEARCH_LENGTH) || !current.hasNextPage
-      || current.isFetching || current.isError || current.isFetchNextPageError
-      || paginationFlights.current.has(listKey)) return;
+  // FlashList can reach the end on mount, when restoring a route or after an
+  // append. Only a user scroll on this page may spend another request.
+  const scrollIntent = useRef<string | null>(null);
+  const pageKey = JSON.stringify([listKey, current.data?.pages.length]);
+  const beginScroll = () => {
+    returnPosition.current = null;
+    scrollIntent.current = focused.current && !current.isFetching && !network.details?.isConnectionExpensive
+      ? pageKey : null;
+  };
+  const loadNextPage = (explicit = false) => {
+    scrollIntent.current = null;
+    if (!focused.current || offline || composing || !user?.user_id || current.isFetching
+      || (searching && query.length < MIN_SEARCH_LENGTH) || paginationFlights.current.has(listKey)) return;
+    const retry = explicit && current.isFetchNextPageError;
+    if (!retry && (!current.hasNextPage || current.isError || current.isFetchNextPageError)) return;
+    if (retry && searching && isSearchExpired(search.error)) return restartSearch();
     paginationFlights.current.add(listKey);
     searchTiming.explicit();
     void current.fetchNextPage({ cancelRefetch: false }).catch(() => undefined)
@@ -128,10 +143,16 @@ function ExploreScreen() {
     // The retained list can receive a zero-sized layout while the detail is on
     // top. Restore after it is visible, without refetching/remounting results.
     const frame = requestAnimationFrame(restorePosition);
-    return () => { focused.current = false; cancelAnimationFrame(frame); };
+    return () => { focused.current = false; scrollIntent.current = null; cancelAnimationFrame(frame); };
   }, [restorePosition]));
   const openResult = (item: SearchItem) => {
-    returnPosition.current = scrollPosition.current.key === listKey ? {...scrollPosition.current} : {key:listKey,offset:0};
+    // A web tap may arrive before the final throttled scroll event. Read the
+    // visible position before the navigator covers the list.
+    const node = Platform.OS === 'web'
+      ? listRef.current?.getScrollableNode?.() as { scrollTop?: number } | undefined
+      : undefined;
+    const offset = scrollPosition.current.key === listKey ? scrollPosition.current.offset : 0;
+    returnPosition.current = { key: listKey, offset: Math.max(0, node?.scrollTop ?? offset) };
     if (item.type === 'repository') rememberRepositoryPreview(queryClient, user?.user_id, item.data);
     router.push(searchResultHref(item));
   };
@@ -141,7 +162,7 @@ function ExploreScreen() {
     : offline || current.fetchStatus === 'paused' ? 'You’re offline. Reconnect to search again.'
     : current.isError ? 'Could not load results. Check your connection and try again.'
     : 'No results found. Try another search or filter.';
-  return <KeyboardSurface style={{ flex: 1, backgroundColor: '#000000' }}>
+  return <KeyboardSurface style={{ flex: 1, minHeight: 0, width: '100%', maxWidth: 1024, alignSelf: 'center', backgroundColor: '#000000' }}>
     <StatusBar barStyle="light-content" />
     <View style={{ paddingTop: Math.max(28,insets.top+16), paddingBottom: 8 }}>
       <Text accessibilityRole="header" style={{ color: '#FFFFFF', paddingHorizontal: 20, fontSize: 30, fontWeight: '700' }}>Explore</Text>
@@ -167,20 +188,22 @@ function ExploreScreen() {
         if (focused.current) scrollPosition.current = {key:listKey,offset:event.nativeEvent.contentOffset.y};
       }}
       scrollEventThrottle={16}
-      onEndReached={loadNextPage}
+      onEndReached={() => {
+        if (scrollIntent.current === pageKey && !network.details?.isConnectionExpensive) loadNextPage();
+      }}
       onEndReachedThreshold={0.5}
       onLayout={event => { if (event.nativeEvent.layout.height > 0) restorePosition(); }}
       onContentSizeChange={restorePosition}
-      onScrollBeginDrag={() => { returnPosition.current = null; }}
+      onScrollBeginDrag={beginScroll}
       {...(Platform.OS === 'web' ? {
-        onWheel: () => { returnPosition.current = null; },
+        onWheel: beginScroll,
         onKeyDown: () => { returnPosition.current = null; },
       } : {})}
       data={items}
       keyExtractor={item => `${item.type}:${item.id}`}
-      {...(twoColumns ? {
-        numColumns: 2,
-        masonry: true,
+      {...(grid ? {
+        numColumns: columns,
+        masonry: columns > 1,
         onCommitLayoutEffect: restorePosition,
         optimizeItemArrangement: searching,
         getItemType: (item: SearchItem) => item.type,
@@ -191,7 +214,7 @@ function ExploreScreen() {
         maxToRenderPerBatch: 8,
         windowSize: 7,
       })}
-      renderItem={({ item }) => twoColumns ? (
+      renderItem={({ item }) => grid ? (
         <View style={{ minWidth: 0, paddingHorizontal: 5, paddingBottom: 10 }}>
           {item.type === 'repository'
             ? <RepoCard repo={item.data} onPress={() => openResult(item)} />
@@ -201,7 +224,7 @@ function ExploreScreen() {
       keyboardDismissMode="on-drag"
       keyboardShouldPersistTaps="handled"
       contentInsetAdjustmentBehavior="automatic"
-      contentContainerStyle={{ paddingHorizontal: twoColumns ? 15 : 20, paddingTop: 8, paddingBottom: 16, ...(!twoColumns ? { gap: 10 } : {}) }}
+      contentContainerStyle={{ paddingHorizontal: grid ? 15 : 20, paddingTop: 8, paddingBottom: 16, ...(!grid ? { gap: 10 } : {}) }}
       ListHeaderComponent={<>
         {offline && items.length > 0 ? <Text accessibilityLiveRegion="polite" style={{ color: '#FFD60A', paddingBottom: 10 }}>You’re offline. Showing previous results.</Text> : null}
         {fallback ? <Text accessibilityLiveRegion="polite" style={{ color: '#FFD60A', paddingBottom: 10 }}>Showing keyword matches. Some related results may be unavailable.</Text> : null}
@@ -218,18 +241,22 @@ function ExploreScreen() {
         {current.isLoading ? <ActivityIndicator color="#63E6A9" accessibilityLabel="Loading results" /> : <Text selectable accessibilityLiveRegion="polite" style={{ color: '#B8B8C0', textAlign: 'center' }}>{status}</Text>}
         {current.isError ? <Pressable accessibilityRole="button" disabled={offline} onPress={retryRefresh} style={{ minHeight: 44, justifyContent: 'center' }}><Text style={{ color: '#63E6A9' }}>{searching && isSearchExpired(search.error) ? 'Restart search' : 'Try again'}</Text></Pressable> : null}
       </View>}
-      ListFooterComponent={current.isFetchingNextPage || current.isFetchNextPageError ? <View style={{ minHeight: 48, alignItems: 'center', justifyContent: 'center' }}>
-        {current.isFetchingNextPage ? <ActivityIndicator color="#63E6A9" accessibilityLabel="Loading more results" /> : <>
-        {current.isFetchNextPageError ? <Text style={{ color: '#FF6878' }}>Could not load more results.</Text> : null}
-        <Pressable accessibilityRole="button" disabled={offline || current.isFetching} onPress={() => {
-          searchTiming.explicit();
-          if (searching && isSearchExpired(search.error)) restartSearch();
-          else void current.fetchNextPage({ cancelRefetch: false });
-        }} style={{ minHeight: 48, minWidth: 160, alignItems: 'center', justifyContent: 'center' }}>
-          <Text style={{ color: '#63E6A9' }}>{searching && isSearchExpired(search.error) ? 'Restart search' : 'Try again'}</Text>
-        </Pressable>
-        </>}
-      </View> : null}
+      ListFooterComponent={current.isFetchingNextPage ? (
+        <ActivityIndicator style={{ minHeight: 48 }} color="#63E6A9" accessibilityLabel="Loading more results" />
+      ) : current.isFetchNextPageError || (current.hasNextPage && !current.isError) ? (
+        <View style={{ alignItems: 'center' }}>
+          {current.isFetchNextPageError ? (
+            <Text accessibilityLiveRegion="polite" style={{ color: '#FF6878' }}>Could not load more results.</Text>
+          ) : null}
+          <Pressable accessibilityRole="button" disabled={offline || current.isFetching || composing}
+            onPress={() => loadNextPage(true)}
+            style={{ minHeight: 48, minWidth: 160, alignItems: 'center', justifyContent: 'center' }}>
+            <Text style={{ color: offline ? '#ACACB5' : '#63E6A9', fontSize: 15, fontWeight: '600' }}>
+              {!current.isFetchNextPageError ? 'Load more' : searching && isSearchExpired(search.error) ? 'Restart search' : 'Try again'}
+            </Text>
+          </Pressable>
+        </View>
+      ) : null}
     />
   </KeyboardSurface>;
 }

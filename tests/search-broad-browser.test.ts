@@ -151,6 +151,8 @@ test('actual Explore retains Latest continuation, original Trending cards and br
   assert.ok(latestGeometry[0].right <= latestGeometry[1].left, 'Latest keeps its two-column masonry');
   // Exercise the production Stack configuration and FlashList together. A
   // no-op router or fake list cannot detect display:none collapsing the cards.
+  // FlashList renders cells before it finishes measuring the scroll range.
+  await until(`(()=>{let node=document.querySelector('[aria-label="Open latest-0 by fixture"]');while(node&&getComputedStyle(node).overflowY!=='auto')node=node.parentElement;return node && node.scrollHeight - node.clientHeight >= 420;})()`);
   await evaluate(`(()=>{let node=document.querySelector('[aria-label="Open latest-0 by fixture"]');while(node&&getComputedStyle(node).overflowY!=='auto')node=node.parentElement;node.scrollTop=420;})()`);
   await until(`Array.from(document.querySelectorAll('[role="link"][aria-label^="Open latest-"]')).some(node=>{const r=node.getBoundingClientRect();return r.top>220&&r.bottom<700;})`);
   const returningCard = await evaluate(`(()=>{const node=Array.from(document.querySelectorAll('[role="link"][aria-label^="Open latest-"]')).find(node=>{const r=node.getBoundingClientRect();return r.top>220&&r.bottom<700;});let scroller=node.parentElement;while(getComputedStyle(scroller).overflowY!=='auto')scroller=scroller.parentElement;const r=node.getBoundingClientRect();return{label:node.getAttribute('aria-label'),width:r.width,height:r.height,top:r.top,offset:scroller.scrollTop};})()`);
@@ -168,7 +170,7 @@ test('actual Explore retains Latest continuation, original Trending cards and br
   const scrollToEnd = async () => evaluate(`(()=>{for(const node of document.querySelectorAll('div')){if(node.scrollHeight>node.clientHeight&&['auto','scroll'].includes(getComputedStyle(node).overflowY))node.scrollTop=node.scrollHeight;}})()`);
   await scrollToEnd();
   await until(`Array.from(document.querySelectorAll('[role="button"]')).some(node=>node.innerText.trim()==='Load more')`);
-  assert.deepEqual(browseRequests.map(request => request.offset), [0], 'scrolling alone does not fetch another page');
+  assert.deepEqual(browseRequests.map(request => request.offset), [0], 'programmatic scrolling and restored layouts do not fetch another page');
   await click('Load more');
   await until(`!Array.from(document.querySelectorAll('[role="button"]')).some(node=>node.innerText.trim()==='Load more')`);
   await scrollToEnd();
@@ -209,6 +211,14 @@ test('actual Explore retains Latest continuation, original Trending cards and br
   const typedAt=Date.now();await type('go');await new Promise(resolve=>setTimeout(resolve,100));assert.equal(requests.length,0);
   await until('document.body.innerText.includes("Bio-only go") && document.body.innerText.includes("Description-only go")');
   assert.ok(requests[0].time-typedAt>=250,'existing300ms typing delay is retained');
+  const onPhone = await evaluate(`['Open A neutral repository 1 by fixture', 'Open profile A neutral person 1', 'Open List A neutral List 1'].map(label=>{
+    const r=document.querySelector('[aria-label="'+label+'"]').getBoundingClientRect();
+    return {top:r.top,bottom:r.bottom,width:r.width};
+  })`);
+  for(const [i, card] of onPhone.entries()){
+    assert.ok(card.width >= 345, 'phone search gives each result a full row');
+    if(i) assert.ok(card.top >= onPhone[i-1].bottom, 'mixed results keep their order');
+  }
   await click('Lists');await until('document.body.innerText.includes("7 repositories")');
   await click('Load more');await until('document.body.innerText.includes("A neutral List 2")');assert.equal(requests.at(-1)!.cursor,'page-two');
   await evaluate('window.fixture.change({offline:true})');await until('document.body.innerText.includes("Showing previous results")');
