@@ -14,6 +14,7 @@
     "worker:dev": "tsx worker.ts",
     "migrate": "tsx scripts/migrate.ts",
     "schema:audit": "tsx scripts/schema-audit.ts",
+    "safety:review": "tsx scripts/review-safety.ts",
     "backfill:v2": "tsx scripts/backfill-v2.ts",
     "db:reset:v2": "tsx scripts/reset-v2.ts",
     "qdrant:audit": "tsx scripts/qdrant-audit.ts",
