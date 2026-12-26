@@ -10,6 +10,7 @@ import {
   FlatList,
   Platform,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   useWindowDimensions,
@@ -542,49 +543,34 @@ function HomeScreen() {
     </View>
   );
 
-  if (offline && feedItems.length === 0) {
-    return <View style={[styles.outer, styles.centered, styles.message]} onLayout={handleLayout}>
-      <Text accessibilityRole="alert" style={styles.messageTitle}>You’re offline</Text>
-      <Text style={styles.messageBody}>Home will load when you reconnect.</Text>
-    </View>;
-  }
-
-  if ((isLoading || !active) && feedItems.length === 0) {
+  if (feedItems.length === 0) {
+    const loading = !offline && (isLoading || isFetching || !active);
+    const preparing = isError && (error as { code?: string } | null)?.code === 'PERSONALIZED_FEED_UNAVAILABLE';
+    const title = offline ? 'You’re offline'
+      : loading ? 'Finding projects for you'
+      : preparing ? 'Your recommendations aren’t ready yet'
+      : isError ? 'Couldn’t load Home'
+      : 'You’re all caught up';
+    const detail = offline ? 'Home will load when you reconnect.'
+      : loading ? 'Matching projects to your interests…'
+      : preparing ? 'Explore the latest projects while we prepare your feed.'
+      : isError ? 'Try again in a moment or browse the latest projects in Explore.'
+      : 'Check back later for new recommendations or find more projects in Explore.';
     return (
-      <View style={[styles.outer, styles.centered]} onLayout={handleLayout}>
-        <ActivityIndicator size="large" color={REFERENCE_THEME.accent} />
-      </View>
-    );
-  }
-
-  if (isError && feedItems.length === 0) {
-    return (
-      <View style={[styles.outer, styles.centered, styles.message]} onLayout={handleLayout}>
-        <Text style={styles.messageTitle}>Couldn&apos;t load repositories</Text>
-        <Text style={styles.messageBody}>
-          {error instanceof Error ? error.message : 'The feed service is unavailable.'}
-        </Text>
-        <Pressable accessibilityRole="button" style={styles.retryButton} onPress={() => refetch()}>
-          <Text style={styles.retryText}>Try again</Text>
-        </Pressable>
-        <Pressable accessibilityRole="button" accessibilityHint="Browse repositories while recommendations are unavailable" style={styles.retryButton} onPress={() => router.push('/(tabs)/explore')}>
-          <Text style={styles.retryText}>Explore repositories</Text>
-        </Pressable>
-      </View>
-    );
-  }
-
-  if (!isLoading && feedItems.length === 0) {
-    return (
-      <View style={[styles.outer, styles.centered, styles.message]} onLayout={handleLayout}>
-        <Text style={styles.messageTitle}>{data?.pages[0]?.mode === 'discovery' ? 'No repositories available yet' : 'Building your personalized feed'}</Text>
-        <Text style={styles.messageBody}>
-          {data?.pages[0]?.mode === 'discovery' ? 'The catalogue is empty. Please check again later.' : 'Your onboarding choices were saved. Retry while recommendations are prepared.'}
-        </Text>
-        <Pressable style={styles.retryButton} onPress={() => refetch()}>
-          <Text style={styles.retryText}>Refresh Home</Text>
-        </Pressable>
-      </View>
+      <ScrollView style={styles.statusPage} contentContainerStyle={styles.message} onLayout={handleLayout}>
+        {loading && <ActivityIndicator style={{ marginBottom: 16 }} size="large" color={REFERENCE_THEME.accent} />}
+        <Text accessibilityRole={offline || isError ? 'alert' : 'header'} accessibilityLiveRegion="polite"
+          style={styles.messageTitle}>{title}</Text>
+        <Text style={[styles.messageBody, { maxWidth: 340 }]}>{detail}</Text>
+        {!offline && !loading && <Pressable accessibilityRole="button" style={styles.retryButton}
+          onPress={() => refetch({ cancelRefetch: false })}>
+          <Text style={styles.retryText}>{isError ? 'Try again' : 'Refresh Home'}</Text>
+        </Pressable>}
+        {!offline && <Pressable accessibilityRole="button" style={styles.exploreLink}
+          onPress={() => router.navigate('/(tabs)/explore')}>
+          <Text style={styles.exploreText}>Explore repositories</Text>
+        </Pressable>}
+      </ScrollView>
     );
   }
 
@@ -701,12 +687,10 @@ const styles = StyleSheet.create({
   noticeText: { flex: 1, color: REFERENCE_THEME.text, fontFamily: 'NataSans-Medium', fontSize: 14 },
   undo: { minHeight: 48, paddingHorizontal: 14, justifyContent: 'center' },
   undoText: { color: REFERENCE_THEME.accentLight, fontFamily: 'NataSans-Bold', fontSize: 15 },
-  centered: {
-    justifyContent: 'center',
-  },
-  message: {
-    paddingHorizontal: 32,
-  },
+  statusPage: { flex: 1, backgroundColor: REFERENCE_THEME.canvas },
+  message: { flexGrow: 1, padding: 24, alignItems: 'center', justifyContent: 'center' },
+  exploreLink: { minHeight: 48, justifyContent: 'center', marginTop: 8, paddingHorizontal: 12 },
+  exploreText: { color: REFERENCE_THEME.accentLight, fontFamily: 'NataSans-SemiBold', fontSize: 15, textAlign: 'center' },
   messageTitle: {
     color: REFERENCE_THEME.text,
     fontFamily: 'NataSans-SemiBold',
