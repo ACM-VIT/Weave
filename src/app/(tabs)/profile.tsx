@@ -144,6 +144,7 @@ function ProfileScreen() {
         <View className="w-full" style={{ gap: isTablet ? 34 : 28 }}>
           <View className="w-full" style={{ gap: isTablet ? 30 : 25 }}>
             <ProfileHeader username={username} name={name} job={job} avatarUrl={user?.avatar_url} isTablet={isTablet} isCompact={width / fontScale < 360} stats={stats} onEdit={openEditor} onChangePhoto={() => setPhotoVisible(true)} onLogout={() => { setLogoutError(""); setLogoutVisible(true) }}
+              onSafety={() => router.push('/account' as Href)}
               onGitHubPreferences={() => setGithubPreferencesVisible(true)} githubPreferencesVisible={githubPreferencesVisible}
               githubIcon={<GitHubIcon width={20} height={20} fill={APP_THEME.primary} />} />
           </View>

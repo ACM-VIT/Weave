@@ -70,7 +70,7 @@ async function otherProfile() {
   const {OtherUserProfile}=loadSource('src/components/other-user-profile.tsx',{
     'react-native':{ActivityIndicator:'ActivityIndicator',Image:'Image',Pressable:'Pressable',ScrollView:'ScrollView',Text:'Text',View:'View',StyleSheet:{create:(s:unknown)=>s,hairlineWidth:.5,absoluteFill:{}},useWindowDimensions:()=>({width:350}),Animated:{Value,View:'AnimatedView',timing:animation,stagger:animation},Easing:{out:()=>0,cubic:0}},
     'react-native-safe-area-context':{useSafeAreaInsets:()=>({top:0,bottom:0})},
-    'lucide-react-native':{ArrowLeft:'ArrowLeft',List:'ListIcon',Pin:'Pin'},
+    'lucide-react-native':{ArrowLeft:'ArrowLeft',List:'ListIcon',BookMarked:'BookMarked'},
     '@/components/explore/RepoCard':{__esModule:true,default:'RepoCard'},
     '@/components/follow-button':{FollowButton:'FollowButton'},
     '@/components/profile/BoardListCard':{BoardListCard:'BoardListCard'},
@@ -82,7 +82,7 @@ async function otherProfile() {
 test('another developer profile also presents the display name before its readable username',async()=>{
   const OtherUserProfile = await otherProfile();
   let root!:ReturnType<typeof create>;
-  await act(async()=>{root=create(React.createElement(OtherUserProfile,{profile:{userId:'other',username:'krishang-zinzuwadia-long-handle',displayName:'Krishang Zinzuwadia',bio:'Building apps',isFollowing:false,stats:{likes:0,followers:0,following:0},lists:[],pinnedRepositories:[]},onBack(){},onListPress(){},onRepositoryPress(){}}));});
+  await act(async()=>{root=create(React.createElement(OtherUserProfile,{profile:{userId:'other',username:'krishang-zinzuwadia-long-handle',displayName:'Krishang Zinzuwadia',bio:'Building apps',isFollowing:false,stats:{likes:0,followers:0,following:0},lists:[],repositories:[]},onBack(){},onListPress(){},onRepositoryPress(){}}));});
   try {
     const texts=root.root.findAllByType('Text');
     const name=texts.find(node=>node.props.children==='Krishang Zinzuwadia')!;
@@ -162,8 +162,8 @@ test('Android interop preserves Profile stat widths and Edit Profile button styl
 test('public profile paging keeps rows visible through retry and does not call pending Lists empty', async () => {
   const OtherUserProfile = await otherProfile();
   let loaded = 0, retried = 0, opened = 0;
-  const profile = {userId:'other',username:'other',displayName:'Other',isFollowing:false,
-    stats:{likes:0,followers:0,following:0},lists:[],pinnedRepositories:[]};
+  const profile = {userId:'other',profileId:'external',username:'other',displayName:'Other',isFollowing:false,
+    stats:{likes:0,followers:0,following:0},lists:[],repositories:[]};
   const page = {loading:true,error:false,hasMore:true,onLoadMore:()=>{loaded++;},onRetry:()=>{retried++;}};
   const props = {profile,onBack(){},onListPress(){},onRepositoryPress(){},onListsOpen:()=>{opened++;},listsPage:page,repositoriesPage:page};
   let root!:ReturnType<typeof create>;

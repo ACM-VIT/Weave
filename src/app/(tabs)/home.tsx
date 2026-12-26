@@ -344,9 +344,6 @@ function HomeScreen() {
         username: repository.owner,
         ...(repository.ownerUserId ? { userId: repository.ownerUserId } : {}),
         ...(repository.ownerProfileId ? { profileId: repository.ownerProfileId } : {}),
-        ...(repository.ownerBio ? { bio: repository.ownerBio } : {}),
-        isFollowing: String(repository.viewerFollowsOwner === true),
-        followStateKnown: String(typeof repository.viewerFollowsOwner === 'boolean'),
       },
     } as unknown as Href);
   }, [user]);

@@ -291,7 +291,7 @@ test('rendered profile windows, lazy sheets, paging retry and scroll retention',
 
 test('other profile pages repositories on demand and opens only fetched public Lists', async t => {
   const {loadSource} = await import('./support/startup-harness');
-  let viewer = 'viewer-a', failMore = false, legacyCalls = 0;
+  let viewer = 'viewer-a', failMore = false, denied = false, legacyCalls = 0;
   const requests: any[] = [], routes: any[] = [];
   const owner = 'profile-owner';
   const repo = (id:string) => ({repo_id:id,full_name:`owner/${id}`,owner:'owner',name:id,url:`https://github.com/owner/${id}`});
@@ -301,12 +301,15 @@ test('other profile pages repositories on demand and opens only fetched public L
   const api = {getSocialProfile:async()=>{legacyCalls++;return {...metadata,repositories:[repo('first')]};},
     getSocialProfilePage:async (_id:string,_token:string,options:any,signal:AbortSignal)=>{
       requests.push({kind:'repositories',viewer,...options,signal});
+      if(denied)throw Object.assign(new Error('Unavailable'),{status:404});
       if(options.cursor && failMore)throw new Error('Temporary page failure');
       return {...metadata,repositories:options.cursor?[repo('first'),repo('second')]:[repo('first')],has_more:!options.cursor,next_cursor:options.cursor?null:'repo-next'};
     }};
   const Route = loadSource('src/app/user/[username].tsx', {
-    'react-native':{Alert:{alert(){}}},
-    'expo-router':{useLocalSearchParams:()=>({profileId:'external',username:'owner'}),router:{push:(route:any)=>routes.push(route),canGoBack:()=>true,back(){}}},
+    'react-native':{Alert:{alert(){}}, StyleSheet:{create:(v:unknown)=>v}, ActivityIndicator:'ActivityIndicator', View:'View', Text:'Text', Pressable:'Pressable'},
+    '@/components/community-menu':{CommunityMenu:'CommunityMenu'},
+    '@/constants/theme':{REFERENCE_THEME:{}},
+    'expo-router':{useLocalSearchParams:()=>({profileId:'external',username:'owner',displayName:'Stale profile label'}),router:{push:(route:any)=>routes.push(route),canGoBack:()=>true,back(){}}},
     '@/api/social-profiles':api,
     '@/api/profile':{getPublicUserProfile:async()=>{throw new Error('Unexpected user fetch');},getPublicUserBoardsPage:async (id:string,_token:string,options:any)=>{
       requests.push({kind:'lists',subject:id,viewer,...options});return {items:[{id:'public-board',name:'Public List',description:'Shared projects',repositoryCount:2}],has_more:false,next_cursor:null};
@@ -326,14 +329,14 @@ test('other profile pages repositories on demand and opens only fetched public L
   t.after(async()=>{await act(async()=>root.unmount());client.clear();});
   const screen=()=>root.root.findByType('OtherUserProfile').props;
   assert.equal(legacyCalls,0,'the route must never fetch the complete external portfolio');
-  assert.deepEqual(screen().profile.pinnedRepositories.map((repo:any)=>repo.id),['first']);
+  assert.deepEqual(screen().profile.repositories.map((repo:any)=>repo.id),['first']);
   assert.equal(requests[0].limit,25);
   assert.equal(requests.some(request=>request.kind==='lists'),false,'Lists load when their tab is opened');
   failMore=true;await act(async()=>screen().repositoriesPage.onLoadMore());await settle();
-  assert.deepEqual(screen().profile.pinnedRepositories.map((repo:any)=>repo.id),['first'],'page errors preserve existing repos');
+  assert.deepEqual(screen().profile.repositories.map((repo:any)=>repo.id),['first'],'page errors preserve existing repos');
   assert.equal(screen().repositoriesPage.error,true);
   failMore=false;await act(async()=>screen().repositoriesPage.onRetry());await settle();
-  assert.deepEqual(screen().profile.pinnedRepositories.map((repo:any)=>repo.id),['first','second']);
+  assert.deepEqual(screen().profile.repositories.map((repo:any)=>repo.id),['first','second']);
   assert.equal(screen().repositoriesPage.hasMore,false);
   await act(async()=>screen().onListsOpen());await settle();
   assert.deepEqual(screen().profile.lists.map((list:any)=>list.id),['public-board']);
@@ -348,4 +351,10 @@ test('other profile pages repositories on demand and opens only fetched public L
   assert.equal(screen().profile.stats.followers,1);
   viewer='viewer-b';await act(async()=>root.update(render()));await settle();
   assert.ok(requests.some(request=>request.kind==='repositories'&&request.viewer==='viewer-b'&&!request.cursor),'a new viewer gets its own first page');
+  await act(async()=>screen().onOptions());
+  denied=true;
+  await act(async()=>{await client.invalidateQueries({queryKey:['public-user-profile',viewer]});});await settle();
+  assert.equal(root.root.findAllByType('OtherUserProfile').length,0,'a visibility denial overrides cached data and route labels');
+  assert.equal(root.root.findAllByType('CommunityMenu').length,0,'do not expose a stale menu after a denial');
+  assert.ok(root.root.findAllByType('Text').some(n=>n.props.children==='This profile is unavailable.'));
 });

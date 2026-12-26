@@ -7,24 +7,28 @@ import { REFERENCE_THEME as theme } from '@/constants/theme';
 import { useModalScrollLock } from '@/hooks/use-modal-scroll-lock';
 
 /** Mount only while open. The platform modal owns focus and the back gesture. */
-export function ActionSheet({ title, children, onClose }: PropsWithChildren<{
+export function ActionSheet({ title, children, onClose, closeLabel = 'Cancel', busy = false }: PropsWithChildren<{
   title: string;
   onClose: () => void;
+  closeLabel?: string;
+  busy?: boolean;
 }>) {
   const insets = useSafeAreaInsets();
   const reducedMotion = useReducedMotion();
   useModalScrollLock(true);
+  const close = onClose;
+  const label = busy ? 'Close' : closeLabel;
   return (
-    <Modal transparent visible animationType={reducedMotion ? 'none' : 'fade'} onRequestClose={onClose}>
+    <Modal transparent visible animationType={reducedMotion ? 'none' : 'fade'} onRequestClose={close}>
       <View style={[styles.overlay, { paddingTop: insets.top + 16, paddingBottom: insets.bottom + 12 }]}>
-        <Pressable accessible={false} focusable={false} onPress={onClose} style={StyleSheet.absoluteFill} />
+        <Pressable accessible={false} focusable={false} onPress={close} style={StyleSheet.absoluteFill} />
         <View accessibilityViewIsModal style={styles.panel}>
           <ScrollView bounces={false} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>
             <Text accessibilityRole="header" style={styles.title}>{title}</Text>
             {children}
-            <Pressable cssInterop={false} accessibilityRole="button" accessibilityLabel="Cancel" onPress={onClose}
+            <Pressable cssInterop={false} accessibilityRole="button" accessibilityLabel={label} onPress={close}
               style={({pressed}) => [styles.cancel, pressed && styles.pressed]}>
-              <Text style={styles.cancelText}>Cancel</Text>
+              <Text style={styles.cancelText}>{label}</Text>
             </Pressable>
           </ScrollView>
         </View>

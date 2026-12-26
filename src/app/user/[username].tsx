@@ -1,5 +1,7 @@
 import { useMemo, useState } from 'react';
-import { Alert } from 'react-native';
+import { ActivityIndicator, Alert, Pressable, StyleSheet, Text, View } from 'react-native';
+import { CommunityMenu } from '@/components/community-menu';
+import { REFERENCE_THEME as theme } from '@/constants/theme';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useInfiniteQuery, useQueryClient, type InfiniteData } from '@tanstack/react-query';
 
@@ -33,54 +35,42 @@ type OtherUserRouteParams = {
   username?: string | string[];
   userId?: string | string[];
   profileId?: string | string[];
-  displayName?: string | string[];
-  bio?: string | string[];
-  avatarUrl?: string | string[];
-  isFollowing?: string | string[];
-  followStateKnown?: string | string[];
-  likes?: string | string[];
-  followers?: string | string[];
-  following?: string | string[];
 };
 
 function firstParam(value: string | string[] | undefined) {
   return (Array.isArray(value) ? value[0] : value)?.trim() ?? '';
 }
 
-function countParam(value: string | string[] | undefined) {
-  const parsed = Number(firstParam(value));
-  return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 0;
-}
-
-function booleanParam(value: string | string[] | undefined) {
-  return firstParam(value) === 'true';
-}
-
 export default function OtherUserProfileRoute() {
   const params = useLocalSearchParams<OtherUserRouteParams>();
   const { user } = useAuth();
-  const queryClient = useQueryClient();
   const routeUsername = firstParam(params.username).replace(/^@/, '') || 'developer';
   const userId = firstParam(params.userId) || undefined;
   const profileId = firstParam(params.profileId) || undefined;
-  const routeDisplayName = firstParam(params.displayName);
-  const routeBio = firstParam(params.bio) || null;
-  const routeAvatarUrl = firstParam(params.avatarUrl) || null;
-  const [connectionType, setConnectionType] = useState<ConnectionType | null>(null);
-  const targetKind = userId ? 'user' : profileId ? 'profile' : 'route';
-  const targetId = userId ?? profileId ?? routeUsername;
+  return <ProfilePageView key={JSON.stringify([user?.user_id, userId, profileId, routeUsername])}
+    viewer={user?.user_id} userId={userId} profileId={profileId} routeUsername={routeUsername} />;
+}
 
-  const viewer = user?.user_id;
+function ProfilePageView({ viewer, userId, profileId, routeUsername }: {
+  viewer?: string; userId?: string; profileId?: string; routeUsername: string;
+}) {
+  const queryClient = useQueryClient();
+  const [connectionType, setConnectionType] = useState<ConnectionType | null>(null);
+  const targetKind = profileId ? 'profile' : userId ? 'user' : 'route';
+  const targetId = profileId ?? userId ?? routeUsername;
+
   const profileKey = ['public-user-profile', viewer, targetKind, targetId] as const;
-  const [listsFor, setListsFor] = useState<string | null>(null);
+  const [options, setOptions] = useState<{ subject: string; name: string } | null>(null);
+  const [listsRequested, requestLists] = useState(Boolean(userId && !profileId));
   const profileQuery = useInfiniteQuery({
     queryKey: profileKey,
+    retry: false,
     enabled: Boolean(viewer) && targetKind !== 'route',
     initialPageParam: undefined as string | undefined,
     queryFn: async ({ signal, pageParam }): Promise<ProfilePage> => {
       const token = await getStorageItem('access_token');
       if (!token) throw new Error('Your session has expired. Please sign in again.');
-      if (userId) {
+      if (userId && !profileId) {
         return {
           kind: 'user' as const,
           data: await getPublicUserProfile(userId, token, signal),
@@ -95,8 +85,7 @@ export default function OtherUserProfileRoute() {
     staleTime: 60_000,
   });
   const firstPage = profileQuery.data?.pages[0];
-  const listOwner = userId || (firstPage?.kind === 'profile' ? firstPage.data.claimed_by_user_id : undefined);
-  const listsRequested = listsFor === targetId;
+  const listOwner = firstPage?.kind === 'user' ? firstPage.data.user_id : firstPage?.data.claimed_by_user_id;
   const listsQuery = useInfiniteQuery({
     queryKey: ['public-profile-lists', viewer, listOwner],
     enabled: Boolean(viewer && listOwner && listsRequested),
@@ -127,66 +116,37 @@ export default function OtherUserProfileRoute() {
       profileQuery.data?.pages.flatMap(page => page.kind === 'profile' ? page.data.repositories : []) ?? [],
     ).map(repository => [repository.id, repository])).values()];
     return {
-      userId: fetchedUser?.user_id || fetchedProfile?.claimed_by_user_id || userId,
+      userId: fetchedUser?.user_id || fetchedProfile?.claimed_by_user_id || undefined,
       profileId: fetchedProfile?.profile_id || profileId,
       username,
       displayName: fetchedUser?.full_name?.trim()
         || fetchedProfile?.display_name?.trim()
-        || routeDisplayName
         || username,
-      bio: fetchedUser?.bio ?? fetchedProfile?.bio ?? routeBio,
-      avatarUrl: fetchedUser?.avatar_url ?? fetchedProfile?.avatar_url ?? routeAvatarUrl,
-      isSelf: fetchedUser?.is_self
-        ?? fetchedProfile?.is_self
-        ?? (Boolean(userId) && userId === user?.user_id),
-      isFollowing: fetchedUser?.viewer_follows_user
-        ?? fetchedProfile?.viewer_follows_profile
-        ?? booleanParam(params.isFollowing),
-      followStateKnown: fetchedUser !== undefined
-        || fetchedProfile !== undefined
-        || booleanParam(params.followStateKnown),
+      bio: fetchedUser?.bio ?? fetchedProfile?.bio ?? null,
+      avatarUrl: fetchedUser?.avatar_url ?? fetchedProfile?.avatar_url ?? null,
+      isSelf: fetchedUser?.is_self ?? fetchedProfile?.is_self ?? false,
+      isFollowing: fetchedUser?.viewer_follows_user ?? fetchedProfile?.viewer_follows_profile ?? false,
+      followStateKnown: Boolean(firstPage),
       stats: {
-        likes: fetchedUser?.likes_given_count
-          ?? fetchedProfile?.likes_given_count
-          ?? countParam(params.likes),
-        followers: fetchedUser?.followers_count
-          ?? fetchedProfile?.followers_count
-          ?? countParam(params.followers),
-        following: fetchedUser?.following_count
-          ?? fetchedProfile?.following_count
-          ?? countParam(params.following),
+        likes: fetchedUser?.likes_given_count ?? fetchedProfile?.likes_given_count ?? 0,
+        followers: fetchedUser?.followers_count ?? fetchedProfile?.followers_count ?? 0,
+        following: fetchedUser?.following_count ?? fetchedProfile?.following_count ?? 0,
       },
       lists: listsQuery.data?.pages.flatMap(page => page.items) ?? [],
-      pinnedRepositories: externalRepositories,
+      repositories: externalRepositories,
     };
-  }, [
-    params.followStateKnown,
-    params.followers,
-    params.following,
-    params.isFollowing,
-    params.likes,
-    profileQuery.data,
-    firstPage,
-    listsQuery.data,
-    profileId,
-    routeAvatarUrl,
-    routeBio,
-    routeDisplayName,
-    routeUsername,
-    userId,
-    user?.user_id,
-  ]);
+  }, [firstPage, profileQuery.data, listsQuery.data, profileId, routeUsername]);
 
   const handleFollowingChange = (following: boolean) => {
     if (profileId) {
       queryClient.setQueryData(
-        followStateQueryKey(getProfileFollowIdentity(profileId), user?.user_id),
+        followStateQueryKey(getProfileFollowIdentity(profileId), viewer),
         following,
       );
     }
     if (profile.userId) {
       queryClient.setQueryData(
-        followStateQueryKey(getProfileFollowIdentity(null, profile.userId), user?.user_id),
+        followStateQueryKey(getProfileFollowIdentity(null, profile.userId), viewer),
         following,
       );
     }
@@ -211,18 +171,45 @@ export default function OtherUserProfileRoute() {
     router.push(repositoryHref(repository.id));
   };
 
+  // Route labels may come from a stale search page. Only the viewer's live
+  // response can establish that a registered profile is still visible.
+  const unavailable = [401, 403, 404, 410].includes((profileQuery.error as { status?: number } | null)?.status ?? 0);
+  if (unavailable || (targetKind !== 'route' && !firstPage && !options)) {
+    return (
+      <View style={styles.state}>
+        {profileQuery.isLoading ? <ActivityIndicator color={theme.accent} accessibilityLabel="Loading profile" /> : (
+          <Text style={styles.message}>{unavailable ? 'This profile is unavailable.' : 'Couldn’t load this profile.'}</Text>
+        )}
+        {!unavailable && profileQuery.isError && (
+          <Pressable accessibilityRole="button" style={styles.button} onPress={() => void profileQuery.refetch()}>
+            <Text style={styles.label}>Try again</Text>
+          </Pressable>
+        )}
+        <Pressable accessibilityRole="button" style={styles.button} onPress={goBack}>
+          <Text style={styles.label}>Go back</Text>
+        </Pressable>
+      </View>
+    );
+  }
+
   return (
     <>
-      <OtherUserProfile
+      {viewer && options && <CommunityMenu viewer={viewer} subject={options.subject}
+        name={options.name} target={{ kind: 'profile', id: options.subject }} onClose={() => setOptions(null)}
+        onBlocked={() => { setOptions(null); goBack(); }} />}
+      {firstPage || targetKind === 'route' ? <OtherUserProfile
         key={profile.profileId || profile.userId || profile.username}
         loading={profileQuery.isLoading}
         followStateUpdatedAt={profileQuery.dataUpdatedAt || undefined}
         onBack={goBack}
+        onOptions={viewer && firstPage && profile.userId && !profile.isSelf
+          ? () => setOptions({ subject: profile.userId!, name: profile.displayName || profile.username })
+          : undefined}
         onFollowersPress={profile.userId ? () => setConnectionType('followers') : undefined}
         onFollowingPress={profile.userId ? () => setConnectionType('following') : undefined}
         onFollowError={(error) => Alert.alert('Follow failed', error.message)}
         onFollowingChange={handleFollowingChange}
-        onListsOpen={() => setListsFor(targetId)}
+        onListsOpen={() => requestLists(true)}
         listsPage={{
           loading: listsRequested && (profileQuery.isLoading || (Boolean(listOwner) && listsQuery.isFetching)),
           error: listsRequested && (profileQuery.isError || (Boolean(listOwner) && listsQuery.isError)),
@@ -246,7 +233,7 @@ export default function OtherUserProfileRoute() {
         }}
         onRepositoryPress={openRepository}
         profile={profile}
-      />
+      /> : null}
       <ConnectionSheet
         onClose={() => setConnectionType(null)}
         onFollowingCountChange={() => {}}
@@ -259,3 +246,10 @@ export default function OtherUserProfileRoute() {
     </>
   );
 }
+
+const styles = StyleSheet.create({
+  state: { flex: 1, backgroundColor: theme.canvas, justifyContent: 'center', alignItems: 'center', gap: 12, padding: 24 },
+  message: { color: theme.text, fontFamily: 'NataSans-SemiBold', fontSize: 18 },
+  button: { minHeight: 48, justifyContent: 'center', paddingHorizontal: 20, backgroundColor: theme.surface, borderRadius: 14 },
+  label: { fontFamily: 'NataSans-SemiBold', color: theme.accentLight, fontSize: 16 },
+});

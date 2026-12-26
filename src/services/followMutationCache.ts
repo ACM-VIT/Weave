@@ -49,9 +49,9 @@ export async function settleFollowCache(
     );
   }
   type Connections = {pages: {items: Record<string, unknown>[] }[] };
-  for (const [queryKey, current] of client.getQueriesData<Connections>({ queryKey: ['connections'] })) {
+  for (const [queryKey, current] of client.getQueriesData<Connections>({ queryKey: ['connections', viewer] })) {
     if (!current) continue;
-    const ownFollowing = queryKey[1] === viewer && queryKey[2] === 'following';
+    const ownFollowing = queryKey[2] === viewer && queryKey[3] === 'following';
     let changed = false;
     const pages = current.pages.map(page => {
       let pageChanged = false;
@@ -74,7 +74,7 @@ export async function settleFollowCache(
   }
   await Promise.all([
     client.invalidateQueries({ queryKey: key, exact: true, refetchType: 'none' }),
-    client.invalidateQueries({ queryKey: ['connections', viewer, 'following'], exact: false }),
-    ...(target.userId ? [client.invalidateQueries({ queryKey: ['connections', target.userId, 'followers'], exact: false })] : []),
+    client.invalidateQueries({ queryKey: ['connections', viewer, viewer, 'following'], exact: false }),
+    ...(target.userId ? [client.invalidateQueries({ queryKey: ['connections', viewer, target.userId, 'followers'], exact: false })] : []),
   ]);
 }

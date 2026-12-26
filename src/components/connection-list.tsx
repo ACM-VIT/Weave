@@ -56,8 +56,8 @@ export type ConnectionListProps = {
   onFollowingCountChange?: (delta: 1 | -1) => void;
 };
 
-function connectionQueryKey(userId: string | undefined, type: ConnectionType) {
-  return ['connections', userId, type, 'keyset-v1'] as const;
+function connectionQueryKey(viewerId: string | undefined, userId: string | undefined, type: ConnectionType) {
+  return ['connections', viewerId, userId, type, 'keyset-v1'] as const;
 }
 
 async function loadConnections(
@@ -124,16 +124,9 @@ const ConnectionRow = memo(function ConnectionRow({
         username: person.username,
         ...(person.user_id ? { userId: person.user_id } : {}),
         ...(person.profile_id ? { profileId: person.profile_id } : {}),
-        displayName: person.full_name ?? person.username,
-        avatarUrl: person.avatar_url ?? '',
-        isFollowing: String(following),
-        followStateKnown: 'true',
       },
     });
   }, [
-    following,
-    person.avatar_url,
-    person.full_name,
     person.profile_id,
     person.user_id,
     person.username,
@@ -258,7 +251,7 @@ export function ConnectionList({
   const { user } = useAuth();
   const queryClient = useQueryClient();
   const viewerId = user?.user_id;
-  const stateKey = `${type}:${userId ?? 'missing'}`;
+  const stateKey = `${viewerId}:${type}:${userId ?? 'missing'}`;
   const [searchState, setSearchState] = useState({ key: stateKey, value: '' });
   const search = searchState.key === stateKey ? searchState.value : '';
   const setSearch = useCallback((value: string) => {
@@ -266,9 +259,9 @@ export function ConnectionList({
   }, [stateKey]);
 
   const peopleQuery = useInfiniteQuery({
-    queryKey: connectionQueryKey(userId, type),
+    queryKey: connectionQueryKey(viewerId, userId, type),
     queryFn: ({ pageParam, signal }) => loadConnections(userId!, type, pageParam, signal),
-    enabled: active && Boolean(userId),
+    enabled: active && Boolean(viewerId && userId),
     getNextPageParam: (page: ConnectionKeysetPage) => page.next_cursor ?? undefined,
     initialPageParam: null as string | null,
     staleTime: QUERY_STALE_TIME,
@@ -295,7 +288,7 @@ export function ConnectionList({
     if (!identity) return;
 
     if (viewerId) {
-      const followingKey = connectionQueryKey(viewerId, 'following');
+      const followingKey = connectionQueryKey(viewerId, viewerId, 'following');
       queryClient.setQueriesData<InfiniteData<ConnectionKeysetPage>>(
         { queryKey: ['connections'] },
         (current) => current ? {

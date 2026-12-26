@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
-import { LogOut, SquarePen } from 'lucide-react-native';
+import { LogOut, ShieldCheck, SquarePen } from 'lucide-react-native';
 
 export type ProfileHeaderStat = { value: string; label: string; onPress: () => void };
 type Props = {
@@ -14,6 +14,7 @@ type Props = {
   onEdit: () => void;
   onChangePhoto?: () => void;
   onLogout: () => void;
+  onSafety?: () => void;
   onGitHubPreferences?: () => void;
   githubPreferencesVisible?: boolean;
   githubIcon?: React.ReactNode;
@@ -28,7 +29,7 @@ function ProfileAvatar({ uri, letter, size, label, textSize }: { uri: string; le
   </View>;
 }
 
-export function ProfileHeader({ username, name, job, avatarUrl, isTablet, isCompact, stats, onEdit, onLogout, onChangePhoto, onGitHubPreferences, githubPreferencesVisible, githubIcon }: Props) {
+export function ProfileHeader({ username, name, job, avatarUrl, isTablet, isCompact, stats, onEdit, onLogout, onSafety, onChangePhoto, onGitHubPreferences, githubPreferencesVisible, githubIcon }: Props) {
   const avatarLetter = username.trim().charAt(0).toUpperCase() || name.trim().charAt(0).toUpperCase() || '?';
   const avatarSize = isTablet ? 80 : isCompact ? 56 : 64;
   const avatarUri = typeof avatarUrl === 'string' ? avatarUrl.trim() : '';
@@ -52,6 +53,9 @@ export function ProfileHeader({ username, name, job, avatarUrl, isTablet, isComp
               onPress={onGitHubPreferences} style={styles.action}>
               <View style={styles.githubSquare}>{githubIcon}</View>
             </Pressable> : null}
+            {onSafety && <Pressable accessibilityRole="button" accessibilityLabel="Account and safety" onPress={onSafety} style={styles.action}>
+              <ShieldCheck size={23} color="#ECECF0" />
+            </Pressable>}
             <Pressable accessibilityRole="button" accessibilityLabel="Log out" onPress={onLogout} style={styles.action}>
               <LogOut size={22} strokeWidth={1.9} color="#97969C" />
             </Pressable>
