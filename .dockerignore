@@ -7,10 +7,10 @@
 !database/
 !database/**
 
-backend/.env
-backend/.env.*
-!backend/.env.example
-!backend/.env.production.example
+**/.env
+**/.env.*
+**/.runtime
+**/*.md
 backend/.npmrc
 backend/**/*.key
 backend/**/*.pem
