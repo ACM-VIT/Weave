@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import test from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 
 const enabled = process.env.RUN_SHORT_QUERY_INTEGRATION === '1';
 // Frozen pre-optimization reference: the extra projections intentionally remain
@@ -17,7 +18,7 @@ const legacyCandidates = `SELECT 'collection:'||c.collection_id::text AS id,c.co
   lower(b.name||' '||coalesce(b.description,'')) FROM app.boards b
   JOIN app.users owner ON owner.user_id=b.user_id AND owner.status='active' WHERE (b.user_id=$1::uuid OR b.visibility='public')`;
 
-test('short broad List ranking preserves exact references, live counters and account visibility', { skip: !enabled }, async () => {
+test('short broad List ranking preserves exact references, live counters and account visibility', { skip: !enabled }, async t => {
   const { assertShortQueryTarget } = await import('../../scripts/short-query-policy-evidence.js');
   assertShortQueryTarget(process.env.DATABASE_URL);
   const [{ sqlClient: sql }, { PostgresSearchPersistence, searchPattern }, { SearchService, parseSearchRequest }, { closeSearchSql }] = await Promise.all([
@@ -86,6 +87,23 @@ test('short broad List ranking preserves exact references, live counters and acc
     assert.ok(semanticQueries.includes('😀'),'current two-UTF16-unit eligibility is preserved without a counting-policy change');
     await service.search(viewer!,request('zq','repositories'));
     assert.ok(semanticQueries.includes('zq'),'two-character semantic eligibility stays unchanged');
+
+    await t.test('an idle search slot reconnects and remains usable after cancellation', async () => {
+      const {searchSql} = await import('../../db/searchSqlLane.js');
+      const {createSearchWork} = await import('../../services/searchWork.js');
+      const pid = () => searchSql(createSearchWork(), async tx => (await tx`SELECT pg_backend_pid() AS id`)[0]!.id);
+      const before = await pid();
+      assert.equal(await pid(), before);
+      // Cross the actual driver idle timeout on a disposable direct PostgreSQL server.
+      await delay(21_000);
+      const after = await pid();
+      assert.notEqual(after, before, 'the idle connection must have closed');
+      assert.equal(await pid(), after);
+      await assert.rejects(searchSql(createSearchWork(AbortSignal.timeout(100)),
+        async tx => tx`SELECT pg_sleep(5)`));
+      assert.notEqual(await pid(), after, 'a cancelled slot must release its connection');
+      assert.deepEqual((await persistence.lists(viewer!,request())).map(row => row.id), await legacy(viewer!,query));
+    });
   } finally {
     await sql`DELETE FROM app.users WHERE user_id=ANY(${[viewer,peer,inactive]}::uuid[])`;
     await sql`DELETE FROM auth.users WHERE id=ANY(${[viewer,peer,inactive]}::uuid[])`;
