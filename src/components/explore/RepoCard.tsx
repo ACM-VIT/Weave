@@ -1,7 +1,6 @@
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { FolderGit2 } from 'lucide-react-native';
-import Svg, { Circle, Defs, LinearGradient, Path, Stop } from 'react-native-svg';
+import { FolderGit2, GitFork, Star } from 'lucide-react-native';
 
 import { APP_THEME, REFERENCE_THEME } from '@/constants/theme';
 import type { RepositoryDetail } from '@/models/repository';
@@ -17,57 +16,12 @@ interface RepoCardProps {
   compact?: boolean;
 }
 
-function StarIcon(): React.JSX.Element {
-  return (
-    <Svg width={11} height={11} viewBox="0 0 24 24" fill="#FFD60A">
-      <Path d="m12 2 3.1 6.3 6.9 1-5 4.9 1.2 6.8L12 17.8 5.8 21l1.2-6.8-5-4.9 6.9-1L12 2Z" />
-    </Svg>
-  );
+function StarIcon() {
+  return <Star size={13} color={REFERENCE_THEME.star} fill={REFERENCE_THEME.star} />;
 }
 
-function ForkIcon(): React.JSX.Element {
-  return (
-    <Svg width={11} height={11} viewBox="0 0 24 24" fill="none">
-      <Circle cx={6} cy={4.5} r={2.3} stroke="rgba(235,235,245,0.55)" strokeWidth={2} />
-      <Circle cx={18} cy={4.5} r={2.3} stroke="rgba(235,235,245,0.55)" strokeWidth={2} />
-      <Circle cx={12} cy={19.5} r={2.3} stroke="rgba(235,235,245,0.55)" strokeWidth={2} />
-      <Path
-        d="M6 7v1.5A3.5 3.5 0 0 0 9.5 12h5A3.5 3.5 0 0 0 18 8.5V7M12 12v5"
-        stroke="rgba(235,235,245,0.55)"
-        strokeWidth={2}
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </Svg>
-  );
-}
-
-function GradientAvatar({ repo }: { repo: RepositoryDetail }): React.JSX.Element {
-  const color = getAvatarColor(repo.fullName);
-
-  return (
-    <View style={{ width: 20, height: 20 }}>
-      <Svg width={20} height={20} viewBox="0 0 20 20">
-        <Defs>
-          <LinearGradient id={`avatar-${repo.id}`} x1="3" y1="2" x2="17" y2="18" gradientUnits="userSpaceOnUse">
-            <Stop offset="0" stopColor={color} />
-            <Stop offset="1" stopColor={APP_THEME.primary} />
-          </LinearGradient>
-        </Defs>
-        <Circle cx={10} cy={10} r={10} fill={`url(#avatar-${repo.id})`} />
-      </Svg>
-      <View
-        style={{
-          position: 'absolute',
-          inset: 0,
-          alignItems: 'center',
-          justifyContent: 'center',
-        }}
-      >
-        <Text style={{ color: '#FFFFFF', fontSize: 8, fontWeight: '700' }}>{repo.owner.slice(0, 2).toUpperCase()}</Text>
-      </View>
-    </View>
-  );
+function ForkIcon() {
+  return <GitFork size={13} color={REFERENCE_THEME.textStrong} />;
 }
 
 export default function RepoCard({
@@ -154,51 +108,42 @@ export default function RepoCard({
         padding: 14,
       })}
     >
-      <Text
-        style={{
-          color: '#FFFFFF',
-          fontFamily: 'NataSans-SemiBold',
-          fontSize: 16,
-          fontWeight: '600',
-          letterSpacing: 0,
-          lineHeight: 22,
-        }}
-      >
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7, marginBottom: 8 }}>
+        <View style={{ backgroundColor: getAvatarColor(repo.owner), width: 22, height: 22, borderRadius: 11, alignItems: 'center', justifyContent: 'center' }}>
+          <Text style={{ color: '#FFFFFF', fontFamily: 'NataSans-Bold', fontSize: 11 }} maxFontSizeMultiplier={1.2}>
+            {repo.owner.slice(0, 1).toUpperCase()}
+          </Text>
+        </View>
+        <Text numberOfLines={1} style={{ flex: 1, color: '#BBBCC5', fontFamily: 'NataSans-Medium', fontSize: 13 }}>
+          {repo.owner}
+        </Text>
+      </View>
+      <Text style={{ color: '#FFFFFF', fontFamily: 'NataSans-SemiBold', fontSize: 17, lineHeight: 23 }}>
         {repo.name}
       </Text>
-      <Text
-        ellipsizeMode="tail"
-        numberOfLines={4}
-        style={{
-          color: '#B8B8C0',
-          fontSize: 13,
-          lineHeight: 19,
-          marginTop: 5,
-        }}
-      >
+      <Text numberOfLines={4} style={{ color: '#C0C0C9', fontFamily: 'NataSans-Regular', fontSize: 13, lineHeight: 19, marginTop: 6 }}>
         {cardSummary}
       </Text>
       {showMetrics ? (
-        <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 11, marginTop: 8 }}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 12, marginTop: 12 }}>
+          <View style={styles.stat}>
             <StarIcon />
-            <Text style={{ color: '#B8B8C0', fontSize: 13, fontWeight: '500' }}>{formatCompactCount(repo.stats.stars)}</Text>
+            <Text style={styles.statText}>{formatCompactCount(repo.stats.stars)}</Text>
           </View>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+          <View style={styles.stat}>
             <ForkIcon />
-            <Text style={{ color: '#B8B8C0', fontSize: 13, fontWeight: '500' }}>{formatCompactCount(repo.stats.forks)}</Text>
+            <Text style={styles.statText}>{formatCompactCount(repo.stats.forks)}</Text>
           </View>
+          {repo.primaryLanguage ? <Text numberOfLines={1} style={[styles.statText, { flexShrink: 1 }]}>{repo.primaryLanguage}</Text> : null}
         </View>
       ) : null}
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7, marginTop: 11 }}>
-        <GradientAvatar repo={repo} />
-        <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, flexShrink: 1, color: 'rgba(235, 235, 245, 0.6)', fontSize: 12, fontWeight: '500' }}>{repo.owner}</Text>
-      </View>
     </Pressable>
   );
 }
 
 const styles = StyleSheet.create({
+  stat: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  statText: { fontFamily: 'NataSans-Medium', fontSize: 12, color: '#C5C5CE' },
   profileCard: {
     width: '100%',
     height: 136,

@@ -24,10 +24,10 @@ export async function buildExploreBrowser(directory: string) {
         auth:"import{useEffect,useState}from'react';export function useAuth(){const[,update]=useState(0);useEffect(()=>{const event=()=>update(x=>x+1);window.addEventListener('fixture-change',event);return()=>window.removeEventListener('fixture-change',event);},[]);return{user:{user_id:window.fixture.owner}};}",
         net:"import{useEffect,useState}from'react';export function useNetInfo(){const[,update]=useState(0);useEffect(()=>{const event=()=>update(x=>x+1);window.addEventListener('fixture-change',event);return()=>window.removeEventListener('fixture-change',event);},[]);return{isConnected:!window.fixture.offline,isInternetReachable:!window.fixture.offline};}",
         router:`import React from'react';import{View,Text,Pressable}from'react-native';
-          import{NavigationContainer,createNavigationContainerRef,useFocusEffect}from${JSON.stringify(path.resolve('node_modules/expo-router/build/react-navigation/native/index.js'))};
+          import{DarkTheme,ThemeProvider,NavigationContainer,createNavigationContainerRef,useFocusEffect}from${JSON.stringify(path.resolve('node_modules/expo-router/build/react-navigation/native/index.js'))};
           import{createNativeStackNavigator}from${JSON.stringify(path.resolve('node_modules/expo-router/build/react-navigation/native-stack/index.js'))};
           import Explore from'./src/app/(tabs)/explore';
-          export{useFocusEffect};const navigation=createNavigationContainerRef();const NativeStack=createNativeStackNavigator();
+          export{DarkTheme,ThemeProvider,useFocusEffect};const navigation=createNavigationContainerRef();const NativeStack=createNativeStackNavigator();
           export const router={push:value=>{window.fixture.route=value;navigation.navigate(value.pathname.startsWith('/')?value.pathname.slice(1):value.pathname,value.params);}};
           function Detail(){return <View style={{flex:1,backgroundColor:'#000'}}><Text>Repository detail</Text><Pressable accessibilityRole="button" accessibilityLabel="Back to Explore" onPress={()=>navigation.goBack()}><Text>Back to Explore</Text></Pressable></View>;}
           export function TestNavigation({children}){return <NavigationContainer ref={navigation}>{children}</NavigationContainer>;}

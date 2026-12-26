@@ -584,6 +584,7 @@ test('web search tabs announce the selected filter instead of only changing its 
   const Tabs = loadSource('src/components/explore/search-filter-tabs.tsx', {
     'react-native': nativeRequire('react-native-web'),
     '@/models/search': { SEARCH_GROUPS },
+    './TabBar': loadSource('src/components/explore/TabBar.tsx', { 'react-native': nativeRequire('react-native-web') }),
   }).default;
   for (const selected of ['all', 'repositories', 'people', 'lists']) {
     const html = renderToStaticMarkup(React.createElement(Tabs, { value: selected, onChange() {} }));
