@@ -103,7 +103,8 @@ export function feed(ids: string[], reducedMotion = false, attribution?: { owner
   }
   const mocks: Record<string, any> = {
     'react-native': native,
-    'expo-router': { router: { push: (href: unknown) => navigations.push(href) } },
+    '@react-native-community/netinfo': { useNetInfo: () => ({ isConnected: true }) },
+    'expo-router': { useIsFocused: () => true, router: { push: (href: unknown) => navigations.push(href) } },
     '@/api/session-lifecycle': { authSessionLifecycle },
     '@/api/client': {apiV2: async () => {throw new Error('Unexpected API call');}, apiV2Raw: async () => {throw new Error('Unexpected API call');}},
     './client': {apiV2: async () => {throw new Error('Unexpected API call');}, apiV2Raw: async () => {throw new Error('Unexpected API call');}},
