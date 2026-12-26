@@ -190,7 +190,7 @@ export default function ReadmeCard({
             color={REFERENCE_THEME.accentLight}
             strokeWidth={2.4}
           />
-        </AnimatedPressable> : summaryQuery.isError || summaryQuery.data?.status==='failed' ? (
+        </AnimatedPressable> : summaryQuery.canCheck ? (
           <Pressable accessibilityRole="button" accessibilityLabel="Check README summary again"
             accessibilityHint="Checks whether a summary is available" onPress={() => void summaryQuery.refetch()}
             style={[styles.readFull,compact && styles.readFullCompact]}>

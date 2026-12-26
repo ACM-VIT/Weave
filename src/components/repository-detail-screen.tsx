@@ -162,7 +162,7 @@ export function RepositoryDetailScreen({ repositoryId,navigationToken }: { repos
   const repository = useMemo(() => detail && partialDetail && confirmedMembership?.scope === membershipScope
     ? {...detail, selectedListIds: confirmedMembership.listIds, viewerSaved: confirmedMembership.saved}
     : detail, [confirmedMembership, detail, membershipScope, partialDetail]);
-  const summaryQuery = useRepositoryReadmeSummary(repository);
+  const summaryQuery = useRepositoryReadmeSummary(repository, !saveVisible && !shareVisible && !readmeVisible && !summaryVisible);
   const readmeQuery = useRepositoryReadme(repository,readmeVisible || summaryVisible);
   const document = readmeQuery.data ?? (readmeQuery.terminalError && repository ? {...repository,readmeFull:null} : repository);
   const matchingMedia = document?.contentVersion === (summaryQuery.digest?.content_version ?? repository?.contentVersion)
@@ -174,7 +174,8 @@ export function RepositoryDetailScreen({ repositoryId,navigationToken }: { repos
   });
   const summary = preparedSummary.source==='summary' ? summaryQuery.digest?.overview || preparedSummary.markdown
     : summaryQuery.isError ? 'Couldn’t load the README summary.'
-      : ['pending','processing'].includes(summaryQuery.data?.status??'') ? 'Preparing README summary…'
+      : summaryQuery.pending ? 'A summary is being prepared. The original README is available now.'
+        : summaryQuery.data?.status === 'failed' ? 'README summary unavailable.'
         : summaryQuery.isLoading ? 'Loading README summary…' : preparedSummary.markdown;
   const languages = useMemo(() => repository?.languages ?? [], [repository?.languages]);
 
@@ -333,7 +334,7 @@ export function RepositoryDetailScreen({ repositoryId,navigationToken }: { repos
               onPress={() => setSummaryVisible(true)} style={styles.readmeButton}>
               <Text style={styles.readmeButtonLabel}>Read more</Text>
             </Pressable>
-          ) : summaryQuery.isError || summaryQuery.data?.status==='failed' ? (
+          ) : summaryQuery.canCheck ? (
             <Pressable accessibilityRole="button" accessibilityLabel="Check README summary again"
               accessibilityHint="Checks whether a summary is available" onPress={() => void summaryQuery.refetch()} style={styles.readmeButton}>
               <Text style={styles.readmeButtonLabel}>Check again</Text>

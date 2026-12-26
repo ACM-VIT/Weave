@@ -384,7 +384,7 @@ export function RepositoryScreen({
         ]}>
           <ReadmeCard
             availableWidth={availableCardWidth}
-            isActive={isActive}
+            isActive={reactionsAvailable && !optionsOpen}
             repository={repository}
             onReadFullPress={onReadFullPress}
             onOpenReadme={onOpenReadme}
