@@ -1,3 +1,4 @@
+import type { ListMetadata } from '../api/boards';
 import type { QueryClient } from '@tanstack/react-query';
 
 export function listRepositoryQueryKey(kind: 'board' | 'collection' | 'pinned', viewer: string | undefined, id: string) {
@@ -13,7 +14,7 @@ export function clearAccountQueryCache(client: QueryClient): void {
 /** Page List contents while keeping mutation invalidations on their existing prefix. */
 export function listRepositoryQueryOptions<T>(
   kind: 'board' | 'collection' | 'pinned', viewer: string | undefined, id: string,
-  load: (cursor: string | null, signal: AbortSignal) => Promise<{items:T[];has_more:boolean;next_cursor:string|null}>,
+  load: (cursor: string | null, signal: AbortSignal) => Promise<{items:T[];has_more:boolean;next_cursor:string|null;list?:ListMetadata}>,
 ) {
   return {
     queryKey: [...listRepositoryQueryKey(kind, viewer, id), 'keyset-v1'] as const,

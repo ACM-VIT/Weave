@@ -342,7 +342,7 @@ test('other profile pages repositories on demand and opens only fetched public L
   assert.deepEqual(screen().profile.lists.map((list:any)=>list.id),['public-board']);
   assert.equal(requests.find(request=>request.kind==='lists').subject,owner,'claimed external identity resolves the registered owner');
   await act(async()=>screen().onListPress('public-board'));
-  assert.deepEqual(routes.at(-1),{pathname:'/board',params:{boardId:'public-board',boardName:'Public List',boardDescription:'Shared projects'}});
+  assert.deepEqual(routes.at(-1),{pathname:'/board',params:{boardId:'public-board'}});
   await act(async()=>screen().onListPress('unknown-board'));assert.equal(routes.length,1);
   const {settleFollowCache} = await import('../src/services/followMutationCache');
   const {authSessionLifecycle} = await import('../src/api/session-lifecycle');

@@ -81,10 +81,10 @@ export function ProfileContentLists(props: Props) {
     if (row.kind === 'list') {
       const { item } = row;
       const params: Record<string, string> = item.source === 'legacy-board'
-        ? { boardId: item.id, boardName: item.name }
-        : { collectionId: item.id, collectionType: 'collection', boardName: item.name };
+        ? { boardId: item.id }
+        : { collectionId: item.id, collectionType: 'collection' };
       content = <BoardListCard compact={compact} description={item.description} name={item.name} repositoryCount={item.repositoryCount}
-        onPress={() => openList({ ...params, ...(item.description ? { boardDescription: item.description } : {}) })} />;
+        onPress={() => openList(params)} />;
     } else if (row.kind === 'repository') {
       content = <RepoCard compact={compact} variant="profile" showMetrics={false} repo={row.item}
         onPress={() => props.openRepository?.(row.item)} />;

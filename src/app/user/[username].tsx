@@ -228,7 +228,7 @@ function ProfilePageView({ viewer, userId, profileId, routeUsername }: {
         onListPress={(id) => {
           const list = profile.lists.find(item => item.id === id);
           if (list) router.push({ pathname: '/board', params: {
-            boardId: list.id, boardName: list.name, boardDescription: list.description ?? '',
+            boardId: list.id,
           }});
         }}
         onRepositoryPress={openRepository}

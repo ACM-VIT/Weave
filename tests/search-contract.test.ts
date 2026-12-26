@@ -75,7 +75,6 @@ describe("search", () => {
       assert.deepEqual(searchResultHref({ type: 'list', id: 'list', data: {
         id: 'list', name: 'Vision', description: null, repositoryCount: 2, source, icon: null, color: null, nestedListCount: 0, selected: false, createdAt: null, updatedAt: null, lastUpdatedAt: null,
       } }), { pathname: '/board', params: {
-        boardName: 'Vision', boardDescription: '',
         ...(source === 'collection' ? { collectionId: 'list', collectionType: 'collection' } : { boardId: 'list' }),
       } });
     }
@@ -221,9 +220,9 @@ describe("search repository model", () => {
       assert.ok(typeof person==='object' && person.params && (user_id ? person.params.userId : person.params.profileId));
     }
     const collection = searchResultHref({type:'list',id:'list',data:mapCollectionList({collection_id:'c',name:'Vision'})});
-    assert.deepEqual(collection,{pathname:'/board',params:{boardName:'Vision',boardDescription:'',collectionId:'c',collectionType:'collection'}});
+    assert.deepEqual(collection,{pathname:'/board',params:{collectionId:'c',collectionType:'collection'}});
     const board = searchResultHref({type:'list',id:'list',data:mapLegacyBoardList({board_id:'b',name:'Vision'})});
-    assert.deepEqual(board,{pathname:'/board',params:{boardName:'Vision',boardDescription:'',boardId:'b'}});
+    assert.deepEqual(board,{pathname:'/board',params:{boardId:'b'}});
     assert.deepEqual(SEARCH_GROUPS.map(v=>v.id),['all','repositories','people','lists']);
   });
 

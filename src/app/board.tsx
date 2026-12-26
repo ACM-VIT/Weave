@@ -1,3 +1,5 @@
+import { useState } from 'react';
+import { CommunityMenu } from '@/components/community-menu';
 import { throwIfAborted } from '../utils/abort-signal';
 import { rememberRepositoryPreview } from '@/services/repositoryPreview';
 import {
@@ -10,7 +12,7 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, CircleAlert, FolderOpen, Pin } from 'lucide-react-native';
+import { ArrowLeft, CircleAlert, Ellipsis, FolderOpen, Pin } from 'lucide-react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -30,8 +32,6 @@ import { getStorageItem } from '@/utils/storage';
 
 type BoardRouteParams = {
   boardId?: string | string[];
-  boardName?: string | string[];
-  boardDescription?: string | string[];
   collectionId?: string | string[];
   collectionType?: string | string[];
 };
@@ -51,8 +51,7 @@ export default function BoardScreen() {
   const collectionType = firstParam(params.collectionType);
   const isPinnedCollection = collectionType === 'pinned';
   const isRepositoryCollection = collectionType === 'collection';
-  const boardName = firstParam(params.boardName) || 'List';
-  const boardDescription = firstParam(params.boardDescription);
+  const [optionsFor, setOptionsFor] = useState<string | null>(null);
   const isCompact = width < 360;
 
   const repositoriesQuery = useInfiniteQuery(listRepositoryQueryOptions(
@@ -76,7 +75,13 @@ export default function BoardScreen() {
       return page;
     },
   ));
-  const repositories = [...new Map((repositoriesQuery.data?.pages.flatMap(page => page.items) ?? [])
+  const denied = [401, 403, 404, 410].includes((repositoriesQuery.error as {status?:number} | null)?.status ?? 0);
+  const list = denied ? undefined : repositoriesQuery.data?.pages[0]?.list;
+  const isOtherBoard = !isPinnedCollection && !isRepositoryCollection && Boolean(list && list.user_id !== user?.user_id);
+  const label = isPinnedCollection ? 'Pinned on this device'
+    : list ? ({ public: 'Public List', unlisted: 'Unlisted List', private: 'Private List' })[list.visibility] : 'List';
+  const optionScope = JSON.stringify([user?.user_id, boardId, list?.user_id]);
+  const repositories = denied ? [] : [...new Map((repositoriesQuery.data?.pages.flatMap(page => page.items) ?? [])
     .map(repository => [repository.id,repository])).values()];
 
   const goBack = () => {
@@ -107,7 +112,7 @@ export default function BoardScreen() {
           ]}
         >
           <Pressable cssInterop={false}
-            accessibilityLabel="Go back to profile"
+            accessibilityLabel="Go back"
             accessibilityRole="button"
             hitSlop={12}
             onPress={goBack}
@@ -117,22 +122,15 @@ export default function BoardScreen() {
           </Pressable>
 
           <View style={styles.headerCopy}>
-            <Text numberOfLines={1} selectable style={[styles.title, isCompact && styles.titleCompact]}>
-              {boardName}
-            </Text>
-            {boardDescription ? (
-              <Text numberOfLines={2} selectable style={styles.subtitle}>
-                {boardDescription}
-              </Text>
-            ) : repositoryCountLabel ? (
-              <Text style={styles.subtitle}>{repositoryCountLabel}</Text>
-            ) : null}
-            {boardDescription && repositoryCountLabel ? (
-              <Text style={styles.count}>{repositoryCountLabel}</Text>
-            ) : null}
+            <Text style={styles.visibility}>{label}</Text>
+            {isOtherBoard && list?.username && <Text numberOfLines={1} style={styles.subtitle}>@{list.username}</Text>}
           </View>
-
-          <View style={styles.headerSpacer} />
+          {isOtherBoard ? (
+            <Pressable accessibilityRole="button" accessibilityLabel="List options" style={styles.headerSpacer}
+              onPress={() => setOptionsFor(optionScope)}>
+              <Ellipsis color="#F7F7F8" size={24} />
+            </Pressable>
+          ) : <View style={styles.headerSpacer} />}
         </View>
 
         <FlatList
@@ -145,6 +143,13 @@ export default function BoardScreen() {
           ]}
           contentInsetAdjustmentBehavior="never"
           data={repositories}
+          ListHeaderComponent={list ? (
+            <View style={styles.intro}>
+              <Text accessibilityRole="header" selectable style={[styles.title, isCompact && styles.titleCompact]}>{list.name}</Text>
+              {list.description ? <Text selectable style={styles.subtitle}>{list.description}</Text> : null}
+              {repositoryCountLabel && <Text style={styles.count}>{repositoryCountLabel}</Text>}
+            </View>
+          ) : null}
           initialNumToRender={8}
           ItemSeparatorComponent={() => <View style={styles.separator} />}
           keyExtractor={(repository) => repository.id}
@@ -171,18 +176,19 @@ export default function BoardScreen() {
                   <View style={styles.stateIcon}>
                     <CircleAlert color="#FF6878" size={31} strokeWidth={1.7} />
                   </View>
-                  <Text selectable style={styles.stateTitle}>Unable to load this list.</Text>
+                  <Text selectable style={styles.stateTitle}>{denied ? 'This List is unavailable.' : 'Unable to load this List.'}</Text>
                   <Text selectable style={styles.stateMessage}>
-                    {repositoriesQuery.error instanceof Error
+                    {denied ? 'It may be private or no longer shared.'
+                      : repositoriesQuery.error instanceof Error
                       ? repositoriesQuery.error.message
                       : 'Please check your connection and try again.'}
                   </Text>
                   <Pressable cssInterop={false}
                     accessibilityRole="button"
-                    onPress={() => void repositoriesQuery.refetch()}
+                    onPress={denied ? goBack : () => void repositoriesQuery.refetch()}
                     style={({ pressed }) => [styles.retryButton, pressed && styles.pressed]}
                   >
-                    <Text style={styles.retryButtonLabel}>Try again</Text>
+                    <Text style={styles.retryButtonLabel}>{denied ? 'Go back' : 'Try again'}</Text>
                   </Pressable>
                 </>
               ) : (
@@ -200,7 +206,8 @@ export default function BoardScreen() {
                   <Text selectable style={styles.stateMessage}>
                     {isPinnedCollection
                       ? 'Pin a repository from Home and it will appear here.'
-                      : 'Save a repository to this list and it will appear here.'}
+                      : isOtherBoard ? 'Projects will appear here when the owner adds them.'
+                      : 'Use Save on a repository to add it to this List.'}
                   </Text>
                 </>
               )}
@@ -234,6 +241,10 @@ export default function BoardScreen() {
           style={styles.list}
           windowSize={7}
         />
+        {isOtherBoard && list && user && optionsFor === optionScope && (
+          <CommunityMenu viewer={user.user_id} subject={list.user_id} name={list.username ? '@' + list.username : 'List owner'}
+            target={{kind: 'board', id: boardId}} onClose={() => setOptionsFor(null)} onBlocked={goBack} />
+        )}
       </View>
     </View>
   );
@@ -251,15 +262,15 @@ const styles = StyleSheet.create({
   },
   header: {
     flexDirection: 'row',
-    alignItems: 'flex-start',
-    paddingBottom: 18,
+    alignItems: 'center',
+    paddingBottom: 12,
     gap: 12,
     borderBottomColor: 'rgba(255,255,255,0.06)',
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
   backButton: {
-    width: 38,
-    height: 38,
+    width: 48,
+    height: 48,
     alignItems: 'flex-start',
     justifyContent: 'center',
     flexShrink: 0,
@@ -270,8 +281,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 4,
   },
+  visibility: { fontFamily: 'NataSans-SemiBold', color: '#F7F7F8', fontSize: 16, textAlign: 'center' },
+  intro: { gap: 8, paddingBottom: 24 },
   headerSpacer: {
-    width: 38,
+    width: 48, height: 48, alignItems: 'center', justifyContent: 'center',
     flexShrink: 0,
   },
   title: {
@@ -286,10 +299,10 @@ const styles = StyleSheet.create({
     lineHeight: 27,
   },
   subtitle: {
-    color: '#77767C',
+    color: '#B3B3BB',
     fontFamily: 'NataSans-Regular',
-    fontSize: 12,
-    lineHeight: 17,
+    fontSize: 15,
+    lineHeight: 21,
     textAlign: 'center',
   },
   count: {

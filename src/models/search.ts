@@ -20,10 +20,7 @@ export function searchResultHref(item: SearchItem): Href {
     username: item.data.username,
     ...(item.data.user_id ? { userId: item.data.user_id } : { profileId: item.data.profile_id! }),
   } };
-  return { pathname: '/board', params: {
-    boardName: item.data.name, boardDescription: item.data.description ?? '',
-    ...(item.data.source === 'collection'
+  return { pathname: '/board', params: item.data.source === 'collection'
       ? { collectionId: item.data.id, collectionType: 'collection' }
-      : { boardId: item.data.id }),
-  } };
+      : { boardId: item.data.id } };
 }
