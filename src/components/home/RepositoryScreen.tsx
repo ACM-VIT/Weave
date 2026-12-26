@@ -453,7 +453,7 @@ export function RepositoryScreen({
                 targetUserId={repository.ownerUserId}
               />
             ) : null}
-            <Pressable accessibilityRole="button" accessibilityLabel={`More options for ${repository.name}`}
+            <Pressable cssInterop={false} accessibilityRole="button" accessibilityLabel={`More options for ${repository.name}`}
               accessibilityHint="See why this project is recommended or hide it from Home"
               disabled={!reactionsAvailable} onPress={() => changeOptions(true)}
               style={({pressed}) => [styles.more, pressed && styles.ownerPressed]}>
@@ -573,7 +573,7 @@ export function RepositoryScreen({
       </View>
       {optionsOpen && <ActionSheet title={repository.fullName} onClose={() => changeOptions(false)}>
         <RecommendationReason source={repository.recommendationSource} />
-        <Pressable accessibilityRole="button" accessibilityLabel="Not interested in this repository"
+        <Pressable cssInterop={false} accessibilityRole="button" accessibilityLabel="Not interested in this repository"
           accessibilityHint="Hide this project from Home. You can undo this."
           style={({pressed}) => [styles.option, pressed && styles.ownerPressed]} onPress={() => changeInterest(false)}>
           <CircleMinus color={REFERENCE_THEME.text} size={23} />

@@ -105,6 +105,7 @@ export default function ReadmeCard({
     ],
   );
   const showPreviewImage = !compact && availableWidth >= 280 && Boolean(previewImage);
+  const showExcerpt = summaryAvailable || showPreviewImage;
   const previewImageWidth = Math.min(112, Math.max(88, availableWidth * 0.3));
   const animateReadMore = (toValue: number, duration: number) => {
     readMoreScale.stopAnimation();
@@ -121,14 +122,14 @@ export default function ReadmeCard({
   };
 
   return (
-    <View style={[styles.card, !summaryAvailable && !showPreviewImage && styles.pendingCard]}>
+    <View style={[styles.card, showExcerpt && styles.expand]}>
       <View style={[styles.header, compact && styles.headerCompact]}>
         <View style={styles.headerLabel}>
           <BookOpen size={12} color={REFERENCE_THEME.accentLight} strokeWidth={2} />
           <Text style={styles.heading} numberOfLines={1}>README SUMMARY</Text>
         </View>
         {!summaryAvailable && summaryQuery.canCheck ? (
-          <Pressable accessibilityRole="button" accessibilityLabel="Check README summary again"
+          <Pressable cssInterop={false} accessibilityRole="button" accessibilityLabel="Check README summary again"
             accessibilityHint="Checks whether a summary is available" onPress={() => void summaryQuery.refetch()}
             style={({ pressed }) => [styles.retry, pressed && styles.pressed]}>
             <RefreshCw size={17} color={REFERENCE_THEME.textStrong} />
@@ -139,13 +140,13 @@ export default function ReadmeCard({
       <View style={[
         styles.body,
         compact && styles.bodyCompact,
-        !summaryAvailable && styles.cardUnavailable,
+        showExcerpt ? styles.expand : styles.cardUnavailable,
       ]}>
         <View
           onLayout={(event) => setPreviewHeight(event.nativeEvent.layout.height)}
           style={[
             styles.markdownViewport,
-            !summaryAvailable && !showPreviewImage && styles.pendingViewport,
+            showExcerpt && styles.expand,
           ]}
         >
           <View style={styles.summaryRow}>
@@ -205,7 +206,7 @@ export default function ReadmeCard({
             />
           </AnimatedPressable> : null}
           {!noReadme && onOpenReadme ? (
-            <Pressable accessibilityRole="button" accessibilityLabel={`Open README for ${repository.name}`}
+            <Pressable cssInterop={false} accessibilityRole="button" accessibilityLabel={`Open README for ${repository.name}`}
               accessibilityHint="Opens the original README in a scrollable viewer"
               onPress={onOpenReadme}
               style={({ pressed }) => [styles.readFull, compact && styles.readFullCompact,
@@ -226,7 +227,7 @@ export default function ReadmeCard({
 
 const styles = StyleSheet.create({
   card: {
-    flex: 1,
+    flexShrink: 1,
     minHeight: 0,
     borderRadius: 18,
     borderWidth: StyleSheet.hairlineWidth,
@@ -234,9 +235,8 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(28,28,30,0.78)',
     overflow: 'hidden',
   },
-  pendingCard: { flexGrow: 0, flexBasis: 'auto', flexShrink: 1 },
-  pendingViewport: { flexBasis: 'auto', flexGrow: 0, flexShrink: 1 },
-  cardUnavailable: { paddingTop: 6, paddingBottom: 9, flexBasis: 'auto', flexGrow: 0, flexShrink: 1 },
+  expand: { flex: 1 },
+  cardUnavailable: { paddingTop: 6, paddingBottom: 9 },
   retry: { minWidth: 48, minHeight: 48, alignItems: 'center', justifyContent: 'center' },
   pressed: { opacity: 0.62 },
   actions: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 6 },
@@ -255,7 +255,7 @@ const styles = StyleSheet.create({
     letterSpacing: 0.75,
   },
   body: {
-    flex: 1,
+    flexShrink: 1,
     minHeight: 0,
     paddingTop: 3,
     paddingHorizontal: 16,
@@ -269,7 +269,7 @@ const styles = StyleSheet.create({
     gap: 0,
   },
   markdownViewport: {
-    flex: 1,
+    flexShrink: 1,
     minHeight: 0,
     overflow: 'hidden',
   },

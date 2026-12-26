@@ -22,7 +22,7 @@ export function ActionSheet({ title, children, onClose }: PropsWithChildren<{
           <ScrollView bounces={false} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>
             <Text accessibilityRole="header" style={styles.title}>{title}</Text>
             {children}
-            <Pressable accessibilityRole="button" accessibilityLabel="Cancel" onPress={onClose}
+            <Pressable cssInterop={false} accessibilityRole="button" accessibilityLabel="Cancel" onPress={onClose}
               style={({pressed}) => [styles.cancel, pressed && styles.pressed]}>
               <Text style={styles.cancelText}>Cancel</Text>
             </Pressable>
