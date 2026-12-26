@@ -207,7 +207,17 @@ test('durable recovery fences old sessions and in-flight rotation without revoki
     await ensureIdentityProfile({userId:pending,username:'auth_'+pending});
     await assert.rejects(issueRefreshToken(pending,firstLoginStarted), /session changed/,
       'a first login admitted before reset cannot create renewable credentials after provisioning');
-    assert.ok(await issueRefreshToken(pending,await authAttemptStartedAt()), 'a fresh post-reset login remains valid');
+    const fresh = await issueRefreshToken(pending,await authAttemptStartedAt());
+    assert.ok(fresh, 'a fresh post-reset login remains valid');
+    await sql`INSERT INTO app.oauth_codes(user_id,expires_at) VALUES(${pending}::uuid,now()+interval '1 minute')`;
+    await sql`UPDATE app.users SET status='suspended' WHERE user_id=${pending}::uuid`;
+    await assert.rejects(issueRefreshToken(pending,await authAttemptStartedAt()), /session changed/);
+    await assert.rejects(rotateRefreshToken(pending,hash(fresh)), /InvalidToken/);
+    await revokeRefreshSessions(pending);
+    await sql`UPDATE app.users SET status='active' WHERE user_id=${pending}::uuid`;
+    await assert.rejects(rotateRefreshToken(pending,hash(fresh)), /InvalidToken/,
+      'reactivation must not revive credentials revoked during suspension');
+    assert.equal((await sql`SELECT 1 FROM app.oauth_codes WHERE user_id=${pending}::uuid`).length,0);
     // Two verified identities may have requested the same username while both
     // signups were pending. Exercise the real migration's unique constraint.
     await sql`INSERT INTO auth.users(id) VALUES(${claimant}::uuid)`;

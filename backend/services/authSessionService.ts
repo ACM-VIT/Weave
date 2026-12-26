@@ -28,7 +28,7 @@ async function lockAdmissionFence(tx: Transaction, userId: string): Promise<void
   await tx`SELECT user_id FROM app.auth_session_fences WHERE user_id=${userId}::uuid FOR UPDATE`;
 }
 
-async function lockOwner(tx: Transaction, userId: string): Promise<boolean> {
+async function lockActiveOwner(tx: Transaction, userId: string): Promise<boolean> {
   const rows = await tx`SELECT user_id FROM app.users WHERE user_id=${userId}::uuid AND status='active' FOR UPDATE`;
   return rows.length === 1;
 }
@@ -44,7 +44,7 @@ async function storeToken(tx: Transaction, userId: string): Promise<string> {
 export async function issueRefreshToken(userId: string, startedAt: string): Promise<string> {
   return sqlClient.begin(async tx => {
     await lockAdmissionFence(tx, userId);
-    if (!await lockOwner(tx, userId)) throw new SessionRevokedError();
+    if (!await lockActiveOwner(tx, userId)) throw new SessionRevokedError();
     const [row] = await tx`SELECT
       (f.revoked_at IS NULL OR f.revoked_at < ${startedAt}::timestamptz)
       AND (u.sessions_revoked_at IS NULL OR u.sessions_revoked_at < ${startedAt}::timestamptz) AS allowed
@@ -56,7 +56,7 @@ export async function issueRefreshToken(userId: string, startedAt: string): Prom
 
 export async function rotateRefreshToken(userId: string, tokenHash: string): Promise<string> {
   return sqlClient.begin(async tx => {
-    if (!await lockOwner(tx, userId)) throw new Error('InvalidToken');
+    if (!await lockActiveOwner(tx, userId)) throw new Error('InvalidToken');
     await tx`DELETE FROM app.refresh_tokens WHERE user_id=${userId}::uuid
       AND last_used_at IS NOT NULL AND expires_at<=clock_timestamp()`;
     // Retain only the consumed hash briefly. It can diagnose a parallel loser,
@@ -78,8 +78,10 @@ export async function rotateRefreshToken(userId: string, tokenHash: string): Pro
 async function revokeSessions(tx: Transaction, userId: string): Promise<void> {
   await tx`UPDATE app.auth_session_fences SET revoked_at=GREATEST(revoked_at,clock_timestamp())
     WHERE user_id=${userId}::uuid`;
-  // Keep the cutoff even when a first login has not provisioned the profile.
-  if (!await lockOwner(tx, userId)) return;
+  // A suspended account can be reactivated. Revoke its credentials too, and
+  // keep the fence above even if first login hasn't provisioned a profile.
+  const [owner] = await tx`SELECT user_id FROM app.users WHERE user_id=${userId}::uuid FOR UPDATE`;
+  if (!owner) return;
   await tx`UPDATE app.users SET sessions_revoked_at=GREATEST(sessions_revoked_at,clock_timestamp())
     WHERE user_id=${userId}::uuid`;
   await tx`DELETE FROM app.refresh_tokens WHERE user_id=${userId}::uuid`;
