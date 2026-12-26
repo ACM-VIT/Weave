@@ -12,6 +12,7 @@ import { scheduleOnRN } from 'react-native-worklets';
 
 import type { RepositoryData } from '../../data/repositories';
 import type { ActivityInput } from '../../api/activity';
+import { usePrepareRepositoryLists } from '@/hooks/use-repository-lists';
 import {useQueryClient} from '@tanstack/react-query';
 import {useAuth} from '@/store/AuthContext';
 import {authSessionLifecycle} from '@/api/session-lifecycle';
@@ -107,6 +108,7 @@ export function RepositoryFeedItem({
     row:feedAttribution(ownerId,{id:repoId,serveId,feedPosition,feedSessionId} as RepositoryData),generation,
   }),[ownerId,repoId,serveId,feedPosition,feedSessionId,generation]);
   const overlaysOpen = isSaveVisible || isShareVisible || isReadmeVisible || isOriginalReadmeVisible || isCommentsVisible;
+  const prepareLists = usePrepareRepositoryLists(repoId, ownerId, isViewable && isAppActive);
   const measurementActive = isViewable && isAppActive && !overlaysOpen;
   const attributionState=useRef(new WeakMap<object,{original:OriginalFeedImpression|null;deliver:typeof onQueueActivity}>());
   // A row keeps its clock across optimistic callbacks; an old cleanup retains
@@ -266,6 +268,7 @@ export function RepositoryFeedItem({
                 );
                 setIsReadmeVisible(true);
               }}
+              onSaveIntent={prepareLists}
               onSavePress={openSavePopup}
               onSharePress={() => setIsShareVisible(true)}
               pageHeight={Math.max(1, pageHeight - boundaryHeight)}
@@ -282,6 +285,7 @@ export function RepositoryFeedItem({
         isVisible={isSaveVisible}
         onClose={() => setIsSaveVisible(false)}
         onSaved={handleSavedChange}
+        saved={isSaved}
         position={repository.feedPosition}
         repoId={repository.id}
         repoName={repository.name}

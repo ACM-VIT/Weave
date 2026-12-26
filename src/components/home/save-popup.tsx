@@ -73,6 +73,7 @@ type SavePopupProps = {
   repoId?: string;
   repoName?: string;
   repository?: RepositoryDetail;
+  saved?: boolean;
   serveId?: string | null;
   sessionId?: string | null;
   impressionEventId?: string | null;
@@ -131,6 +132,7 @@ export function SavePopup({
   repoId,
   repoName,
   repository,
+  saved = repository?.viewerSaved,
   serveId,
   sessionId,
   impressionEventId,
@@ -156,6 +158,7 @@ export function SavePopup({
     scope: selectionScope,
     overrides: new Map<string, boolean>(),
   }));
+  const [removalScope, setRemovalScope] = useState<string | null>(null);
   const [isCreating, setIsCreating] = useState(false);
   const [newListName, setNewListName] = useState('');
   const [localMessage, setLocalMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
@@ -296,6 +299,7 @@ export function SavePopup({
     ]).start(({ finished }) => {
       if (!finished || !mountedRef.current) return;
       setSearch('');
+      setRemovalScope(null);
       setLocalMessage(null);
       setIsCreating(false);
       setNewListName('');
@@ -514,7 +518,9 @@ export function SavePopup({
 
   const toggleList = (listId: string) => {
     if (selectionBlocked) return;
+    if (closeTimer.current) clearTimeout(closeTimer.current);
     setMessage(null);
+    setRemovalScope(null);
     const overrides = new Map(localSelection.scope === selectionScope ? localSelection.overrides : []);
     overrides.set(listId, !selectedIds.has(listId));
     setLocalSelection({ scope: selectionScope, overrides });
@@ -528,7 +534,10 @@ export function SavePopup({
     void haptic();
   };
 
+  const removing = selectedIds.size === 0 && (serverSelectedIds.size > 0 || saved === true);
+  const confirmingRemoval = removing && removalScope === selectionScope;
   const saveDisabled = mutationBusy
+    || (selectedIds.size === 0 && !removing)
     || listsQuery.isLoading
     || listsQuery.isFetching
     || listsQuery.isError;
@@ -620,6 +629,7 @@ export function SavePopup({
                     <Pressable
                       accessibilityLabel="Pin to profile"
                       accessibilityRole="checkbox"
+                      aria-checked={isPinned}
                       accessibilityState={{ checked: isPinned, disabled: pinDisabled, busy: pinBusy }}
                       disabled={pinDisabled}
                       onPress={() => { pinMutation.mutate({ pinned: !isPinned, generation: renderGeneration }); void haptic(); }}
@@ -698,6 +708,7 @@ export function SavePopup({
                     <Pressable
                       accessibilityLabel={`${list.name}, ${list.repositoryCount} repositories`}
                       accessibilityRole="checkbox"
+                      aria-checked={selected}
                       accessibilityState={{ checked: selected, disabled: selectionBlocked }}
                       disabled={selectionBlocked}
                       onPress={() => toggleList(membershipId)}
@@ -733,6 +744,14 @@ export function SavePopup({
                 </View>
               ) : null}
 
+              {!message && !listsQuery.isLoading && !listsQuery.isError && (
+                <Text accessibilityLiveRegion="polite" style={[styles.selectionCount, { color: palette.secondary }]}>
+                  {confirmingRemoval ? 'Remove this repository from all your Lists?'
+                    : removing ? 'No Lists selected. Removing will clear this save.'
+                    : selectedIds.size ? `${selectedIds.size} ${selectedIds.size === 1 ? 'List' : 'Lists'} selected`
+                    : 'Choose a List or create a new one to save.'}
+                </Text>
+              )}
               <View style={styles.footerActions}>
                 <View
                   style={[
@@ -758,15 +777,15 @@ export function SavePopup({
                   >
                     <Plus color={palette.accent} size={18} strokeWidth={2.4} />
                     <Text numberOfLines={1} style={[styles.newButtonText, { color: palette.text }]}>
-                      New List
+                      {confirmingRemoval ? 'Cancel' : 'New List'}
                     </Text>
                   </View>
                   <Pressable
-                    accessibilityLabel="Create new List"
+                    accessibilityLabel={confirmingRemoval ? 'Cancel removal' : 'Create new List'}
                     accessibilityRole="button"
                     accessibilityState={{ disabled: creationBlocked }}
                     disabled={creationBlocked}
-                    onPress={beginListCreation}
+                    onPress={confirmingRemoval ? () => setRemovalScope(null) : beginListCreation}
                     style={StyleSheet.absoluteFill}
                   />
                 </View>
@@ -774,7 +793,7 @@ export function SavePopup({
                 <View
                   style={[
                     styles.saveButtonFrame,
-                    { backgroundColor: palette.saveAccent },
+                    { backgroundColor: removing ? '#FF918C' : palette.saveAccent },
                     saveDisabled && styles.disabled,
                   ]}
                 >
@@ -789,16 +808,25 @@ export function SavePopup({
                     }}
                   >
                     {isSaving ? <ActivityIndicator color={palette.saveAccentText} /> : (
-                      <Text style={[styles.saveText, { color: palette.saveAccentText }]}>Save</Text>
+                      <Text style={[styles.saveText, { color: palette.saveAccentText }]}>
+                        {confirmingRemoval ? 'Confirm' : removing ? 'Remove' : 'Save'}
+                      </Text>
                     )}
                   </View>
                   <Pressable
-                    accessibilityLabel="Save repository to selected Lists"
+                    accessibilityLabel={confirmingRemoval ? 'Confirm removal from all Lists'
+                      : removing ? 'Remove repository from Lists' : 'Save repository to selected Lists'}
                     accessibilityRole="button"
                     accessibilityState={{ disabled: saveDisabled }}
                     disabled={saveDisabled}
                     onPress={() => {
                       if (!repoId || saveDisabled) return;
+                      if (removing && !confirmingRemoval) {
+                        setMessage(null);
+                        setRemovalScope(selectionScope);
+                        return;
+                      }
+                      setRemovalScope(null);
                       const event = toInteractionEventV2(prepareQueuedActivity({
                         repo_id: repoId,
                         action: selectedIds.size > 0 ? 'save' : 'unsave',
@@ -830,7 +858,7 @@ export function SavePopup({
                   <View style={styles.createHeader}>
                     <View style={styles.createHeading}>
                       <Text style={[styles.createTitle, { color: palette.text }]}>New List</Text>
-                      <Text style={[styles.createSubtitle, { color: palette.secondary }]}>Give this List a clear name.</Text>
+                      <Text style={[styles.createSubtitle, { color: palette.secondary }]}>This List is private. Only you can see it.</Text>
                     </View>
                     <Pressable
                       accessibilityLabel="Cancel List creation"
@@ -866,7 +894,7 @@ export function SavePopup({
                     onPress={() => { if (newListName.trim() && !creationBlocked) createMutation.mutate(renderGeneration); }}
                     style={({ pressed }) => [
                       styles.createSubmit,
-                      { backgroundColor: palette.saveAccent },
+                      { backgroundColor: removing ? '#FF918C' : palette.saveAccent },
                       (!newListName.trim() || creationBlocked) && styles.disabled,
                       pressed && styles.pressed,
                     ]}
@@ -926,6 +954,7 @@ const styles = StyleSheet.create({
   stateTitle: { fontFamily: 'NataSans-Bold', fontSize: 16, textAlign: 'center' },
   stateBody: { fontFamily: 'NataSans-Regular', fontSize: 12.5, lineHeight: 18, textAlign: 'center' },
   footer: { flexShrink: 0, marginTop: 8, borderTopWidth: 1, paddingHorizontal: 14, paddingTop: 10, paddingBottom: 14, gap: 9 },
+  selectionCount: { fontFamily: 'NataSans-Medium', fontSize: 13, lineHeight: 18, textAlign: 'center', paddingBottom: 8 },
   footerActions: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   newButtonFrame: {
     flex: 1,

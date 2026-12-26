@@ -267,9 +267,9 @@ export function feed(ids: string[], reducedMotion = false, attribution?: { owner
     get mountedOverlays() { return overlayTypes.reduce((count, type) => count + root.root.findAllByType(type).length, 0); },
     get observers() { return client.getQueryCache().getAll().reduce((count, query) => count + query.getObserversCount(), 0); },
     get input() { return root.root.findAllByType('Modal').find(node => node.props.visible)!.findAllByType('TextInput').find(node => node.props.accessibilityLabel === 'Add a comment')!; },
-    async mountStandaloneSave(repoId: string) {
+    async mountStandaloneSave(repoId: string, saved = false) {
       await act(async () => { root = create(React.createElement(QueryClientProvider, { client },
-        React.createElement(overlayTypes[0], {repoId, isVisible: true, onClose: () => undefined}),
+        React.createElement(overlayTypes[0], {repoId, saved, isVisible: true, onClose: () => undefined}),
       )); });
       await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
     },

@@ -72,7 +72,7 @@ describe("Membership and save sheet lifecycle", () => {
       assert.equal(app.button('Selected, 1 repositories').props.accessibilityState.checked, true);
     } finally { await app.unmount(); }
   });
-  test('only a settled visible card warms Lists and its swipe reuses the complete memberships', async () => {
+  test('reading alone never fetches List memberships and an explicit Save touch warms the picker', async () => {
     const app = feed(['repo'], true);
     app.setListLoader(async () => [{id:'list',source:'collection',name:'Warmed List',selected:true,repositoryCount:1}]);
     await app.mount();
@@ -82,7 +82,9 @@ describe("Membership and save sheet lifecycle", () => {
       assert.deepEqual(app.requests, [], 'offscreen and quickly passed cards do not fetch Lists');
       await app.setViewable(true);
       await act(async () => {await new Promise(resolve => setTimeout(resolve, 450));});
-      assert.deepEqual(app.requests, ['save:repo'], 'membership loading starts before a swipe');
+      assert.deepEqual(app.requests, [], 'reading a project is not an intent to save');
+      await app.open(0, 'onSaveIntent');
+      assert.deepEqual(app.requests, ['save:repo'], 'membership loading starts on an intentional touch');
       assert.equal(app.mountedOverlays, 0);
       await app.open(0, 'onSavePress');
       assert.deepEqual(app.requests, ['save:repo']);
@@ -99,14 +101,41 @@ describe("Membership and save sheet lifecycle", () => {
     await app.mount();
     try {
       await app.setViewable(true);
-      await act(async () => {await new Promise(resolve => setTimeout(resolve, 450));});
+      await app.open(0, 'onSaveIntent');
       assert.deepEqual(app.requests, ['save:repo']);
       await app.open(0, 'onSavePress'); await app.setViewable(false);
       assert.deepEqual(app.requests, ['save:repo']);
       assert.equal(requestSignal?.aborted, false);
       await act(async () => {finish([]); await new Promise(resolve => setTimeout(resolve, 0));});
-      await waitForReadmeState(() => !app.button('Save repository to selected Lists').props.disabled);
-      assert.equal(app.button('Save repository to selected Lists').props.disabled, false);
+      await waitForReadmeState(() => app.messages.includes('Create your first List'));
+      assert.equal(app.button('Save repository to selected Lists').props.disabled, true);
+      assert.equal(app.button('Create new List').props.disabled, false);
+    } finally {await app.unmount();}
+  });
+
+  test('empty Save is inert until a List is selected and cancelling a removal sends no event', async () => {
+    const app = feed([], true);
+    const sent: string[][] = [];
+    app.setSave(async (_repo, ids) => {
+      sent.push(ids);
+      return {saved:true, selectedListIds:ids, saveStateChanged:true};
+    });
+    app.setListLoader(async () => [{
+      id: 'list', source: 'collection', name: 'List', repositoryCount: 0, selected: sent.length > 0,
+    }]);
+    try {
+      await app.mountStandaloneSave('00000000-0000-4000-8000-000000000011');
+      assert.equal(app.button('Save repository to selected Lists').props.disabled, true);
+      await app.press('Save repository to selected Lists');
+      assert.deepEqual(sent, []);
+      await app.press('List, 0 repositories');
+      assert.equal(app.button('List, 0 repositories').props['aria-checked'], true);
+      await app.press('Save repository to selected Lists');
+      assert.deepEqual(sent, [['collection:list']]);
+      await app.press('List, 0 repositories');
+      await app.press('Remove repository from Lists');
+      await app.press('Cancel removal');
+      assert.deepEqual(sent, [['collection:list']]);
     } finally {await app.unmount();}
   });
 
@@ -161,7 +190,7 @@ describe("Membership and save sheet lifecycle", () => {
     await app.mount();
     try {
       await app.setViewable(true);
-      await act(async()=>{await new Promise(resolve=>setTimeout(resolve,450));});
+      await app.open(0, 'onSaveIntent');
       assert.deepEqual(app.requests,['save:repo']);
       await app.setViewable(false);
       assert.equal(signal?.aborted,true);
@@ -233,6 +262,7 @@ describe("Membership and save sheet lifecycle", () => {
   test('collection creation also remains busy across save-popup close/reopen until it settles', async () => {
     const app = feed(['00000000-0000-4000-8000-000000000001']);
     let finish!: (collection: any) => void;
+    app.setListLoader(async () => [{ id: 'first', source: 'collection', name: 'Existing', selected: true, repositoryCount: 1 }]);
     app.setCreate(() => new Promise(resolve => { finish = resolve; }));
     await app.mount();
     try {
@@ -320,7 +350,13 @@ describe("Membership and save sheet lifecycle", () => {
    let reads=0;
    const observer=new QueryObserver(app.client,{queryKey:listRepositoryQueryKey('collection','viewer','list'),queryFn:async()=>{reads++;return [];},staleTime:Infinity});
    const stop=observer.subscribe(()=>{}); await observer.refetch(); const before=reads;
-   try {await app.mountStandaloneSave('00000000-0000-4000-8000-000000000011');await app.press('Save repository to selected Lists');assert.equal(reads,before+1);}
+   try {
+     await app.mountStandaloneSave('00000000-0000-4000-8000-000000000011', true);
+     await app.press('Remove repository from Lists');
+     assert.equal(reads,before);
+     await app.press('Confirm removal from all Lists');
+     assert.equal(reads,before+1);
+   }
    finally{stop();await app.unmount();}
   });
 
@@ -382,8 +418,9 @@ describe("Membership and save sheet lifecycle", () => {
     app.setSave(async () => ({saved:true,selectedListIds:[],saveStateChanged:false}));
     app.clearSelectedLists();
     try {
-      await app.mountStandaloneSave('00000000-0000-4000-8000-000000000011');
-      await app.press('Save repository to selected Lists');
+      await app.mountStandaloneSave('00000000-0000-4000-8000-000000000011', true);
+      await app.press('Remove repository from Lists');
+      await app.press('Confirm removal from all Lists');
       assert.ok(app.messages.includes('Removed from Lists.'));
       assert.ok(!app.messages.includes('Saved to 0 Lists.'));
     } finally {await app.unmount();}

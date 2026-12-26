@@ -21,6 +21,7 @@ import {
   Forward as ShareIcon,
   Star,
   Ban,
+  Bookmark,
   Heart,
 } from 'lucide-react-native';
 
@@ -55,6 +56,7 @@ type ActionButtonProps = {
   iconSize?: number;
   label?: string;
   onPress: () => void;
+  onPressIn?: () => void;
 };
 
 function formatCount(value?: number | string) {
@@ -129,6 +131,7 @@ function ActionButton({
   iconSize = 29,
   label,
   onPress,
+  onPressIn,
 }: ActionButtonProps) {
   const colour = active ? activeColor : REFERENCE_THEME.text;
   const renderedIconSize = dense ? Math.min(iconSize, 22) : iconSize;
@@ -140,6 +143,7 @@ function ActionButton({
       disabled={disabled}
       aria-pressed={active}
       onPress={onPress}
+      onPressIn={onPressIn}
       hitSlop={8}
       style={({ pressed }) => [
         styles.actionButton,
@@ -177,6 +181,9 @@ export function RepositoryScreen({
   onReadFullPress,
   onOpenReadme,
   onSharePress,
+  onSavePress,
+  onSaveIntent,
+  isSaved = repository.viewerSaved,
   onCommentPress,
   onOwnerPress,
   onRepositoryPress,
@@ -192,6 +199,7 @@ export function RepositoryScreen({
   onReadFullPress: (digest?: ReadmeDigest | null) => void;
   onOpenReadme?: () => void;
   onSavePress: () => void;
+  onSaveIntent?: () => void;
   onSharePress: () => void;
   onCommentPress: () => void;
   onOwnerPress?: () => void;
@@ -523,6 +531,16 @@ export function RepositoryScreen({
               dense={veryShort}
               icon={MessageCircle}
               onPress={onCommentPress}
+            />
+            <ActionButton
+              accessibilityLabel={isSaved ? 'Saved, edit Lists' : 'Save repository'}
+              active={isSaved}
+              fillActive
+              dense={veryShort}
+              icon={Bookmark}
+              label={isSaved ? 'Saved' : 'Save'}
+              onPressIn={onSaveIntent}
+              onPress={onSavePress}
             />
             <ActionButton
               accessibilityLabel="Share repository"

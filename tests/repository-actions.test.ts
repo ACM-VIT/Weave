@@ -310,15 +310,17 @@ test('all external-action surfaces expose blocked web popups without using nativ
   }
 });
 
-test('feed actions retain share, comments and swipe saving without redundant Save or GitHub buttons',async()=>{
+test('feed actions expose Save alongside share and comments without a duplicate GitHub action',async()=>{
   const {RepositoryScreen}=loadActionComponent('src/components/home/RepositoryScreen.tsx');
-  let shared=0;
+  let shared=0, saved=0;
   let root!:ReturnType<typeof create>;
   await act(async()=>{root=create(React.createElement(RepositoryScreen,{repository,pageWidth:390,pageHeight:800,
-    onReadFullPress(){},onSavePress(){},onSharePress(){shared++;},onCommentPress(){}}));});
+    onReadFullPress(){},onSavePress(){saved++;},onSharePress(){shared++;},onCommentPress(){}}));});
   try {
     const labels=root.root.findAllByType('Pressable').map(node=>node.props.accessibilityLabel);
-    assert.ok(!labels.includes('Save repository'));
+    assert.ok(labels.includes('Save repository'));
+    await act(async()=>root.root.findAllByType('Pressable').find(node=>node.props.accessibilityLabel==='Save repository')!.props.onPress());
+    assert.equal(saved,1);
     assert.ok(!labels.includes('Open repository on GitHub'));
     assert.ok(labels.includes('Open comments'));
     await act(async()=>root.root.findAllByType('Pressable').find(node=>node.props.accessibilityLabel==='Share repository')!.props.onPress());
