@@ -483,6 +483,13 @@
       "when": 1795392000006,
       "tag": "0065_release_profile_claim",
       "breakpoints": true
+    },
+    {
+      "idx": 69,
+      "version": "7",
+      "when": 1795392000007,
+      "tag": "0066_report_admission",
+      "breakpoints": true
     }
   ]
 }

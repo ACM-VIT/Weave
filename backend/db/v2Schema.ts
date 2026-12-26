@@ -135,6 +135,7 @@ export const safetyReports = appSchema.table('safety_reports', {
   check('safety_review_complete', sql`(${table.status}='open' AND ${table.reviewedAt} IS NULL AND ${table.reviewedBy} IS NULL)
     OR (${table.status}<>'open' AND ${table.reviewedAt} IS NOT NULL AND ${table.reviewedBy} IS NOT NULL)`),
   uniqueIndex('safety_reports_pending').on(table.reporterId, table.kind, table.targetId).where(sql`${table.status}='open'`),
+  index('safety_reports_reporter_created').on(table.reporterId, table.createdAt),
   index('safety_reports_queue').on(table.createdAt, table.reportId).where(sql`${table.status}='open'`),
   index('safety_reports_restricted').on(table.subjectId).where(sql`${table.status}='restricted'`),
 ]);
