@@ -1,6 +1,5 @@
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 
 import { RefreshCw } from 'lucide-react-native';
 
@@ -15,24 +14,14 @@ export function FeedHeader({ pageWidth, discovery = false, onRefresh, refreshing
 
   return (
     <View pointerEvents="box-none" style={styles.root}>
-      <Svg pointerEvents="none" style={styles.fade} width={pageWidth} height={150}>
-        <Defs>
-          <LinearGradient id="fixedTopFade" x1="0" y1="0" x2="0" y2="1">
-            <Stop offset="0.35" stopColor="#000000" stopOpacity="0.88" />
-            <Stop offset="1" stopColor="#000000" stopOpacity="0" />
-          </LinearGradient>
-        </Defs>
-        <Rect width={pageWidth} height="150" fill="url(#fixedTopFade)" />
-      </Svg>
-
       <View
         pointerEvents="box-none"
         style={[
           styles.topBar,
           {
-            left: outerGutter,
-            right: outerGutter,
-            paddingTop: Math.max(insets.top + 6, 40),
+            left: outerGutter + insets.left,
+            right: outerGutter + insets.right,
+            paddingTop: insets.top + 6,
           },
         ]}
       >
@@ -75,12 +64,11 @@ const styles = StyleSheet.create({
     bottom: 0,
     zIndex: 7,
   },
-  fade: {
-    position: 'absolute',
-    left: 0,
-    top: 0,
-  },
   topBar: {
+    paddingBottom: 5,
+    backgroundColor: REFERENCE_THEME.background,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: '#29292E',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',

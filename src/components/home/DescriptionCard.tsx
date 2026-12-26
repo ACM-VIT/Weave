@@ -38,7 +38,7 @@ const TECH_COLORS: Record<string, string> = {
   Redis: '#FF4438',
   Ruby: '#CC342D',
   Rust: '#DEA584',
-  Shell: '#8E8E93',
+  Shell: '#B9C1CA',
   Supabase: '#3ECF8E',
   SVG: '#FFB13B',
   Tailwind: '#38BDF8',
@@ -68,16 +68,16 @@ export default function DescriptionCard({
   const technologies = repository.languages;
   const veryNarrow = availableWidth < 240;
   const circleSize = compact
-    ? clamp(availableWidth * 0.14, 31, 38)
-    : clamp(availableWidth * 0.12, 40, 50);
-  const iconSize = Math.round(circleSize * 0.58);
-  const horizontalPadding = veryNarrow ? 10 : compact ? 12 : 21;
-  const itemGap = compact ? 6 : 12;
+    ? clamp(availableWidth * 0.08, 24, 30)
+    : clamp(availableWidth * 0.1, 34, 42);
+  const iconSize = Math.round(circleSize * 0.64);
+  const horizontalPadding = compact ? 12 : 16;
+  const itemGap = compact ? 8 : 12;
   const hasOverflowingTechnologies = technologies.length > 3;
   const trailingPeek = hasOverflowingTechnologies ? (compact ? 26 : 36) : 0;
   const itemWidth = Math.max(
     (availableWidth - horizontalPadding * 2 - itemGap * 2 - trailingPeek) / 3,
-    64,
+    compact ? 80 : 84,
   );
   const saveSwipeGesture = React.useContext(SaveSwipeGestureContext);
   const techStackScrollGesture = React.useMemo(() => {
@@ -117,7 +117,7 @@ export default function DescriptionCard({
             return (
               <View
                 key={technology}
-                style={[styles.item, { width: itemWidth }]}
+                style={[styles.item, compact && styles.itemCompact, compact ? { minWidth: itemWidth } : { width: itemWidth }]}
               >
                 <View
                   style={[
@@ -126,7 +126,7 @@ export default function DescriptionCard({
                       width: circleSize,
                       height: circleSize,
                       borderRadius: circleSize / 2,
-                      backgroundColor: `${colour}26`,
+                      backgroundColor: /^(shell|bash|zsh)$/i.test(technology) ? '#D8DFE6' : `${colour}26`,
                     },
                   ]}
                 >
@@ -161,15 +161,11 @@ const styles = StyleSheet.create({
   card: {
     borderRadius: 18,
     backgroundColor: 'rgba(28,28,30,0.78)',
-    paddingTop: 19,
-    paddingRight: 21,
-    paddingBottom: 20,
-    paddingLeft: 21,
+    paddingVertical: 14,
     overflow: 'hidden',
   },
   cardCompact: {
-    paddingTop: 11,
-    paddingBottom: 12,
+    paddingVertical: 8,
   },
   headingRow: {
     flexDirection: 'row',
@@ -186,12 +182,12 @@ const styles = StyleSheet.create({
   grid: {
     flexDirection: 'row',
     alignItems: 'flex-start',
-    marginTop: 17,
+    marginTop: 12,
     columnGap: 12,
   },
   gridCompact: {
     marginTop: 8,
-    columnGap: 6,
+    columnGap: 8,
   },
   gridScrollable: {
     paddingRight: 18,
@@ -200,6 +196,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 8,
   },
+  itemCompact: { flexDirection: 'row', gap: 5 },
   iconCircle: {
     alignItems: 'center',
     justifyContent: 'center',
@@ -213,8 +210,10 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
   labelCompact: {
-    fontSize: 11,
-    lineHeight: 15,
+    width: 'auto',
+    fontSize: 12,
+    lineHeight: 16,
+    textAlign: 'left',
   },
   labelVeryNarrow: {
     fontSize: 10,

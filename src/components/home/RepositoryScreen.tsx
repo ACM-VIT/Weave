@@ -4,6 +4,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import {
   Pressable,
   ScrollView,
+  useWindowDimensions,
   StyleSheet,
   Text,
   View,
@@ -24,6 +25,7 @@ import {
   Ellipsis,
   Undo2,
   Bookmark,
+  BookOpen,
   Heart,
 } from 'lucide-react-native';
 
@@ -148,7 +150,6 @@ function ActionButton({
       aria-pressed={active}
       onPress={onPress}
       onPressIn={onPressIn}
-      hitSlop={8}
       style={({ pressed }) => [
         styles.actionButton,
         dense && styles.actionButtonDense,
@@ -158,7 +159,7 @@ function ActionButton({
       <View style={[styles.iconShadow, dense && styles.iconShadowDense]}>
         <Icon color={colour} fill={active && fillActive ? colour : 'none'} size={renderedIconSize} strokeWidth={1.9} />
       </View>
-      <Text
+      <Text numberOfLines={1}
         style={[
           styles.actionLabel,
           dense && styles.actionLabelDense,
@@ -211,7 +212,12 @@ export function RepositoryScreen({
   const insets = useSafeAreaInsets();
   const { user } = useAuth();
   const queryClient = useQueryClient();
-  const compact = pageWidth < 360 || pageHeight < 720;
+  const { fontScale: deviceScale } = useWindowDimensions();
+  // Browser text enlargement can change line boxes without changing the viewport.
+  const [ownerLine, setOwnerLine] = React.useState(0);
+  const fontScale = Math.max(deviceScale, ownerLine / 22);
+  const usableHeight = pageHeight - insets.top;
+  const compact = pageWidth < 360 || usableHeight < 700 || fontScale > 1.25;
   const [optionsOpen, changeOptions] = React.useState(false);
   if (optionsOpen && isActive === false) changeOptions(false);
   React.useLayoutEffect(() => { onOptionsChange?.(optionsOpen); }, [onOptionsChange, optionsOpen]);
@@ -242,22 +248,20 @@ export function RepositoryScreen({
   const isViewerOwner = claimedOwnerUserId === user?.user_id
     || (!claimedOwnerUserId && Boolean(viewerGithubHandle) && normalizedOwner === viewerGithubHandle);
   const ownerFollowStateKnown = typeof repository.viewerFollowsOwner === 'boolean';
-  const veryNarrow = pageWidth < 330;
-  const veryShort = pageHeight < 620;
-  const bodyTop = veryShort
-    ? Math.max(80, insets.top + 52)
-    : compact
-      ? Math.max(96, insets.top + 62)
-      : Math.max(116, insets.top + 70);
-  const actionRailBottom = Math.max(insets.bottom, 10) + 56;
-  const outerGutter = veryNarrow ? 10 : 14;
+  const veryNarrow = pageWidth < 350;
+  const minimal = usableHeight < 458 || (fontScale > 1.35 && usableHeight < 540) || fontScale > 1.9;
+  const veryShort = minimal || usableHeight < 610 || fontScale > 1.25;
+  const tight = minimal || usableHeight < 505 || (usableHeight < 690 && fontScale > 1.25);
+  const bodyTop = insets.top + (veryShort ? 64 : compact ? 68 : 76);
+  const outerGutter = veryNarrow ? 12 : 18;
   const bodyLeft = outerGutter + insets.left;
   const outerRight = outerGutter + insets.right;
-  const bodyRight = (veryNarrow ? 52 : compact ? 58 : 64) + insets.right;
-  const bodyBottom = veryShort ? 14 : compact ? 18 : 22;
-  const bodyGap = veryShort ? 3 : compact ? 5 : 14;
+  const railWidth = Math.max(48, Math.min(76, Math.round(46 * fontScale)));
+  const railSpace = railWidth + (compact ? 4 : 12);
+  const bodyBottom = veryShort ? 6 : compact ? 14 : 20;
+  const bodyGap = veryShort ? 6 : compact ? 10 : 18;
   const availableStackWidth = Math.max(pageWidth - bodyLeft - outerRight, 1);
-  const availableCardWidth = Math.max(pageWidth - bodyLeft - bodyRight, 1);
+  const availableCardWidth = Math.max(availableStackWidth - railSpace, 1);
   const bodyStyle: StyleProp<ViewStyle> = {
     paddingTop: bodyTop,
     paddingRight: outerRight,
@@ -369,218 +373,203 @@ export function RepositoryScreen({
     );
   }
 
+  const actions = (
+    <>
+      <ActionButton
+        accessibilityLabel={liked ? 'Unlike repository' : 'Like repository'}
+        active={liked}
+        disabled={!reactionsAvailable}
+        count={formatCount(String(likeCount))}
+        dense={veryShort}
+        activeColor={REFERENCE_THEME.danger}
+        fillActive
+        icon={Heart}
+        onPress={toggleLike}
+      />
+      <ActionButton
+        accessibilityLabel="Open comments"
+        count={formatCount(String(visibleCommentCount))}
+        dense={veryShort}
+        icon={MessageCircle}
+        onPress={onCommentPress}
+      />
+      <ActionButton
+        accessibilityLabel={isSaved ? 'Saved, edit Lists' : 'Save repository'}
+        active={isSaved}
+        fillActive
+        dense={veryShort}
+        icon={Bookmark}
+        label={isSaved ? 'Saved' : 'Save'}
+        onPressIn={onSaveIntent}
+        onPress={onSavePress}
+      />
+      <ActionButton
+        accessibilityLabel="Share repository"
+        dense={veryShort}
+        icon={ShareIcon}
+        iconSize={28}
+        label="Share"
+        onPress={onSharePress}
+      />
+      {minimal && onOpenReadme && repository.hasReadme !== false && (
+        <ActionButton accessibilityLabel={`Open README for ${repository.name}`} dense icon={BookOpen}
+          label="README" onPress={onOpenReadme} />
+      )}
+    </>
+  );
+
   return (
     <GestureDetector gesture={doubleTap} touchAction="pan-y">
     <View style={[styles.screen, { width: pageWidth, height: pageHeight }]}>
       <View style={[styles.body, bodyStyle]}>
-        <DescriptionCard
-          availableWidth={availableStackWidth}
-          repository={repository}
-          compact={compact}
-        />
-        <View style={[
-          styles.contentAndActions,
-          { paddingRight: bodyRight - outerRight, paddingBottom: bodyBottom, gap: bodyGap },
-        ]}>
-          <ReadmeCard
-            availableWidth={availableCardWidth}
-            isActive={reactionsAvailable && !optionsOpen}
-            repository={repository}
-            onReadFullPress={onReadFullPress}
-            onOpenReadme={onOpenReadme}
-            compact={compact}
-          />
-
-          <View style={[styles.repoDetails, compact && styles.repoDetailsCompact]}>
-            <View style={[styles.ownerRow, compact && styles.ownerRowCompact]}>
-              <View
-                style={[
-                  styles.avatar,
-                  compact && styles.avatarCompact,
-                  { backgroundColor: avatarColor },
-                ]}
-              >
-                <Text pointerEvents="none" style={styles.avatarText}>
-                  {getInitials(repository.owner)}
-                </Text>
-                <Pressable
-                  accessibilityLabel={`View ${repository.owner}'s profile`}
-                  accessibilityRole="link"
-                  hitSlop={6}
-                  onPress={onOwnerPress}
-                  style={StyleSheet.absoluteFill}
-                />
-              </View>
-              <Pressable cssInterop={false}
-                accessibilityLabel={`View ${repository.owner}'s profile`}
-                accessibilityRole="link"
-                hitSlop={6}
-                onPress={onOwnerPress}
-                style={({ pressed }) => [styles.ownerHandleButton, pressed && styles.ownerPressed]}
-              >
-                <Text style={styles.ownerHandle} numberOfLines={1}>{repository.owner}</Text>
-              </Pressable>
-              {!isViewerOwner ? (
-                <FollowButton
-                  compact
-                  identityKey={repository.owner}
-                  isFollowing={repository.viewerFollowsOwner === true}
-                  neutral
-                  onFollowingChange={handleOwnerFollowingChange}
-                  onFollowingCommitted={(following) => onQueueActivity?.({
-                    repo_id: repository.id,
-                    action: following ? FEEDBACK_ACTIONS.follow : FEEDBACK_ACTIONS.unfollow,
-                  }, true)}
-                  stateKnown={ownerFollowStateKnown}
-                  targetProfileId={repository.ownerProfileId}
-                  targetUserId={repository.ownerUserId}
-                />
-              ) : null}
-              <Pressable accessibilityRole="button" accessibilityLabel={`More options for ${repository.name}`}
-                accessibilityHint="See why this project is recommended or hide it from Home"
-                disabled={!reactionsAvailable} onPress={() => changeOptions(true)}
-                style={({pressed}) => [styles.more, pressed && styles.ownerPressed]}>
-                <Ellipsis color={REFERENCE_THEME.text} size={24} />
-              </Pressable>
-            </View>
-
+        <View style={[styles.repoDetails, compact && styles.repoDetailsCompact]}>
+          <View style={[styles.ownerRow, compact && styles.ownerRowCompact]}>
             <Pressable cssInterop={false}
-              accessibilityHint="Opens the repository detail inside Weave"
-              accessibilityLabel={`View ${repository.name} repository details`}
+              accessibilityLabel={`View ${repository.owner}'s profile`}
               accessibilityRole="link"
-              disabled={!onRepositoryPress}
-              onPress={onRepositoryPress}
-              style={({ pressed }) => [
-                styles.repoTitleButton,
-                styles.repoTitleSpacing,
-                compact && styles.repoTitleSpacingCompact,
-                pressed && styles.ownerPressed,
-              ]}
+              onPress={onOwnerPress}
+              style={({ pressed }) => [styles.ownerHandleButton, pressed && styles.ownerPressed]}
             >
-              <Text
-                style={[styles.repoTitle, compact && styles.repoTitleCompact]}
-                numberOfLines={2}
-              >
+              <View style={[styles.avatar, compact && styles.avatarCompact, { backgroundColor: avatarColor }]}>
+                <Text style={styles.avatarText} maxFontSizeMultiplier={1.25}>{getInitials(repository.owner)}</Text>
+              </View>
+              <Text style={styles.ownerHandle} numberOfLines={1}
+                onLayout={event => setOwnerLine(event.nativeEvent.layout.height)}>{repository.owner}</Text>
+            </Pressable>
+            {!isViewerOwner ? (
+              <FollowButton
+                compact
+                style={styles.followTarget}
+                identityKey={repository.owner}
+                isFollowing={repository.viewerFollowsOwner === true}
+                neutral
+                onFollowingChange={handleOwnerFollowingChange}
+                onFollowingCommitted={(following) => onQueueActivity?.({
+                  repo_id: repository.id,
+                  action: following ? FEEDBACK_ACTIONS.follow : FEEDBACK_ACTIONS.unfollow,
+                }, true)}
+                stateKnown={ownerFollowStateKnown}
+                targetProfileId={repository.ownerProfileId}
+                targetUserId={repository.ownerUserId}
+              />
+            ) : null}
+            <Pressable accessibilityRole="button" accessibilityLabel={`More options for ${repository.name}`}
+              accessibilityHint="See why this project is recommended or hide it from Home"
+              disabled={!reactionsAvailable} onPress={() => changeOptions(true)}
+              style={({pressed}) => [styles.more, pressed && styles.ownerPressed]}>
+              <Ellipsis color={REFERENCE_THEME.text} size={24} />
+            </Pressable>
+          </View>
+
+          <Pressable cssInterop={false}
+            accessibilityHint="Opens the repository detail inside Weave"
+            accessibilityLabel={`View ${repository.name} repository details`}
+            accessibilityRole="link"
+            disabled={!onRepositoryPress}
+            onPress={onRepositoryPress}
+            style={({ pressed }) => [
+              styles.repoTitleButton,
+              pressed && styles.ownerPressed,
+            ]}
+          >
+            <View style={styles.titleRow}>
+              <Text style={[styles.repoTitle, compact && styles.repoTitleCompact]} numberOfLines={veryShort ? 1 : 2}>
                 {repository.name}
               </Text>
               {onRepositoryPress ? (
-                <ChevronRight
-                  color={REFERENCE_THEME.textSecondary}
-                  size={compact ? 17 : 19}
-                  strokeWidth={2}
-                  style={styles.repoTitleChevron}
-                />
+                <ChevronRight style={{ flexShrink: 0 }} color={REFERENCE_THEME.textSecondary} size={compact ? 19 : 23} />
               ) : null}
-            </Pressable>
-            <ScrollView
-              style={[
-                styles.descriptionScroller,
-                compact && styles.descriptionScrollerCompact,
-              ]}
-              nestedScrollEnabled
-              directionalLockEnabled
-              bounces={false}
-              overScrollMode="never"
-              showsVerticalScrollIndicator={false}
-            >
-              <Text style={[styles.description, compact && styles.descriptionCompact]}>
+            </View>
+            {repository.description ? (
+              <Text style={[styles.description, compact && styles.descriptionCompact]}
+                numberOfLines={usableHeight < 285 ? 1 : tight ? 2 : veryShort ? 3 : 4}>
                 {repository.description}
               </Text>
-            </ScrollView>
+            ) : null}
+          </Pressable>
 
-            <View style={styles.repoStats}>
-              <View
-                accessible
-                accessibilityLabel={`${formatCount(repository.stats.stars)} GitHub stars`}
-                accessibilityRole="text"
-                style={styles.statButton}
-              >
-                <Star
-                  size={17}
-                  color={REFERENCE_THEME.text}
-                  fill="none"
-                  strokeWidth={1.9}
-                />
-                <Text style={styles.statText}>
-                  {formatCount(repository.stats.stars)}
-                </Text>
-              </View>
-              <View
-                accessible
-                accessibilityLabel={`${formatCount(repository.stats.forks)} GitHub forks`}
-                accessibilityRole="text"
-                style={styles.statButton}
-              >
-                <GitFork size={16} color={REFERENCE_THEME.text} strokeWidth={1.9} />
-                <Text style={styles.statText}>{formatCount(repository.stats.forks)}</Text>
-              </View>
-              <View accessibilityLabel={`${formatCount(repository.stats.views)} views`} style={styles.statButton}>
-                <Eye size={16} color={REFERENCE_THEME.text} strokeWidth={1.9} />
-                <Text style={styles.statText}>{formatCount(repository.stats.views)}</Text>
-              </View>
-              <View accessibilityLabel={`${formatCount(repository.stats.openIssues)} open issues`} style={styles.statButton}>
-                <CircleAlert size={16} color={REFERENCE_THEME.text} strokeWidth={1.9} />
-                <Text style={styles.statText}>{formatCount(repository.stats.openIssues)}</Text>
-              </View>
+          {!tight && <View style={styles.repoStats}>
+            <View
+              accessible
+              accessibilityLabel={`${formatCount(repository.stats.stars)} GitHub stars`}
+              accessibilityRole="text"
+              style={styles.statButton}
+            >
+              <Star
+                size={17}
+                color="#F7C961"
+                fill="#F7C961"
+                strokeWidth={1.9}
+              />
+              <Text style={styles.statText}>
+                {formatCount(repository.stats.stars)}
+              </Text>
             </View>
-          </View>
-
-          <ScrollView
-            bounces={false}
-            directionalLockEnabled
-            nestedScrollEnabled
-            overScrollMode="never"
-            showsVerticalScrollIndicator={false}
-            contentContainerStyle={[
-              styles.actionRailContent,
-              { gap: veryShort ? 6 : compact ? 12 : 19 },
-            ]}
-            style={[
-              styles.actionRail,
-              {
-                bottom: actionRailBottom,
-                width: veryShort ? 44 : 48,
-              },
-            ]}
-          >
-            <ActionButton
-              accessibilityLabel={liked ? 'Unlike repository' : 'Like repository'}
-              active={liked}
-              disabled={!reactionsAvailable}
-              count={formatCount(String(likeCount))}
-              dense={veryShort}
-              activeColor={REFERENCE_THEME.danger}
-              fillActive
-              icon={Heart}
-              onPress={toggleLike}
-            />
-            <ActionButton
-              accessibilityLabel="Open comments"
-              count={formatCount(String(visibleCommentCount))}
-              dense={veryShort}
-              icon={MessageCircle}
-              onPress={onCommentPress}
-            />
-            <ActionButton
-              accessibilityLabel={isSaved ? 'Saved, edit Lists' : 'Save repository'}
-              active={isSaved}
-              fillActive
-              dense={veryShort}
-              icon={Bookmark}
-              label={isSaved ? 'Saved' : 'Save'}
-              onPressIn={onSaveIntent}
-              onPress={onSavePress}
-            />
-            <ActionButton
-              accessibilityLabel="Share repository"
-              dense={veryShort}
-              icon={ShareIcon}
-              iconSize={28}
-              label="Share"
-              onPress={onSharePress}
-            />
-          </ScrollView>
+            <View
+              accessible
+              accessibilityLabel={`${formatCount(repository.stats.forks)} GitHub forks`}
+              accessibilityRole="text"
+              style={styles.statButton}
+            >
+              <GitFork size={16} color={REFERENCE_THEME.text} strokeWidth={1.9} />
+              <Text style={styles.statText}>{formatCount(repository.stats.forks)}</Text>
+            </View>
+            <View accessibilityLabel={`${formatCount(repository.stats.views)} views`} style={styles.statButton}>
+              <Eye size={16} color={REFERENCE_THEME.text} strokeWidth={1.9} />
+              <Text style={styles.statText}>{formatCount(repository.stats.views)}</Text>
+            </View>
+            <View accessibilityLabel={`${formatCount(repository.stats.openIssues)} open issues`} style={styles.statButton}>
+              <CircleAlert size={16} color={REFERENCE_THEME.text} strokeWidth={1.9} />
+              <Text style={styles.statText}>{formatCount(repository.stats.openIssues)}</Text>
+            </View>
+          </View>}
         </View>
+
+        {minimal ? (
+          <View style={styles.shortActions}>{actions}</View>
+        ) : (
+          <>
+            <DescriptionCard
+              availableWidth={availableStackWidth}
+              repository={repository}
+              compact={compact}
+            />
+            <View style={[
+              styles.contentAndActions,
+              { paddingRight: railSpace, paddingBottom: bodyBottom },
+            ]}>
+              <ReadmeCard
+                availableWidth={availableCardWidth}
+                isActive={reactionsAvailable && !optionsOpen}
+                repository={repository}
+                onReadFullPress={onReadFullPress}
+                onOpenReadme={onOpenReadme}
+                compact={compact}
+              />
+
+              <ScrollView
+                bounces={false}
+                directionalLockEnabled
+                nestedScrollEnabled
+                overScrollMode="never"
+                showsVerticalScrollIndicator={false}
+                contentContainerStyle={[
+                  styles.actionRailContent,
+                  { gap: veryShort ? 0 : compact ? 5 : 14 },
+                ]}
+                style={[
+                  styles.actionRail,
+                  {
+                    bottom: bodyBottom,
+                    width: railWidth,
+                  },
+                ]}
+              >
+                {actions}
+              </ScrollView>
+            </View>
+          </>
+        )}
       </View>
       {optionsOpen && <ActionSheet title={repository.fullName} onClose={() => changeOptions(false)}>
         <RecommendationReason source={repository.recommendationSource} />
@@ -626,128 +615,45 @@ const styles = StyleSheet.create({
     flex: 1,
     minHeight: 0,
   },
+  shortActions: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-around',
+    marginTop: 'auto', paddingBottom: 4, minHeight: 50,
+  },
+  followTarget: { height: 48, minWidth: 80, paddingHorizontal: 14 },
   ownerRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    alignSelf: 'flex-start',
-    maxWidth: '100%',
-    gap: 7,
+    flexDirection: 'row', alignItems: 'center', gap: 10,
   },
-  ownerRowCompact: {
-    gap: 6,
-  },
-  repoDetails: {
-    marginTop: 'auto',
-    paddingTop: 8,
-    gap: 14,
-  },
-  repoDetailsCompact: {
-    paddingTop: 5,
-    gap: 8,
-  },
-  repoTitleButton: {
-    minWidth: 0,
-    alignItems: 'center',
-    alignSelf: 'flex-start',
-    flexDirection: 'row',
-    gap: 4,
-    maxWidth: '100%',
-  },
+  ownerRowCompact: { gap: 6 },
+  repoDetails: { gap: 14 },
+  repoDetailsCompact: { gap: 6 },
+  repoTitleButton: { minWidth: 0, gap: 6, minHeight: 48, justifyContent: 'center' },
+  titleRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   avatar: {
-    width: 37,
-    height: 37,
-    borderRadius: 18.5,
-    overflow: 'hidden',
-    alignItems: 'center',
-    justifyContent: 'center',
-    flexShrink: 0,
+    width: 39, height: 39, borderRadius: 20, overflow: 'hidden', alignItems: 'center', justifyContent: 'center',
   },
-  avatarCompact: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
-  },
-  avatarText: {
-    color: REFERENCE_THEME.text,
-    fontFamily: 'NataSans-Bold',
-    fontSize: 13,
-    lineHeight: 18,
-  },
+  avatarCompact: { width: 32, height: 32, borderRadius: 16 },
+  avatarText: { color: REFERENCE_THEME.text, fontFamily: 'NataSans-Bold', fontSize: 13, lineHeight: 18 },
   ownerHandle: {
-    color: REFERENCE_THEME.text,
-    fontFamily: 'NataSans-SemiBold',
-    fontSize: 14.5,
-    lineHeight: 19,
-    letterSpacing: -0.2,
+    flexShrink: 1, color: REFERENCE_THEME.text, fontFamily: 'NataSans-SemiBold', fontSize: 16, lineHeight: 22,
   },
   ownerHandleButton: {
-    flexShrink: 1,
-    minWidth: 0,
+    minHeight: 48, flexShrink: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 9,
   },
-  ownerPressed: {
-    opacity: 0.65,
-    transform: [{ scale: 0.97 }],
-  },
-  repoTitleChevron: {
-    flexShrink: 0,
-  },
+  ownerPressed: { opacity: 0.65 },
   repoTitle: {
-    minWidth: 0,
-    flexShrink: 1,
-    color: REFERENCE_THEME.text,
-    fontFamily: 'NataSans-Bold',
-    fontSize: 25,
-    lineHeight: 29,
-    letterSpacing: -0.7,
+    minWidth: 0, flexShrink: 1, color: REFERENCE_THEME.text,
+    fontFamily: 'NataSans-Bold', fontSize: 32, lineHeight: 39, letterSpacing: -0.8,
   },
-  repoTitleSpacing: {
-    marginTop: -6,
-  },
-  repoTitleCompact: {
-    fontSize: 19,
-    lineHeight: 23,
-  },
-  repoTitleSpacingCompact: {
-    marginTop: -3,
-  },
-  descriptionScroller: {
-    maxHeight: 42,
-    marginTop: -6,
-  },
-  descriptionScrollerCompact: {
-    maxHeight: 32,
-    marginTop: -3,
-  },
+  repoTitleCompact: { fontSize: 24, lineHeight: 30 },
   description: {
-    color: 'rgba(235,235,245,0.72)',
-    fontFamily: 'NataSans-Regular',
-    fontSize: 14,
-    lineHeight: 21,
-    letterSpacing: -0.1,
+    color: REFERENCE_THEME.textStrong, fontFamily: 'NataSans-Regular', fontSize: 17, lineHeight: 25,
   },
-  descriptionCompact: {
-    fontSize: 11.5,
-    lineHeight: 16,
-  },
+  descriptionCompact: { fontSize: 15, lineHeight: 21 },
   repoStats: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    alignItems: 'center',
-    columnGap: 14,
-    rowGap: 4,
+    flexDirection: 'row', alignItems: 'center', columnGap: 16, minHeight: 26,
   },
-  statButton: {
-    minWidth: 34,
-    flexDirection: 'column',
-    alignItems: 'center',
-    gap: 2,
-  },
-  statText: {
-    color: 'rgba(255,255,255,0.92)',
-    fontFamily: 'NataSans-SemiBold',
-    fontSize: 13,
-    lineHeight: 17,
-  },
+  statButton: { flexShrink: 1, flexDirection: 'row', alignItems: 'center', gap: 5 },
+  statText: { color: REFERENCE_THEME.textStrong, fontFamily: 'NataSans-Medium', fontSize: 14, lineHeight: 19 },
   actionRail: {
     position: 'absolute',
     top: 0,
@@ -757,16 +663,16 @@ const styles = StyleSheet.create({
   actionRailContent: {
     flexGrow: 1,
     alignItems: 'center',
-    justifyContent: 'flex-end',
-    paddingTop: 8,
+    justifyContent: 'space-evenly',
   },
   actionButton: {
-    minWidth: 40,
+    minWidth: 48,
+    minHeight: 48,
+    justifyContent: 'center',
     alignItems: 'center',
     gap: 4,
   },
   actionButtonDense: {
-    minWidth: 34,
     gap: 2,
   },
   actionPressed: {
@@ -785,7 +691,6 @@ const styles = StyleSheet.create({
     width: 34,
   },
   actionLabel: {
-    width: 40,
     color: 'rgba(255,255,255,0.92)',
     fontFamily: 'NataSans-SemiBold',
     fontSize: 11.5,
@@ -796,8 +701,7 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
   actionLabelDense: {
-    width: 34,
-    fontSize: 9.5,
-    lineHeight: 12,
+    fontSize: 11,
+    lineHeight: 14,
   },
 });

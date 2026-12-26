@@ -188,8 +188,11 @@ test('README layout, linked-image event propagation and independent Tech Stack w
       const card=label=>{let n=texts.find(node=>node.textContent===label);while(n&&!(getComputedStyle(n).overflow==='hidden'&&parseFloat(getComputedStyle(n).borderRadius)>0))n=n.parentElement;return n.getBoundingClientRect();};
       const stack=card('TECH STACK'),summary=card('README SUMMARY');
       const like=document.querySelector('[aria-label="Like repository"]').getBoundingClientRect();
-      return{stack:{left:stack.left,right:stack.right,width:stack.width,bottom:stack.bottom},summaryWidth:summary.width,railTop:like.top,overflow:document.documentElement.scrollWidth>innerWidth};
+      const title=document.querySelector('[aria-label="View Books repository details"]').getBoundingClientRect();
+      const purpose=texts.find(node=>node.textContent==='Unverified description fallback').getBoundingClientRect();
+      return{titleTop:title.top,purposeBottom:purpose.bottom,stack:{top:stack.top,left:stack.left,right:stack.right,width:stack.width,bottom:stack.bottom},summaryWidth:summary.width,railTop:like.top,overflow:document.documentElement.scrollWidth>innerWidth};
     })()`);
+    assert.ok(bounds.titleTop<bounds.purposeBottom&&bounds.purposeBottom<=bounds.stack.top,'name and purpose precede secondary technology badges');
     assert.ok(bounds.stack.width>bounds.summaryWidth+30,'Tech Stack does not inherit the README/action-rail width reservation');
     assert.ok(bounds.stack.left>=left&&bounds.stack.right<=width-right,'Tech Stack stays within horizontal safe areas');
     assert.ok(bounds.railTop>=bounds.stack.bottom,'the rail cannot rise into the full-width Tech Stack');
@@ -198,5 +201,13 @@ test('README layout, linked-image event propagation and independent Tech Stack w
     assert.equal(await evaluate('window.fixture.shares'),1);
     t.diagnostic(JSON.stringify({width,height,left,right,textScale,stackAndRail:'separate hit regions'}));
   }
+  // A short landscape page used to clip the entire action rail below the tabs.
+  await send('Emulation.setDeviceMetricsOverride',{width:568,height:320,deviceScaleFactor:1,mobile:true});
+  await send('Page.navigate',{url:`http://127.0.0.1:${address.port}/?parent=1&stack=1`});
+  await until('Boolean(window.fixture?.refresh)');
+  await pointerClick('Open README for Books');
+  await pointerClick('Share repository');
+  assert.equal(await evaluate('window.fixture.opens'),1);
+  assert.equal(await evaluate('window.fixture.shares'),1);
   t.diagnostic('Actual RN Web ReadmeCard, RepositoryScreen and DescriptionCard with project fonts and real rail icons; explicit summary-network/motion/native-gesture doubles. Layout, CSS text enlargement and pointer clicks are browser checks only, not native fontScale or drag/cancel proof. No external URL is opened.');
 });
