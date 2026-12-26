@@ -312,12 +312,7 @@ export function RepositoryFeedItem({
           true,
         )}
         repositoryId={repository.id}
-        repositoryDetails={{
-          id: repository.id,
-          fullName: repository.fullName,
-          githubUrl: repository.githubUrl,
-          description: repository.description,
-        }}
+        repositoryDetails={repository}
       /> : null}
       {isCommentsVisible ? <CommentSheet
         composer={{ state: commentComposer, onChange: setCommentComposer }}

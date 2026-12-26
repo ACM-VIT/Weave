@@ -88,21 +88,6 @@ export type RepositoryApiPayload = {
   [key: string]: unknown;
 };
 
-export async function fetchRepositoryDetail(
-  repositoryId: string,
-  token: string,
-  signal?: AbortSignal,
-): Promise<RepositoryDetail> {
-  const payload = await apiV2<RepositoryApiPayload>(
-    `/repositories/${encodeURIComponent(repositoryId)}`,
-    { signal },
-    token,
-  );
-  const repository = mapRepositoryDetail(payload);
-  if (!repository) throw new Error('The repository response was incomplete.');
-  return repository;
-}
-
 export type RepositoryReadmeSummary = {
   status: 'ready' | 'pending' | 'processing' | 'failed' | 'unavailable';
   content_version: number;

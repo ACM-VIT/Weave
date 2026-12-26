@@ -418,14 +418,14 @@ export function RepositoryDetailScreen({ repositoryId,navigationToken }: { repos
         repoName={repository.name}
         repository={repository}
       />
-      <ShareRepositorySheet
-        isVisible={shareVisible}
+      {shareVisible ? <ShareRepositorySheet
+        isVisible
         onClose={() => setShareVisible(false)}
         onShared={() => void queueActivity('share').catch(() => undefined)}
         onGithubOpened={() => void queueActivity('github_open').catch(() => undefined)}
         repositoryDetails={repository}
         repositoryId={repository.id}
-      />
+      /> : null}
       {summaryVisible ? <ReadmePopup
         isVisible contentKind="summary" onClose={() => setSummaryVisible(false)}
         readmeText={prepareReadmeSummaryDocument({ ...repository, readmeDigest: summaryQuery.digest })}

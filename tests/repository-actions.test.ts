@@ -390,7 +390,7 @@ function text(root: ReturnType<typeof create>) {
   return root.root.findAllByType('Text').map(node => node.children.join('')).join('\n');
 }
 
-async function shareFixture(platform: string, share: () => Promise<unknown>, clipboard = async () => true) {
+async function shareFixture(platform: string, share: () => Promise<unknown>, clipboard: (url: string) => Promise<boolean> = async () => true) {
   const { ShareRepositorySheet } = loadActionComponent('src/components/home/share-repository-sheet.tsx', {
     native: { Platform: { OS: platform }, Share: { share, sharedAction: 'sharedAction' } },
     'expo-clipboard': { setStringAsync: clipboard },
@@ -410,6 +410,23 @@ async function shareFixture(platform: string, share: () => Promise<unknown>, cli
     await act(async () => root.unmount());
   } };
 }
+
+test('the optional QR code encodes the copied destination without recording a share', async () => {
+  let copied = '';
+  const fixture = await shareFixture('ios', async () => ({}), async url => { copied = url; return true; });
+  try {
+    assert.equal(fixture.root.root.findAllByType('QRCode').length, 0);
+    await fixture.press('Show QR code');
+    const url = fixture.root.root.findByType('QRCode').props.value;
+    assert.equal(parseRepositoryIdFromLink(url, process.env.EXPO_PUBLIC_WEB_URL), 'repo');
+    assert.equal(fixture.shared(), 0);
+    await fixture.press('Copy Weave repository link');
+    assert.equal(copied, url);
+    assert.equal(fixture.shared(), 1);
+    await fixture.press('Show link');
+    assert.equal(fixture.root.root.findAllByType('QRCode').length, 0);
+  } finally { await fixture.close(); }
+});
 
 test('web share resolving without an action is not an error or confirmed share', async () => {
   const fixture = await shareFixture('web', async () => undefined);

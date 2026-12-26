@@ -15,31 +15,26 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
+import type { QRCodeProps } from 'react-native-qrcode-svg';
 import { BlurView } from 'expo-blur';
 import * as Clipboard from 'expo-clipboard';
 import * as ExpoLinking from 'expo-linking';
 import * as Haptics from 'expo-haptics';
-import { useQuery } from '@tanstack/react-query';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   Check,
   CircleAlert,
   Copy,
   ExternalLink,
-  RotateCcw,
+  QrCode,
+  Link2,
   Share2,
   X,
 } from 'lucide-react-native';
 
-import {
-  fetchRepositoryDetail,
-  repositoryDetailQueryKey,
-} from '@/api/repositories';
 import { REFERENCE_THEME } from '@/constants/theme';
 import { useModalScrollLock } from '@/hooks/use-modal-scroll-lock';
 import type { RepositoryDetail } from '@/models/repository';
-import { useAuth } from '@/store/AuthContext';
-import { getStorageItem } from '@/utils/storage';
 import {
   buildRepositoryShareContent,
   repositoryPath,
@@ -55,11 +50,17 @@ type ShareRepositorySheetProps = {
   onShared?: () => void;
   onGithubOpened?: () => void;
   repositoryId: string;
-  repositoryDetails?: Pick<
+  repositoryDetails: Pick<
     RepositoryDetail,
-    'id' | 'fullName' | 'githubUrl' | 'description'
+    'fullName' | 'githubUrl'
   >;
 };
+
+const RepositoryCode = React.lazy<React.ComponentType<QRCodeProps>>(() => import('react-native-qrcode-svg').catch(() => ({
+  default: function MissingCode() {
+    return <Text accessibilityRole="alert" style={{ color: REFERENCE_THEME.text }}>QR code unavailable. Copy the link instead.</Text>;
+  },
+})));
 
 const configuredWebUrl = process.env.EXPO_PUBLIC_WEB_URL;
 
@@ -86,8 +87,8 @@ export function ShareRepositorySheet({
   const { height, width } = useWindowDimensions();
   const reducedMotion = useReducedMotion();
   const insets = useSafeAreaInsets();
-  const { user } = useAuth();
-  const viewerUserId = user?.user_id;
+  const [showCode, setShowCode] = useState(false);
+  const canShare = Platform.OS !== 'web' || typeof window === 'undefined' || typeof window.navigator?.share === 'function';
   const sheetMaxHeight = Math.min(500, height * 0.82);
   const [translateY] = useState(() => new Animated.Value(height));
   const [overlayOpacity] = useState(() => new Animated.Value(0));
@@ -97,23 +98,7 @@ export function ShareRepositorySheet({
 
   useModalScrollLock(isVisible);
 
-  const repositoryQuery = useQuery({
-    queryKey: repositoryDetailQueryKey(repositoryId, viewerUserId),
-    queryFn: async ({ signal }) => {
-      const token = await getStorageItem('access_token');
-      if (!token) throw new Error('Sign in to load repository details.');
-      return fetchRepositoryDetail(repositoryId, token, signal);
-    },
-    enabled: isVisible && Boolean(repositoryId && viewerUserId) && !repositoryDetails,
-    staleTime: 5 * 60 * 1000,
-    retry: 1,
-    retryDelay: 500,
-  });
-
-  const details = repositoryDetails ?? repositoryQuery.data;
-  const githubUrl = normalizeGitHubRepositoryUrl(details?.githubUrl);
-  const linkLoading = !details && (repositoryQuery.isLoading || repositoryQuery.isFetching);
-  const linkFailed = !details && repositoryQuery.isError;
+  const githubUrl = normalizeGitHubRepositoryUrl(repositoryDetails.githubUrl);
   const weaveUrl = useMemo(() => {
     try {
       const path = repositoryPath(repositoryId);
@@ -129,8 +114,8 @@ export function ShareRepositorySheet({
     }
   }, [repositoryId]);
   const shareContent = useMemo(() => weaveUrl
-    ? buildRepositoryShareContent(details?.fullName, weaveUrl)
-    : null, [details?.fullName, weaveUrl]);
+    ? buildRepositoryShareContent(repositoryDetails.fullName, weaveUrl)
+    : null, [repositoryDetails.fullName, weaveUrl]);
 
   const haptic = useCallback(async (kind: 'selection' | 'success' = 'selection') => {
     if (Platform.OS === 'web') return;
@@ -206,7 +191,7 @@ export function ShareRepositorySheet({
     toastTimer.current = null;
     setToast('');
     if (!shareContent) throw new Error('Weave link is unavailable.');
-    await haptic();
+    void haptic();
     let result;
     try {
       result = await Share.share(shareContent);
@@ -241,6 +226,7 @@ export function ShareRepositorySheet({
   if (!isVisible) return null;
 
   const shareUnavailable = !shareContent;
+  const codeSize = Math.max(144, Math.min(224, width - 80, Math.floor(height * 0.37)));
 
   return (
     <Modal
@@ -289,8 +275,8 @@ export function ShareRepositorySheet({
             >
             <View style={styles.header}>
               <View style={styles.headerText}>
-                <Text selectable style={[styles.title, { color: palette.text }]}>Share repository</Text>
-                <Text selectable style={[styles.subtitle, { color: palette.secondary }]}>Share a link that opens this repository in Weave.</Text>
+                <Text selectable style={[styles.title, { color: palette.text }]}>{showCode ? 'Scan to open' : 'Share repository'}</Text>
+                <Text selectable style={[styles.subtitle, { color: palette.secondary }]}>{showCode ? repositoryDetails.fullName : 'Open this project in Weave.'}</Text>
               </View>
               <Pressable
                 accessibilityLabel="Close"
@@ -304,6 +290,14 @@ export function ShareRepositorySheet({
             </View>
 
             <View style={styles.actions}>
+              {showCode && weaveUrl ? (
+                <View accessible accessibilityRole="image" accessibilityLabel={`QR code for ${repositoryDetails.fullName}. You can also copy the link.`}
+                  style={[styles.code, { minHeight: codeSize }]}>
+                  <React.Suspense fallback={<ActivityIndicator accessibilityLabel="Creating QR code" color={palette.accent} />}>
+                    <RepositoryCode value={weaveUrl} size={codeSize} quietZone={24} />
+                  </React.Suspense>
+                </View>
+              ) : (
               <View
                 accessibilityLiveRegion="polite"
                 style={[styles.linkCard, {
@@ -312,35 +306,18 @@ export function ShareRepositorySheet({
                 }]}
               >
                 <View style={styles.linkCopy}>
-                  <Text numberOfLines={1} selectable style={[styles.linkName, { color: palette.text }]}>
-                    {details?.fullName ?? (linkLoading ? 'Loading repository…' : 'Weave repository')}
+                  <Text numberOfLines={2} selectable style={[styles.linkName, { color: palette.text }]}>
+                    {repositoryDetails.fullName}
                   </Text>
                   <Text numberOfLines={2} selectable style={[styles.linkUrl, { color: palette.secondary }]}>
                     {weaveUrl ?? 'Weave link unavailable'}
                   </Text>
                 </View>
-                {linkLoading ? (
-                  <View accessibilityLabel="Loading repository details" style={styles.linkStatusAction}>
-                    <ActivityIndicator color={palette.accent} size="small" />
-                  </View>
-                ) : linkFailed ? (
-                  <Pressable cssInterop={false}
-                    accessibilityLabel="Retry loading repository details"
-                    accessibilityRole="button"
-                    onPress={() => repositoryQuery.refetch()}
-                    style={({ pressed }) => [
-                      styles.linkStatusAction,
-                      { borderColor: palette.border },
-                      pressed && styles.pressed,
-                    ]}
-                  >
-                    <RotateCcw color={palette.accent} size={17} />
-                  </Pressable>
-                ) : null}
               </View>
+              )}
 
               <View style={styles.primaryActions}>
-                <Pressable cssInterop={false}
+                {canShare && <Pressable cssInterop={false}
                   accessibilityLabel="Share Weave repository link"
                   accessibilityRole="button"
                   accessibilityState={{ disabled: shareUnavailable }}
@@ -357,7 +334,7 @@ export function ShareRepositorySheet({
                 >
                   <Share2 color={palette.accentText} size={21} strokeWidth={2.1} />
                   <Text style={[styles.primaryActionText, { color: palette.accentText }]}>Share</Text>
-                </Pressable>
+                </Pressable>}
 
                 <Pressable cssInterop={false}
                   accessibilityLabel="Copy Weave repository link"
@@ -369,17 +346,28 @@ export function ShareRepositorySheet({
                   })}
                   style={({ pressed }) => [
                     styles.primaryAction,
-                    { backgroundColor: palette.elevatedMuted, borderColor: palette.border, borderWidth: 1 },
+                    canShare ? styles.secondary : { backgroundColor: palette.accent },
                     !weaveUrl && styles.disabled,
                     pressed && styles.pressed,
                   ]}
                 >
-                  <Copy color={palette.accent} size={21} strokeWidth={2.1} />
-                  <Text style={[styles.primaryActionText, { color: palette.text }]}>Copy Weave Link</Text>
+                  <Copy color={canShare ? palette.accent : palette.accentText} size={21} strokeWidth={2.1} />
+                  <Text style={[styles.primaryActionText, { color: canShare ? palette.text : palette.accentText }]}>Copy link</Text>
+                </Pressable>
+                <Pressable cssInterop={false}
+                  accessibilityRole="button"
+                  accessibilityLabel={showCode ? 'Show link' : 'Show QR code'}
+                  accessibilityState={{ expanded: showCode, disabled: !weaveUrl }}
+                  disabled={!weaveUrl}
+                  onPress={() => { setToast(''); setShowCode(value => !value); }}
+                  style={({ pressed }) => [styles.primaryAction, styles.secondary, !weaveUrl && styles.disabled, pressed && styles.pressed]}
+                >
+                  {showCode ? <Link2 color={palette.accent} size={21} /> : <QrCode color={palette.accent} size={21} />}
+                  <Text style={[styles.primaryActionText, { color: palette.text }]}>{showCode ? 'Show link' : 'QR code'}</Text>
                 </Pressable>
               </View>
 
-              <Pressable cssInterop={false}
+              {!showCode && <Pressable cssInterop={false}
                 accessibilityHint="Leaves Weave and opens the repository on github.com"
                 accessibilityLabel="Open on GitHub"
                 accessibilityRole="link"
@@ -400,7 +388,7 @@ export function ShareRepositorySheet({
                   <Text style={[styles.githubActionTitle, { color: palette.text }]}>Open on GitHub</Text>
                   <Text style={[styles.githubActionSubtitle, { color: palette.secondary }]}>External link</Text>
                 </View>
-              </Pressable>
+              </Pressable>}
             </View>
 
             </ScrollView>
@@ -451,9 +439,9 @@ const styles = StyleSheet.create({
   subtitle: { fontFamily: 'NataSans-Regular', fontSize: 12, lineHeight: 17 },
   closeButton: {
     flexShrink: 0,
-    width: 36,
-    height: 36,
-    borderRadius: 18,
+    width: 48,
+    height: 48,
+    borderRadius: 24,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -471,23 +459,16 @@ const styles = StyleSheet.create({
   linkCopy: { flex: 1, minWidth: 0, gap: 2 },
   linkName: { fontFamily: 'NataSans-SemiBold', fontSize: 13.5, lineHeight: 18 },
   linkUrl: { fontFamily: 'NataSans-Regular', fontSize: 10.5, lineHeight: 15 },
-  linkStatusAction: {
-    width: 38,
-    height: 38,
-    borderWidth: 1,
-    borderColor: 'transparent',
-    borderRadius: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
+  code: { alignItems: 'center', justifyContent: 'center' },
+  secondary: { backgroundColor: palette.elevatedMuted, borderColor: palette.border, borderWidth: 1 },
   primaryActions: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
   primaryAction: {
     flexGrow: 1,
-    flexBasis: 144,
+    flexBasis: 72,
     minWidth: 0,
     minHeight: 72,
     borderRadius: 16,
-    paddingHorizontal: 10,
+    paddingHorizontal: 5,
     paddingVertical: 10,
     alignItems: 'center',
     justifyContent: 'center',
@@ -517,7 +498,7 @@ const styles = StyleSheet.create({
     flexShrink: 0,
     marginHorizontal: 14,
     marginBottom: 14,
-    minHeight: 44,
+    minHeight: 48,
     borderWidth: 1,
     borderRadius: 13,
     paddingHorizontal: 14,
@@ -527,5 +508,5 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   toastText: { flex: 1, flexShrink: 1, fontFamily: 'NataSans-SemiBold', fontSize: 12 },
-  statusDismiss: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
+  statusDismiss: { minWidth: 48, minHeight: 48, alignItems: 'center', justifyContent: 'center' },
 });
