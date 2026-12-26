@@ -87,6 +87,51 @@ export const userGithubImports = appSchema.table('user_github_imports', {
   provenance: jsonb('provenance').notNull().default({}), baseline: jsonb('baseline').notNull().default({}), applied: jsonb('applied').notNull().default({}),
 });
 
+export const userBlocks = appSchema.table('user_blocks', {
+  blockerId: uuid('blocker_id').notNull().references(() => appUsers.userId, { onDelete: 'cascade' }),
+  blockedId: uuid('blocked_id').notNull().references(() => appUsers.userId, { onDelete: 'cascade' }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, table => [
+  primaryKey({ columns: [table.blockerId, table.blockedId] }),
+  check('no_self_block', sql`${table.blockerId} <> ${table.blockedId}`),
+  index('user_blocks_incoming').on(table.blockedId, table.blockerId),
+]);
+
+export const safetyReports = appSchema.table('safety_reports', {
+  reportId: uuid('report_id').primaryKey().defaultRandom(),
+  reporterId: uuid('reporter_id').notNull().references(() => appUsers.userId, { onDelete: 'cascade' }),
+  subjectId: uuid('subject_id').notNull().references(() => appUsers.userId, { onDelete: 'cascade' }),
+  kind: text('kind').notNull(),
+  targetId: uuid('target_id').notNull(),
+  reason: text('reason').notNull(),
+  evidence: jsonb('evidence').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  status: text('status').notNull().default('open'),
+  reviewedAt: timestamp('reviewed_at', { withTimezone: true }),
+  reviewedBy: text('reviewed_by'),
+}, table => [
+  check('no_self_report', sql`${table.reporterId} <> ${table.subjectId}`),
+  check('safety_reports_kind_check', sql`${table.kind} IN ('profile','comment','board')`),
+  check('safety_reports_reason_check', sql`${table.reason} IN ('harassment','hate','spam','sexual','violence','other')`),
+  check('safety_reports_status_check', sql`${table.status} IN ('open','dismissed','restricted','restored')`),
+  check('safety_review_complete', sql`(${table.status}='open' AND ${table.reviewedAt} IS NULL AND ${table.reviewedBy} IS NULL)
+    OR (${table.status}<>'open' AND ${table.reviewedAt} IS NOT NULL AND ${table.reviewedBy} IS NOT NULL)`),
+  uniqueIndex('safety_reports_pending').on(table.reporterId, table.kind, table.targetId).where(sql`${table.status}='open'`),
+  index('safety_reports_queue').on(table.createdAt, table.reportId).where(sql`${table.status}='open'`),
+  index('safety_reports_restricted').on(table.subjectId).where(sql`${table.status}='restricted'`),
+]);
+
+export const safetyAppeals = appSchema.table('safety_appeals', {
+  reportId: uuid('report_id').primaryKey().references(() => safetyReports.reportId, { onDelete: 'cascade' }),
+  explanation: text('explanation').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  reviewedAt: timestamp('reviewed_at', { withTimezone: true }),
+  reviewedBy: text('reviewed_by'),
+}, table => [
+  check('safety_appeals_explanation_check', sql`length(btrim(${table.explanation})) BETWEEN 1 AND 1000`),
+  check('safety_appeal_complete', sql`(${table.reviewedAt} IS NULL) = (${table.reviewedBy} IS NULL)`),
+]);
+
 export const userStats = appSchema.table('user_stats', {
   userId: uuid('user_id').primaryKey().references(() => appUsers.userId, { onDelete: 'cascade' }),
   followersCount: integer('followers_count').notNull().default(0),
