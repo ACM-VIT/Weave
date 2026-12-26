@@ -85,6 +85,11 @@ async function fixture(t:test.TestContext){
     await act(async()=>{await retireHomeFeedForGitHubChange(client,owner,()=>true);root.update(render());await tick();});
     await act(async()=>{await tick();});
   },
+  async resize(height:number){await act(async()=>{
+    const outer=root.root.findAllByType('View' as any).find(view=>view.props.onLayout)!;
+    outer.props.onLayout({nativeEvent:{layout:{width:400,height}}});
+    await tick();
+  });},
   refresh:()=>root.root.findByType('FeedHeader' as any).props.onRefresh(),
   get undo(){return root.root.findAllByType('Pressable' as any).find(button=>button.props.accessibilityLabel==='Undo not interested')?.props.onPress;},
   get readyPage(){return root.root.findByType('FeedHeader' as any).props.onShowNew;},
@@ -115,6 +120,15 @@ test('Not interested advances to the next loaded repo without waiting for feedba
  assert.equal(app.scrolls.length,1,'Undo targets the original card without interrupting the reader');
  await app.react('dislike');
  assert.equal(app.scrolls.length,1,'a late action on a card that is no longer visible cannot move the current card');
+});
+
+test('changing the page height keeps the visible project and does not re-deliver Home',async t=>{
+ const app=await fixture(t);
+ await app.appendRepo();
+ await app.show(1);
+ await app.resize(540);
+ assert.deepEqual(app.scrolls,[{offset:540,animated:false}]);
+ assert.equal(app.client.getQueryData<any>(['feed',ownerA]).pages[0].items.length,2);
 });
 
 test('Undo restores a previous like with the original attribution', async t => {

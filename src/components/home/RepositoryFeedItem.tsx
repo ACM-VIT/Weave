@@ -240,6 +240,9 @@ export function RepositoryFeedItem({
 
   return (
     <View
+      importantForAccessibility={isViewable ? 'auto' : 'no-hide-descendants'}
+      accessibilityElementsHidden={!isViewable}
+      {...(Platform.OS === 'web' ? { inert: !isViewable } : {})}
       style={[styles.feedItem, { width: pageWidth, height: pageHeight }, WEB_FEED_ITEM_STYLE]}
     >
       <GestureDetector

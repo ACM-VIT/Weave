@@ -154,8 +154,7 @@ function HomeScreen() {
   });
   const pageWidth = viewport.width;
   const pageHeight = viewport.height;
-  const listKey = `${pageWidth}-${pageHeight}`;
-  const committedListKey = useRef(listKey);
+  const committedPageHeight = useRef(pageHeight);
   const flushActivityBatch = useCallback(async () => {
     if (!activityOutbox) return { delivered: 0, invalidatedFeed: false, deferred: false };
     const generation = viewerGeneration;
@@ -193,9 +192,10 @@ function HomeScreen() {
   }, [data?.pages, feedProjection]);
 
   useLayoutEffect(() => {
-    if (committedViewerKey.current !== feedQueryKey || committedListKey.current !== listKey) {
+    const previousHeight = committedPageHeight.current;
+    committedPageHeight.current = pageHeight;
+    if (committedViewerKey.current !== feedQueryKey) {
       committedViewerKey.current = feedQueryKey;
-      committedListKey.current = listKey;
       visibleIds.current = [];
       retentionPins.current = [];
       scrollOffset.current = 0;
@@ -204,6 +204,13 @@ function HomeScreen() {
       lastPrefetch.current = null;
       progress.current = { id: '', at: 0, fast: false, revision: 0 };
       listRef.current?.scrollToOffset({ offset: 0, animated: false });
+    } else if (previousHeight !== pageHeight && committedItems.current.length) {
+      const index = committedItems.current.findIndex(item => item.feedId === visibleIds.current.at(-1));
+      const nearest = Math.round(scrollOffset.current / previousHeight);
+      const anchor = index < 0 ? Math.min(committedItems.current.length - 1, nearest) : index;
+      scrollOffset.current = anchor * pageHeight;
+      retentionPins.current = feedViewportIds(committedItems.current, scrollOffset.current, pageHeight);
+      listRef.current?.scrollToOffset({ offset: scrollOffset.current, animated: false });
     }
     const bounded = data ? retainHomeFeedHistory(data, retentionPins.current) : undefined;
     if (bounded && bounded !== data) {
@@ -219,7 +226,7 @@ function HomeScreen() {
       listRef.current?.scrollToOffset({ offset, animated: false });
     }
     retentionPins.current = feedViewportIds(feedItems, scrollOffset.current, pageHeight);
-  }, [data, feedItems, listKey, pageHeight, feedQueryKey, controller, queryClient]);
+  }, [data, feedItems, pageHeight, feedQueryKey, controller, queryClient]);
 
   useLayoutEffect(() => {
     const source = pendingSkip.current;
@@ -417,6 +424,12 @@ function HomeScreen() {
     }
   }, []);
 
+  const activeIndex = feedItems.findIndex(item => item.feedId === viewableItems.at(-1));
+  const moveTo = (index: number) => {
+    if (!active || !feedItems[index] || !authSessionLifecycle.isCurrent(viewerGeneration)) return;
+    listRef.current?.scrollToOffset({ offset: index * pageHeight, animated: !reduceMotion });
+  };
+
   const handleLayout = useCallback((event: LayoutChangeEvent) => {
     const nextHeight = Math.max(event.nativeEvent.layout.height, 1);
     const nextWidth = Math.max(
@@ -580,10 +593,10 @@ function HomeScreen() {
 
   return (
     <View style={styles.outer} onLayout={handleLayout}>
-      <View style={[styles.feedShell, { width: pageWidth, height: pageHeight }]}>
+      <View nativeID="home-reader" style={[styles.feedShell, { width: pageWidth, height: pageHeight }]}>
         <FlatList
           ref={listRef}
-          key={listKey}
+          key={user?.user_id}
           data={feedItems}
           keyExtractor={(item) => item.feedId}
           renderItem={({ item, index }) => (
@@ -630,7 +643,16 @@ function HomeScreen() {
           onViewableItemsChanged={onViewableItemsChanged}
           viewabilityConfig={VIEWABILITY_CONFIG}
         />
-        <FeedHeader pageWidth={pageWidth} discovery={data?.pages[0]?.mode === 'discovery'} onRefresh={refreshFeed} refreshing={Boolean(refresh?.refreshing) || (isFetching && !isFetchingNextPage)} statusMessage={refresh?.message ?? null} onShowNew={refresh?.ready ? refreshFeed : undefined} />
+        <FeedHeader
+          pageWidth={pageWidth}
+          discovery={data?.pages[0]?.mode === 'discovery'}
+          onRefresh={refreshFeed}
+          refreshing={Boolean(refresh?.refreshing) || (isFetching && !isFetchingNextPage)}
+          statusMessage={refresh?.message ?? null}
+          onShowNew={refresh?.ready ? refreshFeed : undefined}
+          previous={active && activeIndex > 0 ? () => moveTo(activeIndex - 1) : undefined}
+          next={active && activeIndex >= 0 && activeIndex + 1 < feedItems.length ? () => moveTo(activeIndex + 1) : undefined}
+        />
         {active && undo && !viewableItems.includes(undo.feedId) && (
           <View style={styles.notice}>
             <Text accessibilityLiveRegion="polite" style={styles.noticeText} numberOfLines={2}>
@@ -703,6 +725,7 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
   retryButton: {
+    minHeight: 48, justifyContent: 'center',
     marginTop: 20,
     borderRadius: 10,
     backgroundColor: REFERENCE_THEME.accent,
@@ -710,7 +733,7 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
   },
   retryText: {
-    color: REFERENCE_THEME.text,
+    color: REFERENCE_THEME.background,
     fontFamily: 'NataSans-SemiBold',
     fontSize: 14,
   },
@@ -718,7 +741,7 @@ const styles = StyleSheet.create({
     height: 56, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 12,
   },
   boundaryButton: {
-    minHeight: 44, justifyContent: 'center', paddingHorizontal: 16, borderRadius: 10,
+    minHeight: 48, justifyContent: 'center', paddingHorizontal: 16, borderRadius: 10,
     backgroundColor: REFERENCE_THEME.accent,
   },
   feedShell: {
