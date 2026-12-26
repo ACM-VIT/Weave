@@ -10,14 +10,12 @@ import {
 } from 'react-native';
 import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
-import { setUserFollowing } from '@/api/connections';
-import { setSocialProfileFollowing } from '@/api/social-profiles';
+import { setFollowing } from '@/api/connections';
 import { REFERENCE_THEME } from '@/constants/theme';
 import { followStateQueryKey, getProfileFollowIdentity } from '@/utils/follow-state';
 import { useAuth } from '@/store/AuthContext';
 import { authSessionLifecycle } from '@/api/session-lifecycle';
 import { settleFollowCache } from '@/services/followMutationCache';
-import { getStorageItem } from '@/utils/storage';
 
 export type FollowButtonProps = {
   targetUserId?: string | null;
@@ -30,7 +28,6 @@ export type FollowButtonProps = {
   onFollowingChange?: (following: boolean) => void;
   /** Successful request observation; runs even if the initiating control unmounts. */
   onFollowingCommitted?: (following: boolean) => void;
-  onError?: (error: Error) => void;
   style?: StyleProp<ViewStyle>;
   followingStyle?: StyleProp<ViewStyle>;
   followingLabelStyle?: StyleProp<TextStyle>;
@@ -49,7 +46,6 @@ export function FollowButton({
   disabled = false,
   onFollowingChange,
   onFollowingCommitted,
-  onError,
   style,
   followingStyle,
   followingLabelStyle,
@@ -77,7 +73,6 @@ export function FollowButton({
     initialDataUpdatedAt: stateUpdatedAt,
     enabled: false,
     staleTime: Infinity,
-    gcTime: Infinity,
   });
   const [failureState, setFailureState] = useState({
     identity: followIdentity,
@@ -91,25 +86,19 @@ export function FollowButton({
   const pending = useIsMutating({ mutationKey, exact: true });
   type Change = { following: boolean; previous: boolean; generation: number; viewer: string;
     identity: string; userId?: string | null; profileId?: string | null;
-    changed?: (following: boolean) => void; committed?: (following: boolean) => void; failed?: (error: Error) => void };
+    changed?: (following: boolean) => void; committed?: (following: boolean) => void };
   const mutation = useMutation<void, Error, Change>({
     mutationKey,
-    mutationFn: async ({ following, generation, userId, profileId }) => {
+    mutationFn: async ({ viewer, following, generation, userId, profileId }) => {
       authSessionLifecycle.assertCurrent(generation);
-      if (!profileId && !userId) throw new Error('This profile is unavailable.');
-      const token = await getStorageItem('access_token');
-      authSessionLifecycle.assertCurrent(generation);
-      if (!token) throw new Error('Your session has expired. Please sign in again.');
-      if (profileId) await setSocialProfileFollowing(profileId, following, token);
-      else await setUserFollowing(userId!, following, token);
+      await setFollowing(viewer, { userId, profileId }, following);
     },
-    onError: (error, change) => {
+    onError: (_error, change) => {
       if (!authSessionLifecycle.isCurrent(change.generation)) return;
       const key = followStateQueryKey(change.identity, change.viewer);
       if (queryClient.getQueryData(key) === change.following) queryClient.setQueryData(key, change.previous);
       if (mounted.current) {
         setFailureState({ identity: JSON.stringify(key), failed: true });
-        change.failed?.(error);
       }
     },
     onSuccess: async (_result, change) => {
@@ -140,6 +129,7 @@ export function FollowButton({
 
   const targetAvailable = Boolean(targetId) && stateKnown;
   const buttonDisabled = disabled || !viewer || !targetAvailable || pending > 0;
+  const retryLabel = displayedFollowing ? 'Retry unfollow' : 'Retry follow';
   const accessibilityHint = !targetId
     ? 'This profile is unavailable.'
     : !stateKnown
@@ -158,16 +148,17 @@ export function FollowButton({
     setFailureState({ identity: controlIdentity, failed: false });
 
     mutation.mutate({ following: next, previous, generation, viewer, identity: followIdentity,
-      userId: targetUserId, profileId: targetProfileId, changed: onFollowingChange, committed: onFollowingCommitted, failed: onError });
+      userId: targetUserId, profileId: targetProfileId, changed: onFollowingChange, committed: onFollowingCommitted });
   };
 
   return (
     <Pressable cssInterop={false}
       accessibilityHint={accessibilityHint}
+      accessibilityLiveRegion="polite"
       accessibilityLabel={
         !targetAvailable
           ? 'Follow unavailable'
-          : displayedFollowing
+          : failed ? retryLabel : displayedFollowing
             ? 'Unfollow user'
             : 'Follow user'
       }
@@ -209,7 +200,7 @@ export function FollowButton({
             displayedFollowing && followingLabelStyle,
           ]}
         >
-          {displayedFollowing ? 'Following' : 'Follow'}
+          {failed ? (compact ? 'Retry' : retryLabel) : displayedFollowing ? 'Following' : 'Follow'}
         </Text>
       )}
     </Pressable>

@@ -33,6 +33,30 @@ describe("access token owner", () => {
     assert.equal(selectCurrentSessionToken(oldToken, null), null);
     assert.equal(selectCurrentSessionToken('opaque', 'opaque'), 'opaque');
   });
+
+  test('a follow action cannot use another viewer’s token or accept an unconfirmed change', async () => {
+    const { loadSource } = await import('./support/startup-harness');
+    const sessions = await import('../src/api/session-lifecycle');
+    let token = tokenFor('other', 'session');
+    let status = 200;
+    const sent: string[] = [];
+    const client = { apiV2Raw: async (path: string, options: RequestInit) => {
+      sent.push(options.method + ' ' + path);
+      return { response: { status } };
+    } };
+    const requests = loadSource('src/api/owner-request.ts', {
+      './client': client, './session-lifecycle': sessions,
+      '../utils/storage': { getStorageItem: async () => token },
+    });
+    const { setFollowing } = loadSource('src/api/connections.ts', { './owner-request': requests });
+    await assert.rejects(setFollowing('viewer', { userId: 'target' }, true), sessions.SessionChangedError);
+    assert.deepEqual(sent, []);
+    token = tokenFor('viewer', 'rotated');
+    await assert.rejects(setFollowing('viewer', { userId: 'target' }, true), /not confirmed/);
+    status = 204;
+    await setFollowing('viewer', { profileId: 'external' }, false);
+    assert.deepEqual(sent, ['PUT /users/target/follow', 'DELETE /profiles/external/follow']);
+  });
 });
 
 describe("account query cache", () => {

@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { ActivityIndicator, Alert, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import { CommunityMenu } from '@/components/community-menu';
 import { REFERENCE_THEME as theme } from '@/constants/theme';
 import { router, useLocalSearchParams } from 'expo-router';
@@ -25,7 +25,6 @@ import {
   followStateQueryKey,
   getProfileFollowIdentity,
 } from '@/utils/follow-state';
-import { getStorageItem } from '@/utils/storage';
 import { repositoryHref } from '@/utils/repository-links';
 import { mapRepositoryList } from '@/utils/repository-mapper';
 
@@ -68,17 +67,15 @@ function ProfilePageView({ viewer, userId, profileId, routeUsername }: {
     enabled: Boolean(viewer) && targetKind !== 'route',
     initialPageParam: undefined as string | undefined,
     queryFn: async ({ signal, pageParam }): Promise<ProfilePage> => {
-      const token = await getStorageItem('access_token');
-      if (!token) throw new Error('Your session has expired. Please sign in again.');
       if (userId && !profileId) {
         return {
           kind: 'user' as const,
-          data: await getPublicUserProfile(userId, token, signal),
+          data: await getPublicUserProfile(userId, viewer!, signal),
         };
       }
       return {
         kind: 'profile' as const,
-        data: await getSocialProfilePage(profileId!, token, { limit: 25, cursor: pageParam }, signal),
+        data: await getSocialProfilePage(profileId!, viewer!, { limit: 25, cursor: pageParam }, signal),
       };
     },
     getNextPageParam: (last) => last.kind === 'profile' && last.data.has_more ? last.data.next_cursor ?? undefined : undefined,
@@ -91,9 +88,7 @@ function ProfilePageView({ viewer, userId, profileId, routeUsername }: {
     enabled: Boolean(viewer && listOwner && listsRequested),
     initialPageParam: undefined as string | undefined,
     queryFn: async ({ signal, pageParam }) => {
-      const token = await getStorageItem('access_token');
-      if (!token) throw new Error('Your session has expired. Please sign in again.');
-      return getPublicUserBoardsPage(listOwner!, token, { limit: 25, cursor: pageParam }, signal);
+      return getPublicUserBoardsPage(listOwner!, viewer!, { limit: 25, cursor: pageParam }, signal);
     },
     getNextPageParam: (last) => last.has_more ? last.next_cursor ?? undefined : undefined,
     staleTime: 60_000,
@@ -207,7 +202,6 @@ function ProfilePageView({ viewer, userId, profileId, routeUsername }: {
           : undefined}
         onFollowersPress={profile.userId ? () => setConnectionType('followers') : undefined}
         onFollowingPress={profile.userId ? () => setConnectionType('following') : undefined}
-        onFollowError={(error) => Alert.alert('Follow failed', error.message)}
         onFollowingChange={handleFollowingChange}
         onListsOpen={() => requestLists(true)}
         listsPage={{

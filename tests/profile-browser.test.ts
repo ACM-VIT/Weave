@@ -318,7 +318,6 @@ test('other profile pages repositories on demand and opens only fetched public L
     '@/components/connection-sheet':{ConnectionSheet:()=>null},
     '@/store/AuthContext':{useAuth:()=>({user:{user_id:viewer}})},
     '@/utils/follow-state':{followStateQueryKey:()=>[],getProfileFollowIdentity:()=>({})},
-    '@/utils/storage':{getStorageItem:async()=> 'token'},
     '@/utils/repository-links':{repositoryHref:(id:string)=>({pathname:'/repository/[repoId]',params:{repoId:id}})},
     '@/utils/repository-mapper':await import('../src/utils/repository-mapper'),
   }).default;

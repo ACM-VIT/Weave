@@ -1,4 +1,3 @@
-import { throwIfAborted } from '../utils/abort-signal';
 import { retryKeysetQuery } from '@/services/keysetQueryRecovery';
 import React, { memo, useCallback, useMemo, useRef, useState } from 'react';
 import {
@@ -28,7 +27,6 @@ import {
 } from 'lucide-react-native';
 
 import {
-  CONNECTION_PAGE_SIZE,
   getUserConnectionsPage,
   type ConnectionKeysetPage,
   type ConnectionType,
@@ -41,7 +39,6 @@ import {
   connectionIdentity,
   mergeConnectionPages,
 } from '@/utils/connection-pagination';
-import { getStorageItem } from '@/utils/storage';
 import { FollowButton } from './follow-button';
 
 const QUERY_STALE_TIME = 30_000;
@@ -59,23 +56,6 @@ export type ConnectionListProps = {
 function connectionQueryKey(viewerId: string | undefined, userId: string | undefined, type: ConnectionType) {
   return ['connections', viewerId, userId, type, 'keyset-v1'] as const;
 }
-
-async function loadConnections(
-  userId: string,
-  type: ConnectionType,
-  cursor: string | null,
-  signal?: AbortSignal,
-): Promise<ConnectionKeysetPage> {
-  const token = await getStorageItem('access_token');
-  if (!token) throw new Error('Your session has expired. Please sign in again.');
-  throwIfAborted(signal);
-  return getUserConnectionsPage(userId, type, token, {
-    limit: CONNECTION_PAGE_SIZE,
-    cursor: cursor ?? undefined,
-    signal,
-  });
-}
-
 
 function initials(person: ConnectionUser) {
   return (person.full_name || person.username)
@@ -260,7 +240,9 @@ export function ConnectionList({
 
   const peopleQuery = useInfiniteQuery({
     queryKey: connectionQueryKey(viewerId, userId, type),
-    queryFn: ({ pageParam, signal }) => loadConnections(userId!, type, pageParam, signal),
+    queryFn: ({ pageParam, signal }) => getUserConnectionsPage(userId!, type, viewerId!, {
+      cursor: pageParam ?? undefined, signal,
+    }),
     enabled: active && Boolean(viewerId && userId),
     getNextPageParam: (page: ConnectionKeysetPage) => page.next_cursor ?? undefined,
     initialPageParam: null as string | null,
@@ -599,7 +581,7 @@ const styles = StyleSheet.create({
   },
   actionColumn: {
     width: 88,
-    height: 32,
+    height: 48,
     flexShrink: 0,
     marginLeft: 'auto',
     alignItems: 'center',

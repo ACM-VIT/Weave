@@ -82,7 +82,6 @@ type OtherUserProfileProps = {
   repositoriesPage?: ProfilePaging;
   onFollowersPress?: () => void;
   onFollowingPress?: () => void;
-  onFollowError?: (error: Error) => void;
   onFollowingChange?: (following: boolean) => void;
   onListPress: (listId: string) => void;
   onRepositoryPress: (repository: RepositoryDetail) => void;
@@ -107,7 +106,6 @@ export function OtherUserProfile({
   repositoriesPage,
   onFollowersPress,
   onFollowingPress,
-  onFollowError,
   onFollowingChange,
   onListPress,
   onRepositoryPress,
@@ -260,7 +258,6 @@ export function OtherUserProfile({
                 identityKey={profile.username}
                 isFollowing={profile.isFollowing}
                 stateUpdatedAt={followStateUpdatedAt}
-                onError={onFollowError}
                 onFollowingChange={onFollowingChange}
                 stateKnown={profile.followStateKnown ?? Boolean(profile.userId || profile.profileId)}
                 targetProfileId={profile.profileId}

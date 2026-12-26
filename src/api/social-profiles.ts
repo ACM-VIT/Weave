@@ -1,4 +1,4 @@
-import { apiV2, apiV2Raw } from './client';
+import { apiV2ForOwner } from './owner-request';
 import type { RepositoryApiPayload } from './repositories';
 import { keysetPageQuery, validateKeysetPageResponse, type KeysetPageMetadata, type KeysetPageOptions } from './keyset-pagination';
 
@@ -23,44 +23,18 @@ export type SocialProfile = {
   repositories: RepositoryApiPayload[];
 };
 
-export async function getSocialProfile(
-  profileId: string,
-  token: string,
-  signal?: AbortSignal,
-): Promise<SocialProfile> {
-  return apiV2<SocialProfile>(
-    `/profiles/${encodeURIComponent(profileId)}`,
-    { signal },
-    token,
-  );
-}
-
-/** Profile metadata with one bounded page of repositories, not the full portfolio. */
 export type SocialProfilePage = SocialProfile & KeysetPageMetadata;
 
 export async function getSocialProfilePage(
   profileId: string,
-  token: string,
+  viewer: string,
   options: KeysetPageOptions = {},
   signal?: AbortSignal,
 ): Promise<SocialProfilePage> {
-  const data = await apiV2<SocialProfilePage>(
+  const data = await apiV2ForOwner<SocialProfilePage>(viewer,
     `/profiles/${encodeURIComponent(profileId)}?${keysetPageQuery(options)}`,
     { signal },
-    token,
   );
   validateKeysetPageResponse(data, 'repositories');
   return data;
-}
-
-export async function setSocialProfileFollowing(
-  profileId: string,
-  following: boolean,
-  token: string,
-): Promise<void> {
-  await apiV2Raw<null>(
-    `/profiles/${encodeURIComponent(profileId)}/follow`,
-    { method: following ? 'PUT' : 'DELETE' },
-    token,
-  );
 }
