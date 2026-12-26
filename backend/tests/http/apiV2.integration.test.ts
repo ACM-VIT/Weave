@@ -1476,6 +1476,33 @@ integration('registered v2 HTTP paths complete controlled integration flows', as
     await sqlClient`UPDATE app.users SET status='suspended' WHERE user_id=${pageViewer}::uuid`;
     assert.equal((await fetch(publicListsUrl,{headers:authHeaders})).status,404,'inactive owners do not expose public Lists');
 
+    await t.test('only the author can change a comment and concurrent deletes count its replies once', async () => {
+      const url = `${base}/api/v2/comments/${commentId}`;
+      const patch = { method: 'PATCH', body: JSON.stringify({ body: 'Updated finding' }) };
+      assert.equal((await fetch(url, { ...patch, headers: { ...authHeaders, ...otherViewerHeaders } })).status, 404);
+      const edited = await fetch(url, { ...patch, headers: authHeaders });
+      assert.equal(edited.status, 200);
+      assert.equal(((await edited.json()) as {data: {body:string}}).data.body, 'Updated finding');
+      const reply = await fetch(`${base}/api/v2/repositories/${repoId}/comments`, {
+        method: 'POST', headers: authHeaders, body: JSON.stringify({ body: 'Reply', parent_comment_id: commentId }),
+      });
+      assert.equal(reply.status, 201);
+      const sibling = await fetch(`${base}/api/v2/repositories/${repoId}/comments`, {
+        method: 'POST', headers: authHeaders, body: JSON.stringify({ body: 'Separate discussion' }),
+      });
+      assert.equal(sibling.status, 201);
+      const remove = (headers: Record<string,string>) => fetch(url + '?return=count', { method: 'DELETE', headers });
+      assert.equal((await remove(otherViewerHeaders)).status, 404);
+      const results = await Promise.all([remove(authHeaders), remove(authHeaders)]);
+      assert.deepEqual(results.map(r => r.status).sort(), [200, 404]);
+      const { data } = await results.find(r => r.ok)!.json() as {data: {comments_count:number}};
+      const [stored] = await sqlClient`SELECT comments_count,
+        (SELECT count(*)::int FROM app.comments WHERE repo_id=${repoId}::uuid) AS actual
+        FROM app.repo_engagement WHERE repo_id=${repoId}::uuid`;
+      assert.equal(data.comments_count, 1);
+      assert.equal(stored.comments_count, stored.actual);
+    });
+
     await t.test('block wins against a follow and removes direct, claimed and cached social access', async t => {
       const { closeSearchSql } = await import('../../db/searchSqlLane.js');
       t.after(closeSearchSql);

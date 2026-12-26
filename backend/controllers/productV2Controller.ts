@@ -807,6 +807,8 @@ export async function createComment(req: AuthRequest, res: Response): Promise<vo
         FOR SHARE`;
       if (!allowed) throw Object.assign(new Error('Commenting is restricted for this account.'), { statusCode: 403 });
       if (parent) {
+        // Serialize reply creation with a subtree deletion before locking its parent.
+        await tx`SELECT 1 FROM app.repo_engagement WHERE repo_id=${repo}::uuid FOR UPDATE`;
         const match = await tx`SELECT 1 FROM app.comments c JOIN app.users u USING(user_id)
           WHERE c.comment_id=${parent}::uuid AND c.repo_id=${repo}::uuid AND u.status='active'
           AND c.user_id NOT IN (SELECT app.social_exclusions(${id}::uuid)) FOR SHARE OF c`;
@@ -835,17 +837,26 @@ export async function updateComment(req: AuthRequest, res: Response): Promise<vo
 
 export async function deleteComment(req: AuthRequest, res: Response): Promise<void> {
   const id = userId(req, res); const comment = idParam(req, res, 'commentId'); if (!id || !comment) return;
-  const rows = await sqlClient.begin(async (tx) => {
-    const tree = await tx`WITH RECURSIVE descendants AS (
-      SELECT comment_id,repo_id FROM app.comments WHERE comment_id=${comment}::uuid AND user_id=${id}::uuid
-      UNION ALL SELECT c.comment_id,c.repo_id FROM app.comments c JOIN descendants d ON c.parent_comment_id=d.comment_id
-    ) SELECT comment_id,repo_id FROM descendants`;
-    if (!tree[0]) return tree;
-    await tx`DELETE FROM app.comments WHERE comment_id=${comment}::uuid AND user_id=${id}::uuid`;
-    await tx`UPDATE app.repo_engagement SET comments_count=GREATEST(0,comments_count-${tree.length}),updated_at=now() WHERE repo_id=${tree[0].repo_id}`;
-    return tree;
+  const result = await sqlClient.begin(async tx => {
+    // Take the same lock as a reply before reading the tree. A concurrent delete
+    // that waited here must recheck ownership in a fresh statement snapshot.
+    const [target] = await tx`SELECT e.repo_id FROM app.comments c
+      JOIN app.repo_engagement e USING(repo_id)
+      WHERE c.comment_id=${comment}::uuid AND c.user_id=${id}::uuid FOR UPDATE OF e`;
+    if (!target) return null;
+    const [updated] = await tx`WITH RECURSIVE descendants AS (
+      SELECT comment_id FROM app.comments WHERE comment_id=${comment}::uuid AND user_id=${id}::uuid
+      UNION ALL SELECT c.comment_id FROM app.comments c JOIN descendants d ON c.parent_comment_id=d.comment_id
+    ), removed AS (
+      DELETE FROM app.comments WHERE comment_id=${comment}::uuid AND user_id=${id}::uuid RETURNING comment_id
+    ) UPDATE app.repo_engagement
+      SET comments_count=GREATEST(0,comments_count-(SELECT count(*) FROM descendants)),updated_at=now()
+      WHERE repo_id=${target.repo_id}::uuid AND EXISTS (SELECT 1 FROM removed)
+      RETURNING comments_count`;
+    return updated;
   });
-  if (!rows[0]) return sendError(res, 404, 'Comment not found or not owned by user.');
+  if (!result) return sendError(res, 404, 'Comment not found or not owned by user.');
+  if (req.query.return === 'count') return sendSuccess(res, 200, result);
   res.status(204).end();
 }
 
