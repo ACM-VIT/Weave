@@ -32,7 +32,7 @@ test('README layout, linked-image event propagation and independent Tech Stack w
 
     createRoot(document.getElementById('card-frame')).render(<QueryClientProvider client={client}><Fixture/></QueryClientProvider>);
   `}, outfile:path.join(directory,'bundle.js'),bundle:true,platform:'browser',format:'iife',jsx:'automatic',resolveExtensions:['.web.tsx','.tsx','.web.ts','.ts','.web.js','.js','.json'],loader:{'.js':'jsx','.css':'empty'},
-    alias:{'react-native':'react-native-web','lucide-react-native':path.resolve('node_modules/lucide-react-native/dist/esm/icons/index.mjs')},define:{'process.env.NODE_ENV':'"development"','__DEV__':'true'},
+    alias:{'react-native':'react-native-web'},define:{'process.env.NODE_ENV':'"development"','__DEV__':'true'},
     plugins:[{name:'summary-transport-and-motion',setup(builder){
       builder.onResolve({filter:/^expo-blur$|\/ReadmeImagePopup$|\/ReadmeVideoPopup$|readme-external-link$/},args=>({path:args.path,namespace:'readme-media-boundary'}));
       builder.onLoad({filter:/.*/,namespace:'readme-media-boundary'},args=>({contents:args.path==='expo-blur'?

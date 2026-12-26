@@ -132,7 +132,7 @@ export function feed(ids: string[], reducedMotion = false, attribution?: { owner
     'lucide-react-native': new Proxy({}, { get: (_target, key) => String(key) }),
     'react-native-qrcode-svg': { __esModule: true, default: 'QRCode' },
     'react-native-svg': { __esModule: true, default: 'Svg', Defs: 'Defs', LinearGradient: 'LinearGradient', Rect: 'Rect', Stop: 'Stop' },
-    'react-native-render-html': { __esModule: true, default: 'RenderHtml', defaultSystemFonts: [] },
+    '@native-html/render': { __esModule: true, default: 'RenderHtml', defaultSystemFonts: [] },
     '../../store/AuthContext': auth, '@/store/AuthContext': auth,
     '../../utils/storage': storage, '@/utils/storage': storage,
     '@/constants/theme': { REFERENCE_THEME: {} }, '../../constants/theme': { REFERENCE_THEME: {} },

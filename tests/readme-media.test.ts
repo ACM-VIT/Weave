@@ -315,7 +315,7 @@ test('a recycled README image recovers after its failed URL changes', async () =
   (globalThis as any).IS_REACT_ACT_ENVIRONMENT=true;
   const {SafeReadmeImage}=loadSource('src/components/home/SafeReadmeImage.tsx',{
     'react-native':{ActivityIndicator:'ActivityIndicator',Text:'Text',View:'View',StyleSheet:{create:(v:unknown)=>v,absoluteFill:{}}},
-    'expo-image':{Image:'Image'},'react-native-render-html':{useContentWidth:()=>320},
+    'expo-image':{Image:'Image'},'@native-html/render':{useContentWidth:()=>320},
     '@/utils/readme-images':images,'@/constants/theme':{REFERENCE_THEME:{}},
   });
   let root!:ReturnType<typeof create>;

@@ -1,8 +1,8 @@
 import { useState } from 'react';
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import { Image, type ImageLoadEventData } from 'expo-image';
-import type { CustomBlockRenderer } from 'react-native-render-html';
-import { useContentWidth } from 'react-native-render-html';
+import type { CustomBlockRenderer } from '@native-html/render';
+import { useContentWidth } from '@native-html/render';
 
 import { normalizeGithubReadmeImageUrl } from '@/utils/readme-images';
 import { REFERENCE_THEME } from '@/constants/theme';

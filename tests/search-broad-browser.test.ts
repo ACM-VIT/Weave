@@ -17,7 +17,7 @@ export async function buildExploreBrowser(directory: string) {
     window.fixture.change=(values)=>{Object.assign(window.fixture,values);window.dispatchEvent(new Event('fixture-change'));};
     createRoot(document.getElementById('panel-frame')).render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><TestNavigation><AppNavigationStack/></TestNavigation></QueryClientProvider>);
   `},outfile:path.join(directory,'bundle.js'),bundle:true,platform:'browser',format:'iife',jsx:'automatic',
-    alias:{'react-native':'react-native-web','lucide-react-native':path.resolve('node_modules/lucide-react-native/dist/esm/icons/index.mjs')},loader:{'.css':'empty','.png':'dataurl'},
+    alias:{'react-native':'react-native-web'},loader:{'.css':'empty','.png':'dataurl'},
     resolveExtensions:['.web.tsx','.tsx','.web.ts','.ts','.web.js','.js','.json'],define:{'process.env.NODE_ENV':'"development"',global:'globalThis',__DEV__:'true'},
     plugins:[{name:'explicit-search-platform-transport',setup(builder){
       const stubs={

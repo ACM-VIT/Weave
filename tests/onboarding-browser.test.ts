@@ -26,7 +26,7 @@ test('concise onboarding retains selected topics and supports keyboard input', {
         <button aria-label='Reopen preferences' onClick={()=>setRevision(value=>value+1)}>Reopen</button></>;}
     createRoot(document.getElementById('root')).render(<OnboardingProvider><Flow/></OnboardingProvider>);
   ` }, outfile: path.join(directory, 'bundle.js'), bundle: true, platform: 'browser', format: 'iife', jsx: 'automatic',
-    alias: { 'react-native': 'react-native-web', 'lucide-react-native': path.resolve('node_modules/lucide-react-native/dist/esm/icons/index.mjs') },
+    alias: { 'react-native': 'react-native-web' },
     plugins: [{ name: 'native-and-transport-boundaries', setup(builder) {
       builder.onResolve({ filter: /^@\/assets\// }, args => ({ path: args.path, namespace: 'image' }));
       builder.onLoad({ filter: /.*/, namespace: 'image' }, () => ({ contents: 'export default function Image(){return null;}' }));

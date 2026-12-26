@@ -203,8 +203,6 @@ test('rendered profile windows, lazy sheets, paging retry and scroll retention',
     bundle: true, platform: 'browser', format: 'iife', jsx: 'automatic', jsxImportSource: 'nativewind',
     alias: {
       'react-native': 'react-native-web',
-      // The package barrel exports an unavailable LucideProvider; use real icons directly.
-      'lucide-react-native': path.join(root, 'node_modules/lucide-react-native/dist/esm/icons/index.mjs'),
       'expo-router': path.join(fixture, 'router.ts'),
     },
     plugins: [{ name: 'fixture-transport', setup(builder) {

@@ -19,7 +19,7 @@ import { useReducedMotion } from 'react-native-reanimated';
 import RenderHtml, {
   defaultSystemFonts,
   type CustomTagRendererRecord,
-} from 'react-native-render-html';
+} from '@native-html/render';
 
 import { REFERENCE_THEME } from '@/constants/theme';
 import { prepareReadmeForDisplay, README_SUMMARY_PENDING } from '@/utils/readme';
