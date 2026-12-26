@@ -78,13 +78,13 @@ index c0b41b6..04fccad 100644
    private currentColumn = 0;
 +  private visibleLayoutColumns?: number[][];
 +  private visibleLayoutCount?: number;
- 
+
    /** If there's a span change for masonry layout, we need to recompute all the widths */
    private fullRelayoutRequired = false;
 @@ -29,6 +32,48 @@ export class RVMasonryLayoutManagerImpl extends RVLayoutManager {
      this.columnHeights = this.columnHeights ?? Array(this.maxColumns).fill(0);
    }
- 
+
 +  /** Index each column independently: mixed-height masonry is not globally sorted. */
 +  getVisibleLayouts(start: number, end: number): ConsecutiveNumbers {
 +    if (!this.layouts.length || this.boundedSize <= 0) return ConsecutiveNumbers.EMPTY;
