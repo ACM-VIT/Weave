@@ -63,7 +63,7 @@ interface AuthContextType {
   reconcileOnboarding: () => Promise<void>;
   retryOnboarding: () => Promise<void>;
   onboardingSave: OnboardingSaveState;
-  updateUserProfile: (profile: EditableUserProfile) => void;
+  updateUserProfile: (owner: string, generation: number, profile: EditableUserProfile) => void;
   applySavedAvatar: (owner:string,generation:number,saved:{avatar_url:string;profile_version:string}) => void;
   adjustLikesGivenCount: (eventId: string, delta: -1 | 1) => void;
   settleLikesGivenCountAdjustments: (eventIds: readonly string[]) => void;
@@ -109,7 +109,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const likesGivenRevision = useRef(0);
   const profileReadSequence = useRef(0);
   const appliedCountReadSequence = useRef(0);
-  const onboardingConfirmation = useRef(0);
+  const profileConfirmation = useRef(0);
   const profileTransitionTail = useRef<{ generation: number; tail: Promise<unknown> }>({ generation: authSessionLifecycle.currentGeneration(), tail: Promise.resolve() });
   const serializeProfileTransition = useCallback(<T,>(generation: number, operation: () => Promise<T>) => {
     if (profileTransitionTail.current.generation !== generation) {
@@ -138,7 +138,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   ) => {
     const readSequence = ++profileReadSequence.current;
     const likesRevisionAtStart = likesGivenRevision.current;
-    const onboardingAtStart = onboardingConfirmation.current;
+    const confirmationAtStart = profileConfirmation.current;
     const assertCurrent = () => {
       authSessionLifecycle.assertCurrent(sessionGeneration);
       if (signal?.aborted) throw new SessionChangedError();
@@ -153,7 +153,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         ? profile.onboarding_completed
         : (await apiV2<{ completed: boolean }>('/onboarding/status', { signal }, token, requestPolicy)).completed;
       assertCurrent();
-      if (onboardingAtStart !== onboardingConfirmation.current) return;
+      if (confirmationAtStart !== profileConfirmation.current) return;
       const serverLikesGivenCount = Number(profile.likes_given_count);
       // Failed or still-pending requests cannot supersede a successful count.
       if (pendingLikesGivenEvents.current.size === 0
@@ -162,11 +162,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
       // A successful owner-bound reconciliation is a confirmation too. Fence
       // reads that began before it, without invalidating its own queued update.
-      const appliedOnboarding = confirmOnboarding && resolveOnboardingCompleted(profile, completionStatus)
-        ? ++onboardingConfirmation.current : onboardingAtStart;
+      const appliedConfirmation = confirmOnboarding && resolveOnboardingCompleted(profile, completionStatus)
+        ? ++profileConfirmation.current : confirmationAtStart;
       profileGeneration.current = sessionGeneration;
       setUser(current => {
-        if (!authSessionLifecycle.isCurrent(sessionGeneration) || appliedOnboarding !== onboardingConfirmation.current
+        if (!authSessionLifecycle.isCurrent(sessionGeneration) || appliedConfirmation !== profileConfirmation.current
           || (owner && current?.user_id !== owner)) return current;
         return preserveNewerAvatar(current, {
         ...profile,
@@ -187,7 +187,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       return { ...profile, user_id: String(profile.user_id), onboarding_completed: resolveOnboardingCompleted(profile, completionStatus) } as Record<string, unknown> & { user_id: string; onboarding_completed: boolean };
     } catch (error) {
       assertCurrent();
-      if (onboardingAtStart !== onboardingConfirmation.current) return;
+      if (confirmationAtStart !== profileConfirmation.current) return;
       const status = httpStatus(error);
       const responseToken = typeof (error as { accessToken?: unknown })?.accessToken === 'string'
         ? (error as { accessToken: string }).accessToken
@@ -197,11 +197,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (status === 404 || (status === 401 && clearUnauthorized)) {
         await serializeProfileTransition(sessionGeneration, async () => {
           assertCurrent();
-          if (onboardingAtStart !== onboardingConfirmation.current) return;
+          if (confirmationAtStart !== profileConfirmation.current) return;
           const retired = await retireSessionIfCurrent(sessionGeneration, responseToken, assertCurrent);
           if (retired) setUser(null);
         });
-        if (onboardingAtStart !== onboardingConfirmation.current) return;
+        if (confirmationAtStart !== profileConfirmation.current) return;
       }
       if (logErrors && !(error instanceof SessionChangedError)) {
         console.error('Failed to fetch user profile', error);
@@ -336,7 +336,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           if (confirmed && !flight.reconciled) {
             // Retire older profile reads and failures while still holding the
             // same transition lane as the atomic completion request.
-            onboardingConfirmation.current += 1;
+            profileConfirmation.current += 1;
             const sequence = ++profileReadSequence.current;
             const preserveLikes = pendingLikesGivenEvents.current.size > 0 || likesAtStart !== likesGivenRevision.current;
             if (!preserveLikes) appliedCountReadSequence.current = Math.max(appliedCountReadSequence.current, sequence);
@@ -487,9 +487,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setUser(current => mergeSavedAvatar(current,owner,authSessionLifecycle.isCurrent(generation),saved));
   }, []);
 
-  const updateUserProfile = useCallback((profile: EditableUserProfile) => {
-    setUser((current) => mergeSavedUserProfile(current, profile));
-  }, []);
+  const updateUserProfile = useCallback((owner: string, generation: number, profile: EditableUserProfile) => {
+    if (owner !== user?.user_id || !authSessionLifecycle.isCurrent(generation)) return;
+    // Retire older GETs just as we do after an authoritative onboarding save.
+    profileConfirmation.current += 1;
+    setUser(current => current?.user_id === owner && authSessionLifecycle.isCurrent(generation)
+      ? mergeSavedUserProfile(current, profile) : current);
+  }, [user?.user_id]);
 
   const adjustLikesGivenCount = useCallback((eventId: string, delta: -1 | 1) => {
     if (pendingLikesGivenEvents.current.has(eventId)) return;

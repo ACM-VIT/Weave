@@ -102,7 +102,11 @@ test('legacy completion refreshes under its original generation and late saves c
     const saved = pending<any>(); app.setResponse(saved.promise);
     let saving!: Promise<any>;
     await app.act(async () => { saving = app.auth.completeOnboarding(draft).then(() => null, (error: Error) => error); });
+    const originalGeneration = app.lifecycle.currentGeneration();
     await app.switchAccount();
+    await app.act(async () => app.auth.updateUserProfile(savedProfile.user_id, originalGeneration,
+      { username: 'old-account', full_name: 'Old Name', bio: 'Old bio', profile_version: '3' }));
+    assert.equal(app.auth.user.username, 'second', 'late profile edits must not cross accounts');
     await app.act(async () => { saved.resolve({ completed: true, ...savedProfile }); });
     assert.match((await saving).message, /session changed/);
     assert.equal(app.auth.user.user_id, 'second-viewer');
@@ -345,6 +349,27 @@ test('a confirmed avatar update survives a GET that began before its commit', as
   } finally {await f.close();}
 });
 
+test('an earlier profile read cannot revert a confirmed edit or restore a cleared bio', async () => {
+  const f = await completionFixture();
+  try {
+    const pendingRead = pending<any>();
+    f.setProfileResponse(pendingRead.promise);
+    let checking!: Promise<void>;
+    await f.act(async () => { checking = f.auth.checkOnboardingStatus(); });
+    await f.act(async () => f.auth.updateUserProfile(savedProfile.user_id, f.lifecycle.currentGeneration(),
+      { username: 'new-handle', full_name: 'New name', bio: '', profile_version: '3' }));
+    await f.act(async () => {
+      pendingRead.resolve({ ...savedProfile, bio: 'previous', profile_version: '2' });
+      await checking;
+    });
+    await f.act(async () => f.auth.updateUserProfile(savedProfile.user_id, f.lifecycle.currentGeneration(),
+      { username: 'delayed-edit', full_name: 'Old name', bio: 'previous', profile_version: '2' }));
+    assert.equal(f.auth.user.username, 'new-handle');
+    assert.equal(f.auth.user.bio, '');
+    assert.equal(f.auth.user.profile_version, '3');
+  } finally { await f.close(); }
+});
+
 test('a reconciled late onboarding response cannot undo a newer confirmed photo',async t=>{
  const f=await completionFixture();t.mock.timers.enable({apis:['setTimeout']});
  try{const response=pending<any>();f.setResponse(response.promise);
@@ -441,7 +466,8 @@ test('late completion cannot undo profile fields edited after authoritative reco
     await f.act(async () => t.mock.timers.tick(15_000));
     f.setProfile({ ...savedProfile, onboarding_completed: true });
     await f.act(async () => f.auth.reconcileOnboarding());
-    await f.act(async () => f.auth.updateUserProfile({ username: 'later-name', full_name: 'Later Name', bio: 'later bio' }));
+    await f.act(async () => f.auth.updateUserProfile(savedProfile.user_id, f.lifecycle.currentGeneration(),
+      { username: 'later-name', full_name: 'Later Name', bio: 'later bio', profile_version: '3' }));
     await f.act(async () => response.resolve({ completed: true, ...savedProfile }));
     assert.equal(f.auth.user.username, 'later-name');
     assert.equal(f.auth.user.full_name, 'Later Name');

@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Image, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useReducedMotion } from 'react-native-reanimated';
 import { authSessionLifecycle } from '@/api/session-lifecycle';
 import { uploadProfileAvatar } from '@/api/profile-avatar';
 import { createProfilePhotoFlow, profilePhotoRecovery, type PhotoState } from '@/services/profilePhotoFlow';
@@ -9,6 +10,7 @@ export function ProfilePhotoEditor({ owner, onClose }: {
     owner: string;
     onClose: () => void;
 }) {
+    const reducedMotion = useReducedMotion();
     const auth = useAuth(), authRef = useRef(auth), closeRef = useRef(onClose), mounted = useRef(true);
     useEffect(() => { authRef.current = auth; closeRef.current = onClose; }, [auth, onClose]);
     const [state, setState] = useState<PhotoState>({ status: 'idle' }), [checking, setChecking] = useState(false);
@@ -59,7 +61,7 @@ export function ProfilePhotoEditor({ owner, onClose }: {
                 setChecking(false);
         }
     };
-    return <Modal visible animationType="slide" presentationStyle="pageSheet" onRequestClose={close}>
+    return <Modal visible animationType={reducedMotion ? 'none' : 'slide'} presentationStyle="pageSheet" onRequestClose={close}>
   <ScrollView style={styles.screen} contentContainerStyle={styles.content}>
    <Text accessibilityRole="header" className="font-nataBold" style={styles.heading}>Profile photo</Text>
    <Text className="font-nata" style={styles.copy}>JPEG, PNG or still WebP · up to 5 MiB. No animated images.</Text>
