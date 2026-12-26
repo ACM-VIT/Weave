@@ -65,10 +65,8 @@ test('long profile identity remains readable and every header action retains its
 async function otherProfile() {
   const {loadSource}=await import('./support/startup-harness');
   const theme=loadSource('src/constants/theme.ts',{'@/global.css':{},'react-native':{Platform:{select:(options:any)=>options.default}}});
-  class Value {interpolate(){return 0;}}
-  const animation=()=>({start(){},stop(){}});
   const {OtherUserProfile}=loadSource('src/components/other-user-profile.tsx',{
-    'react-native':{ActivityIndicator:'ActivityIndicator',Image:'Image',Pressable:'Pressable',ScrollView:'ScrollView',Text:'Text',View:'View',StyleSheet:{create:(s:unknown)=>s,hairlineWidth:.5,absoluteFill:{}},useWindowDimensions:()=>({width:350}),Animated:{Value,View:'AnimatedView',timing:animation,stagger:animation},Easing:{out:()=>0,cubic:0}},
+    'react-native':{ActivityIndicator:'ActivityIndicator',Image:'Image',Pressable:'Pressable',ScrollView:'ScrollView',Text:'Text',View:'View',StyleSheet:{create:(s:unknown)=>s,hairlineWidth:.5,absoluteFill:{}},useWindowDimensions:()=>({width:350})},
     'react-native-safe-area-context':{useSafeAreaInsets:()=>({top:0,bottom:0})},
     'lucide-react-native':{ArrowLeft:'ArrowLeft',List:'ListIcon',BookMarked:'BookMarked'},
     '@/components/explore/RepoCard':{__esModule:true,default:'RepoCard'},

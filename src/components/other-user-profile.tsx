@@ -1,8 +1,6 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   ActivityIndicator,
-  Animated,
-  Easing,
   Image,
   Pressable,
   ScrollView,
@@ -115,34 +113,17 @@ export function OtherUserProfile({
   const compact = width < 360;
   const tablet = width >= 768;
   const hasPortfolio = Boolean(profile.profileId);
+  const external = hasPortfolio && !profile.userId;
+  const handle = profile.username.replace(/^@/, '');
+  const name = profile.displayName.trim();
+  const sameName = name.toLowerCase() === handle.toLowerCase();
   const [activeTab, setActiveTab] = useState<ProfileTab>(hasPortfolio ? 'Repositories' : 'Lists');
   const [showAllProjects, setShowAllProjects] = useState(false);
-  const headerProgress = useMemo(() => new Animated.Value(0), []);
-  const portfolioProgress = useMemo(() => new Animated.Value(0), []);
   const profileIdentifier = profile.profileId || profile.userId || profile.username;
   const avatarColor = useMemo(
     () => getAvatarColor(profileIdentifier),
     [profileIdentifier],
   );
-
-  useEffect(() => {
-    const animation = Animated.stagger(90, [
-      Animated.timing(headerProgress, {
-        duration: 360,
-        easing: Easing.out(Easing.cubic),
-        toValue: 1,
-        useNativeDriver: true,
-      }),
-      Animated.timing(portfolioProgress, {
-        duration: 360,
-        easing: Easing.out(Easing.cubic),
-        toValue: 1,
-        useNativeDriver: true,
-      }),
-    ]);
-    animation.start();
-    return () => animation.stop();
-  }, [headerProgress, portfolioProgress]);
 
   const visibleRepositories = useMemo(
     () => showAllProjects
@@ -151,18 +132,6 @@ export function OtherUserProfile({
     [profile.repositories, showAllProjects],
   );
   const hasMoreProjects = profile.repositories.length > PORTFOLIO_PREVIEW_LIMIT;
-  const headerAnimation = {
-    opacity: headerProgress,
-    transform: [{
-      translateY: headerProgress.interpolate({ inputRange: [0, 1], outputRange: [14, 0] }),
-    }],
-  };
-  const portfolioAnimation = {
-    opacity: portfolioProgress,
-    transform: [{
-      translateY: portfolioProgress.interpolate({ inputRange: [0, 1], outputRange: [18, 0] }),
-    }],
-  };
   const stats = [
     { label: 'Likes', value: profile.stats.likes },
     { label: 'Followers', value: profile.stats.followers, onPress: onFollowersPress },
@@ -190,7 +159,7 @@ export function OtherUserProfile({
           >
             <ArrowLeft color={REFERENCE_THEME.text} size={compact ? 23 : 27} strokeWidth={1.9} />
           </Pressable>
-          <Text style={styles.navigationTitle}>Profile</Text>
+          <Text accessibilityRole="header" style={styles.navigationTitle}>{external ? 'GitHub profile' : 'Profile'}</Text>
           {onOptions && !profile.isSelf ? (
             <Pressable accessibilityRole="button" accessibilityLabel="Profile options" onPress={onOptions}
               style={({ pressed }) => [styles.navigationSpacer, pressed && styles.pressed]}>
@@ -210,7 +179,7 @@ export function OtherUserProfile({
           contentInsetAdjustmentBehavior="never"
           showsVerticalScrollIndicator={false}
         >
-          <Animated.View style={[styles.profileContent, headerAnimation]}>
+          <View style={styles.profileContent}>
             <View style={[styles.profileHeader, compact && styles.profileHeaderCompact]}>
               <View
                 style={[
@@ -241,12 +210,17 @@ export function OtherUserProfile({
                     selectable
                     style={[styles.displayName, compact && styles.displayNameCompact]}
                   >
-                    {profile.displayName.trim() || profile.username.replace(/^@/, '')}
+                    {external && (sameName || !name) ? `@${handle}` : name || handle}
                   </Text>
                 </View>
-                <Text numberOfLines={2} selectable style={[styles.handle, compact && styles.handleCompact]}>
-                  @{profile.username.replace(/^@/, '')}
-                </Text>
+                {(!external || (name && !sameName)) ? (
+                  <Text numberOfLines={2} selectable style={[styles.handle, compact && styles.handleCompact]}>
+                    @{handle}
+                  </Text>
+                ) : null}
+                {external && <Text style={[styles.handle, compact && styles.handleCompact]}>
+                  {formatCompactCount(profile.stats.followers)} {profile.stats.followers === 1 ? 'follower' : 'followers'} on Weave
+                </Text>}
               </View>
             </View>
 
@@ -272,7 +246,7 @@ export function OtherUserProfile({
               </View>
             ) : null}
 
-            <View style={[styles.stats, compact && styles.statsCompact]}>
+            {!external && <View style={[styles.stats, compact && styles.statsCompact]}>
               {stats.map((stat) => {
                 const body = (
                   <>
@@ -302,10 +276,10 @@ export function OtherUserProfile({
                   <View key={stat.label} style={styles.stat}>{body}</View>
                 );
               })}
-            </View>
-          </Animated.View>
+            </View>}
+          </View>
 
-          <Animated.View style={[styles.tabSection, portfolioAnimation]}>
+          <View style={styles.tabSection}>
             {hasPortfolio && profile.userId ? <View style={styles.tabControl}>
               {(['Repositories', 'Lists'] as const).map((tab) => (
                 <Pressable
@@ -398,7 +372,7 @@ export function OtherUserProfile({
                 {showAllProjects || !hasMoreProjects || repositoriesPage?.error ? <PageControl page={repositoriesPage} label="repositories" /> : null}
               </View>
             )}
-          </Animated.View>
+          </View>
         </ScrollView>
       </View>
     </View>
