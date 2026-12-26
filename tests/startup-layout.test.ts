@@ -252,7 +252,7 @@ test('leaving a public recovery route cannot reveal a protected route before sta
 
 
 test('restored auth prefetches Home before fonts and the mounted query joins the same pagination work', async () => {
-  const app=startup({segments:['(tabs)']});
+  const app=startup({segments:['(tabs)','home'],pathname:'/home'});
   const feed=deferred<any>();app.setFeedRequest(feed.promise);
   await app.mount();
   try {
@@ -266,4 +266,21 @@ test('restored auth prefetches Home before fonts and the mounted query joins the
     app.feedClient.clear();
     assert.equal(app.feedClient.getQueryData(['feed','alice']),undefined);
   } finally {await app.unmount();app.feedClient?.clear();}
+});
+
+test('a non-Home landing never consumes a personalized feed page', async () => {
+  for (const [segments, pathname] of [
+    [['(tabs)', 'profile'], '/profile'],
+    [['(tabs)', 'explore'], '/explore'],
+    [['repository', '[repoId]'], '/repository/test-repo'],
+    [['(auth)', 'callback'], '/callback'],
+  ] as const) {
+    const app = startup({segments: [...segments], pathname});
+    await app.mount();
+    try {
+      const token = `header.${Buffer.from(JSON.stringify({userId:'alice'})).toString('base64url')}.signature`;
+      await act(async () => { app.session.resolve(token); });
+      assert.equal(app.events.includes('feed:prefetch'), false, pathname);
+    } finally { await app.unmount(); app.feedClient?.clear(); }
+  }
 });

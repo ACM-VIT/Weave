@@ -1,5 +1,4 @@
 import { throwIfAborted } from '../../utils/abort-signal';
-import { useBrowsePrefetch } from '@/hooks/use-browse-prefetch';
 import { homeFeedController, homeFeedQueryOptions } from '@/services/homeFeedQuery';
 import { rememberRepositoryPreview } from '@/services/repositoryPreview';
 import { feedSessions } from '@/api/feed-sessions';
@@ -85,7 +84,10 @@ export default function HomeScreen() {
     const subscription = AppState.addEventListener('change', setAppState);
     return () => subscription.remove();
   }, []);
-  const active = focused && appState !== 'background' && appState !== 'inactive';
+  const active = focused && appState === 'active' && Boolean(user?.user_id) && user?.onboarding_completed === true;
+  const expensive = network.details?.isConnectionExpensive === true;
+  const activeRef = useRef(active);
+  useLayoutEffect(() => { activeRef.current = active; }, [active]);
   const feedQueryKey = useMemo(() => getFeedQueryKey(user?.user_id), [user?.user_id]);
   const listRef = useRef<FlatList<{ feedId: string; repository: RepositoryData }> | null>(null);
   const committedViewerKey = useRef(feedQueryKey);
@@ -95,8 +97,21 @@ export default function HomeScreen() {
   const committedItems = useRef<FeedItem[]>([]);
   const pendingSkip = useRef<string | null>(null);
   const controller = homeFeedController(queryClient, user?.user_id ?? '');
-  const pagination = useMemo(() => ({controller, reset: () => controller.reset()}), [controller]);
-  useEffect(() => subscribeToHomeFeedInvalidations(queryClient, feedQueryKey, () => pagination.controller.markStale()), [queryClient, feedQueryKey, pagination]);
+  const refreshRequest = useRef<AbortController | null>(null);
+  const [refreshState, setRefreshState] = useState<{
+    key: typeof feedQueryKey;
+    generation: number;
+    controller: ReturnType<typeof homeFeedController>;
+    message?: string;
+    ready?: FeedPage;
+    refreshing?: boolean;
+  }>();
+  const refresh = refreshState?.key === feedQueryKey && refreshState.generation === viewerGeneration && refreshState.controller === controller
+    ? refreshState : undefined;
+  const awaitingPage = Boolean(refresh?.refreshing || refresh?.ready);
+  const lastPrefetch = useRef<string | null>(null);
+  const progress = useRef({ id: '', at: 0, fast: false, revision: 0 });
+  useEffect(() => subscribeToHomeFeedInvalidations(queryClient, feedQueryKey, () => controller.markStale()), [queryClient, feedQueryKey, controller]);
   const activityOutbox = user?.user_id
     ? getActivityOutbox(user.user_id)
     : null;
@@ -135,7 +150,7 @@ export default function HomeScreen() {
   } = useInfiniteQuery({
     ...homeFeedQueryOptions(queryClient, user?.user_id ?? ''),
     structuralSharing: (previous, next) => shareHomeFeedHistory(previous, next, retentionPins.current),
-    enabled: Boolean(user?.user_id),
+    enabled: active && !offline,
   });
 
   const feedProjection = useMemo(() => ({
@@ -155,6 +170,8 @@ export default function HomeScreen() {
       scrollOffset.current = 0;
       committedItems.current = [];
       pendingSkip.current = null;
+      lastPrefetch.current = null;
+      progress.current = { id: '', at: 0, fast: false, revision: 0 };
       listRef.current?.scrollToOffset({ offset: 0, animated: false });
     }
     const bounded = data ? retainHomeFeedHistory(data, retentionPins.current) : undefined;
@@ -162,7 +179,7 @@ export default function HomeScreen() {
       queryClient.setQueryData(feedQueryKey, bounded);
       return;
     }
-    pagination.controller.commitPages(data?.pages ?? []);
+    controller.commitPages(data?.pages ?? []);
     const offset = retainedFeedScrollOffset(committedItems.current, feedItems,
       scrollOffset.current, pageHeight, retentionPins.current);
     committedItems.current = feedItems;
@@ -171,7 +188,7 @@ export default function HomeScreen() {
       listRef.current?.scrollToOffset({ offset, animated: false });
     }
     retentionPins.current = feedViewportIds(feedItems, scrollOffset.current, pageHeight);
-  }, [data, feedItems, listKey, pageHeight, feedQueryKey, pagination, queryClient]);
+  }, [data, feedItems, listKey, pageHeight, feedQueryKey, controller, queryClient]);
 
   useLayoutEffect(() => {
     const source = pendingSkip.current;
@@ -184,10 +201,10 @@ export default function HomeScreen() {
       listRef.current?.scrollToOffset({ offset: (index + 1) * pageHeight, animated: true });
     } else if (!hasNextPage) {
       pendingSkip.current = null;
-    } else if (!offline && !isFetchingNextPage && !isFetchNextPageError) {
+    } else if (!offline && !awaitingPage && !isFetching && !isFetchNextPageError) {
       void fetchNextPage({ cancelRefetch: false });
     }
-  }, [active, feedItems, fetchNextPage, hasNextPage, isFetchNextPageError, isFetchingNextPage, offline, pageHeight]);
+  }, [active, awaitingPage, feedItems, fetchNextPage, hasNextPage, isFetchNextPageError, isFetching, offline, pageHeight]);
 
   const handleQueueActivity = useCallback((repository: RepositoryData, event: ActivityInput, flushNow?: boolean) => {
     if (!authSessionLifecycle.isCurrent(viewerGeneration)) return;
@@ -236,7 +253,7 @@ export default function HomeScreen() {
     saved: boolean,
     saveStateChanged: boolean,
   ) => {
-    if (saveStateChanged) pagination.controller.markStale();
+    if (saveStateChanged) controller.markStale();
     queryClient.setQueryData<InfiniteData<FeedPage, string | null>>(
       feedQueryKey,
       (cachedFeed) => patchFeedSaved(cachedFeed, {
@@ -245,7 +262,7 @@ export default function HomeScreen() {
         position: repository.feedPosition,
       }, saved),
     );
-  }, [feedQueryKey, queryClient, pagination]);
+  }, [feedQueryKey, queryClient, controller]);
 
   const openOwnerProfile = useCallback((repository: RepositoryData) => {
     const normalizedOwner = repository.owner.trim().toLocaleLowerCase();
@@ -297,7 +314,7 @@ export default function HomeScreen() {
         current => settleProfileLikeOverrides(current, acknowledgedActivities),
       );
       void queryClient.invalidateQueries(profileRepositoryInvalidationFilters(user?.user_id, 'likes'));
-      pagination.controller.markStale(feedVersion);
+      controller.markStale(feedVersion);
       void checkOnboardingStatus().catch(() => undefined);
     });
     const stopLifecycle = startActivityOutboxLifecycle({
@@ -318,7 +335,7 @@ export default function HomeScreen() {
     activityOutbox,
     checkOnboardingStatus,
     flushActivityBatch,
-    pagination,
+    controller,
     queryClient,
     settleLikesGivenCountAdjustments,
     user?.user_id,
@@ -328,11 +345,17 @@ export default function HomeScreen() {
   const visiblePages = useRef(data?.pages);
   useLayoutEffect(() => { visiblePages.current = data?.pages; }, [data?.pages]);
   const [viewableItems, setViewableItems] = useState<string[]>([]);
-  useBrowsePrefetch(user?.user_id, Boolean(data?.pages[0]?.items.length && viewableItems.length));
   const onViewableItemsChanged = useCallback(({ viewableItems }: any) => {
     visibleIds.current = viewableItems.filter((v: any) => v.isViewable !== false).map((v: any) => v.item.feedId);
     if (pendingSkip.current && !visibleIds.current.includes(pendingSkip.current)) pendingSkip.current = null;
+    const id = visibleIds.current.at(-1);
+    if (id && id !== progress.current.id) {
+      const at = Date.now();
+      const previous = progress.current;
+      progress.current = { id, at, fast: previous.at > 0 && at - previous.at < 800, revision: previous.revision + 1 };
+    }
     setViewableItems(visibleIds.current);
+    if (!activeRef.current) return;
     for (const page of visiblePages.current ?? []) {
       if (viewableItems.some((visible: any) => visible.isViewable !== false
         && page.items.some(item => item.repo_id === visible.item.repository.id))) {
@@ -354,80 +377,116 @@ export default function HomeScreen() {
     );
   }, [responsiveWidth, setViewport]);
 
-  const [refreshState,setRefreshState]=useState({key:feedQueryKey,error:null as string|null,refreshing:false});
-  const sessionError=refreshState.key===feedQueryKey?refreshState.error:null;
-  const resettingSession=refreshState.key===feedQueryKey&&refreshState.refreshing;
-  const setSessionError=(error:string|null)=>setRefreshState(current=>({key:feedQueryKey,error,
-    refreshing:current.key===feedQueryKey&&current.refreshing}));
-  const setResettingSession=(refreshing:boolean)=>setRefreshState(current=>({key:feedQueryKey,refreshing,
-    error:current.key===feedQueryKey?current.error:null}));
-  const resettingSessionRef=useRef(false);
-  const refreshRequest = useRef<AbortController | null>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     return () => {
       refreshRequest.current?.abort();
       refreshRequest.current = null;
-      resettingSessionRef.current = false;
     };
-  }, [feedQueryKey]);
+  }, [feedQueryKey, viewerGeneration, controller]);
+
+  const showPage = (page: FeedPage) => {
+    if (!authSessionLifecycle.isCurrent(viewerGeneration) || committedViewerKey.current !== feedQueryKey) return;
+    pendingSkip.current = null;
+    lastPrefetch.current = null;
+    visibleIds.current = [];
+    setViewableItems([]);
+    retentionPins.current = [];
+    scrollOffset.current = 0;
+    committedItems.current = [];
+    queryClient.setQueryData<InfiniteData<FeedPage>>(feedQueryKey, { pages: [page], pageParams: [null] });
+    listRef.current?.scrollToOffset({ offset: 0, animated: false });
+    setRefreshState(undefined);
+  };
+
   const refreshFeed = async () => {
-    if (resettingSessionRef.current) return;
+    if (refreshRequest.current || !active || !authSessionLifecycle.isCurrent(viewerGeneration)) return;
+    if (refresh?.ready) return showPage(refresh.ready);
+    const scope = { key: feedQueryKey, generation: viewerGeneration, controller };
+    if (offline) {
+      setRefreshState({ ...scope, message: 'Offline · Try again later' });
+      return;
+    }
     const request = new AbortController();
-    const generation = authSessionLifecycle.currentGeneration();
+    const revision = progress.current.revision;
     const assertCurrent = () => {
       throwIfAborted(request.signal);
-      authSessionLifecycle.assertCurrent(generation);
+      authSessionLifecycle.assertCurrent(viewerGeneration);
     };
     refreshRequest.current = request;
-    resettingSessionRef.current = true;
-    setResettingSession(true);setSessionError(null);
+    setRefreshState({ ...scope, refreshing: true });
     try {
       await queryClient.cancelQueries({queryKey:feedQueryKey,exact:true});
       assertCurrent();
       const token = await SecureStore.getItemAsync('access_token');
       assertCurrent();
       if (!token) throw new Error('Your session has expired.');
-      const preserveSession = await feedSessions(token).reset(pagination.controller.getSessionId());
+      lastPrefetch.current = progress.current.id;
+      const preserveSession = await feedSessions(token).reset(controller.getSessionId());
       assertCurrent();
-      pagination.controller.reset({preserveSession});
-      // Keep the old presentation until a replacement page actually succeeds.
-      // Loading directly also avoids refetching every previously loaded page.
-      const page = await pagination.controller.load(null,request.signal);
+      controller.reset({preserveSession});
+      // A refresh is a single replacement, never a refetch of all old pages.
+      const page = await controller.load(null, request.signal);
       assertCurrent();
-      visibleIds.current = [];setViewableItems([]);
-      retentionPins.current = [];scrollOffset.current = 0;committedItems.current = [];
-      queryClient.setQueryData<InfiniteData<FeedPage>>(feedQueryKey,{pages:[page],pageParams:[null]});
-      listRef.current?.scrollToOffset({offset:0,animated:false});
+      if (!page.items.length) {
+        controller.markStale();
+        setRefreshState({ ...scope, message: 'No new projects yet' });
+      } else if (!activeRef.current || revision !== progress.current.revision) {
+        setRefreshState({ ...scope, ready: page });
+      } else {
+        showPage(page);
+      }
     } catch {
-      if (!request.signal.aborted && authSessionLifecycle.isCurrent(generation)) {
-        pagination.controller.markStale();
-        setSessionError('Could not refresh. Your loaded repositories are still available. Try again.');
+      if (!request.signal.aborted && authSessionLifecycle.isCurrent(viewerGeneration)) {
+        controller.markStale();
+        setRefreshState({ ...scope, message: 'Could not refresh · Try again' });
       }
     } finally {
-      if (refreshRequest.current === request) {
-        refreshRequest.current = null;resettingSessionRef.current = false;setResettingSession(false);
-      }
+      if (refreshRequest.current === request) refreshRequest.current = null;
     }
   };
   const loadMore = useCallback(() => {
-    if (!resettingSessionRef.current && !sessionError && active && !offline && hasNextPage && !isFetching) void fetchNextPage({ cancelRefetch: false });
-  }, [active, offline, fetchNextPage, hasNextPage, isFetching, sessionError]);
+    if (!refreshRequest.current && !awaitingPage && active && !offline && hasNextPage && !isFetching) {
+      void fetchNextPage({ cancelRefetch: false });
+    }
+  }, [active, awaitingPage, offline, fetchNextPage, hasNextPage, isFetching]);
   useEffect(() => {
-    const lastVisible = feedItems.reduce((last, item, index) => viewableItems.includes(item.feedId) ? index : last, -1);
-    if (lastVisible >= 0 && shouldPrefetchFeedPage({remaining:feedItems.length-lastVisible-1,
-      hasNextPage:Boolean(hasNextPage),fetching:isFetching,failed:isFetchNextPageError,active,online:!offline})) loadMore();
-  }, [active, offline, feedItems, hasNextPage, isFetching, isFetchNextPageError, loadMore, viewableItems]);
+    const lastVisible = feedItems.findLastIndex(item => viewableItems.includes(item.feedId));
+    if (lastVisible < 0 || awaitingPage) return;
+    const id = feedItems[lastVisible].feedId;
+    // A short response must not start another page while the reader stands still.
+    if (lastPrefetch.current === id) return;
+    const remaining = feedItems.length - lastVisible - 1;
+    if (lastVisible === 0 && remaining > 0) return;
+    if (shouldPrefetchFeedPage({
+      remaining, hasNextPage: Boolean(hasNextPage), fetching: isFetching, failed: isFetchNextPageError,
+      active, online: !offline, expensive, fast: progress.current.fast,
+    })) {
+      lastPrefetch.current = id;
+      loadMore();
+    }
+  }, [active, awaitingPage, expensive, offline, feedItems, hasNextPage, isFetching, isFetchNextPageError, loadMore, viewableItems]);
   const boundary = (
     <View style={styles.boundary} accessibilityLiveRegion="polite">
-      {isFetchNextPageError ? <Pressable accessibilityRole="button" onPress={loadMore} style={styles.boundaryButton}>
-          <Text style={styles.retryText}>Couldn&apos;t load more · Retry</Text>
+      {refresh?.ready ? <Pressable accessibilityRole="button" onPress={refreshFeed} style={styles.boundaryButton}>
+          <Text style={styles.retryText}>Show new projects</Text>
+        </Pressable>
+        : offline ? <Text style={styles.messageBody}>Offline · Reconnect to load more</Text>
+        : isFetchNextPageError || (hasNextPage && !isFetching && !awaitingPage) ? <Pressable accessibilityRole="button" onPress={loadMore} style={styles.boundaryButton}>
+          <Text style={styles.retryText}>{isFetchNextPageError ? 'Couldn’t load more · Retry' : 'Load more projects'}</Text>
         </Pressable>
           : hasNextPage ? <ActivityIndicator color={REFERENCE_THEME.accent} accessibilityLabel="Loading more repositories" />
             : <Text style={styles.messageBody}>You&apos;ve reached the end · Refresh for more</Text>}
     </View>
   );
 
-  if (isLoading && feedItems.length === 0) {
+  if (offline && feedItems.length === 0) {
+    return <View style={[styles.outer, styles.centered, styles.message]} onLayout={handleLayout}>
+      <Text accessibilityRole="alert" style={styles.messageTitle}>You’re offline</Text>
+      <Text style={styles.messageBody}>Home will load when you reconnect.</Text>
+    </View>;
+  }
+
+  if ((isLoading || !active) && feedItems.length === 0) {
     return (
       <View style={[styles.outer, styles.centered]} onLayout={handleLayout}>
         <ActivityIndicator size="large" color={REFERENCE_THEME.accent} />
@@ -487,14 +546,14 @@ export default function HomeScreen() {
                 rememberRepositoryPreview(queryClient, user?.user_id, item.repository);
                 router.push(repositoryHref(item.repository.id,navigationToken));
               }}
-              isViewable={viewableItems.includes(item.feedId)}
+              isViewable={active && viewableItems.includes(item.feedId)}
             />
           )}
           style={[styles.feedList, { height: pageHeight }, WEB_FEED_LIST_STYLE]}
           contentContainerStyle={styles.feedListContent}
           showsVerticalScrollIndicator={false}
           onRefresh={refreshFeed}
-          refreshing={resettingSession || (isRefetching && !isFetchingNextPage)}
+          refreshing={Boolean(refresh?.refreshing) || (isRefetching && !isFetchingNextPage)}
           snapToInterval={pageHeight}
           snapToAlignment="start"
           decelerationRate="fast"
@@ -506,12 +565,9 @@ export default function HomeScreen() {
             offset: pageHeight * index,
             index,
           })}
-          onEndReached={() => {
-            if (!isFetchNextPageError) loadMore();
-          }}
-          onEndReachedThreshold={6}
-          initialNumToRender={4}
-          maxToRenderPerBatch={4}
+          initialNumToRender={2}
+          maxToRenderPerBatch={2}
+          windowSize={5}
           removeClippedSubviews={false}
           onScroll={event => {
             scrollOffset.current = Math.max(0, event.nativeEvent.contentOffset.y);
@@ -521,7 +577,7 @@ export default function HomeScreen() {
           onViewableItemsChanged={onViewableItemsChanged}
           viewabilityConfig={VIEWABILITY_CONFIG}
         />
-        <FeedHeader pageWidth={pageWidth} discovery={data?.pages[0]?.mode === 'discovery'} onRefresh={refreshFeed} refreshing={resettingSession || (isFetching && !isFetchingNextPage)} statusMessage={sessionError} />
+        <FeedHeader pageWidth={pageWidth} discovery={data?.pages[0]?.mode === 'discovery'} onRefresh={refreshFeed} refreshing={Boolean(refresh?.refreshing) || (isFetching && !isFetchingNextPage)} statusMessage={refresh?.message ?? null} onShowNew={refresh?.ready ? refreshFeed : undefined} />
 
       </View>
     </View>

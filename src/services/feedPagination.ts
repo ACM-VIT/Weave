@@ -182,10 +182,12 @@ export class FeedPaginationController {
   }
 }
 
-/** Prefetch a single page while six unseen cards still provide reading time. */
+/** Keep a small reading buffer. An expensive connection takes precedence over speed. */
 export function shouldPrefetchFeedPage(input: {
   remaining: number; hasNextPage: boolean; fetching: boolean; failed: boolean; active: boolean; online: boolean;
+  fast?: boolean; expensive?: boolean;
 }) {
-  return input.remaining >= 0 && input.remaining <= 6 && input.hasNextPage
+  const lead = input.expensive ? 1 : input.fast ? 3 : 2;
+  return input.remaining >= 0 && input.remaining <= lead && input.hasNextPage
     && !input.fetching && !input.failed && input.active && input.online;
 }

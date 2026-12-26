@@ -6,10 +6,11 @@ const TABS: TabName[] = ['Latest', 'Trending'];
 
 interface TabBarProps {
   activeTab: TabName;
+  onTabIntent?: (tab: TabName) => void;
   onTabChange: (tab: TabName) => void;
 }
 
-export default function TabBar({ activeTab, onTabChange }: TabBarProps): React.JSX.Element {
+export default function TabBar({ activeTab, onTabChange, onTabIntent }: TabBarProps): React.JSX.Element {
   return (
     <View style={{ paddingTop: 12, paddingHorizontal: 20 }}>
       <View
@@ -26,10 +27,13 @@ export default function TabBar({ activeTab, onTabChange }: TabBarProps): React.J
           return (
             <Pressable
               key={tab}
+              accessibilityRole="tab"
+              accessibilityState={{ selected: isActive }}
+              onPressIn={() => { if (!isActive) onTabIntent?.(tab); }}
               onPress={() => onTabChange(tab)}
               style={{
                 flex: 1,
-                height: 30,
+                minHeight: 48,
                 borderRadius: 7,
                 alignItems: 'center',
                 justifyContent: 'center',

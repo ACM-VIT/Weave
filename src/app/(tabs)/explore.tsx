@@ -8,7 +8,7 @@ import { randomUUID } from 'expo-crypto';
 import { useNetInfo } from '@react-native-community/netinfo';
 import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { exploreBrowseQueryOptions, mergeExplorePages } from '@/api/explore';
+import { exploreBrowseQueryOptions, mergeExplorePages, prepareBrowseTab } from '@/api/explore';
 import { fetchSearch } from '@/api/search';
 import { MIN_SEARCH_LENGTH, searchQueryOptions, isSearchExpired, SearchSessions, SearchRequestTiming } from '@/api/search-query';
 import SearchBar from '@/components/explore/SearchBar';
@@ -142,7 +142,12 @@ export default function ExploreScreen() {
       <Text accessibilityRole="header" style={{ color: '#FFFFFF', paddingHorizontal: 20, fontSize: 30, fontWeight: '700' }}>Explore</Text>
       <SearchBar value={searchQuery} onChangeText={setSearchQuery} onCompositionChange={setComposing} />
       {searching ? <SearchFilterTabs value={group} onChange={setGroup} /> : null}
-      {!searching ? <TabBar activeTab={activeTab} onTabChange={setActiveTab} /> : null}
+      {!searching ? <TabBar activeTab={activeTab} onTabChange={setActiveTab}
+        onTabIntent={(tab) => {
+          if (user?.user_id && !offline && !network.details?.isConnectionExpensive) {
+            void prepareBrowseTab(queryClient, user.user_id, tab, period);
+          }
+        }} /> : null}
       {!searching && activeTab === 'Trending' && periods.length > 1 ? <ScrollView horizontal contentContainerStyle={{ paddingHorizontal: 20, gap: 8, paddingTop: 12 }}>
         {periods.map(value => <Pressable key={value} accessibilityRole="tab" accessibilityState={{ selected: value === selectedPeriod }} onPress={() => setPeriod(value)}
           style={{ minHeight: 44, paddingHorizontal: 16, justifyContent: 'center', borderRadius: 22, backgroundColor: value === selectedPeriod ? '#FFFFFF' : '#272729' }}>

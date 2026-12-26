@@ -7,7 +7,7 @@ import { RefreshCw } from 'lucide-react-native';
 import { REFERENCE_THEME } from '@/constants/theme';
 import WeaveSymbol from '@/assets/images/logo/weave-symbol.svg';
 
-export function FeedHeader({ pageWidth, discovery = false, onRefresh, refreshing = false,statusMessage }: { pageWidth: number; discovery?: boolean; onRefresh?: () => void; refreshing?: boolean;statusMessage?:string|null }) {
+export function FeedHeader({ pageWidth, discovery = false, onRefresh, refreshing = false, statusMessage, onShowNew }: { pageWidth: number; discovery?: boolean; onRefresh?: () => void; refreshing?: boolean;statusMessage?:string|null; onShowNew?: () => void }) {
   const insets = useSafeAreaInsets();
   const compact = pageWidth < 360;
   const outerGutter = pageWidth < 330 ? 10 : 14;
@@ -53,9 +53,11 @@ export function FeedHeader({ pageWidth, discovery = false, onRefresh, refreshing
             Wea<Text style={styles.brandAccent}>v</Text>e
           </Text>
         </View>
-        {statusMessage?<Text accessibilityLiveRegion="polite" style={styles.sourceLabel}>{statusMessage}</Text>:discovery ? <Text accessibilityLabel="Recently updated repositories. Not personalized recommendations."
+        {onShowNew ? <Pressable accessibilityRole="button" onPress={onShowNew} style={styles.ready}>
+          <Text accessibilityLiveRegion="polite" style={styles.readyText}>↑ New projects</Text>
+        </Pressable> : statusMessage?<Text accessibilityLiveRegion="polite" style={styles.sourceLabel}>{statusMessage}</Text>:discovery ? <Text accessibilityLabel="Recently updated repositories. Not personalized recommendations."
           style={styles.sourceLabel}>Recently updated{'\n'}Not personalized</Text> : null}
-        {onRefresh && <Pressable accessibilityRole="button" accessibilityLabel="Refresh recommendations"
+        {onRefresh && !onShowNew && <Pressable accessibilityRole="button" accessibilityLabel="Refresh recommendations"
           disabled={refreshing} onPress={onRefresh} style={styles.refresh}>
           {refreshing ? <ActivityIndicator color={REFERENCE_THEME.accent} /> : <RefreshCw size={22} color={REFERENCE_THEME.text} />}
         </Pressable>}
@@ -86,7 +88,9 @@ const styles = StyleSheet.create({
     position: 'absolute',
     top: 0,
   },
-  refresh: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
+  ready: { flexShrink: 1, paddingHorizontal: 14, minHeight: 48, backgroundColor: REFERENCE_THEME.accent, borderRadius: 24, justifyContent: 'center' },
+  readyText: { color: REFERENCE_THEME.background, fontFamily: 'NataSans-SemiBold', textAlign: 'center' },
+  refresh: { minWidth: 48, minHeight: 48, alignItems: 'center', justifyContent: 'center' },
   brandRow: {
     flexDirection: 'row',
     alignItems: 'center',

@@ -1,3 +1,4 @@
+import type { QueryClient } from '@tanstack/react-query';
 import type { TabName } from '../types';
 import { getStorageItem } from '../utils/storage';
 import type { RepositoryApiPayload } from './repositories';
@@ -40,4 +41,12 @@ export function exploreBrowseQueryOptions(viewer: string | undefined, tab: TabNa
     getNextPageParam: (page: ExploreRepoPage) => page.nextOffset,
     staleTime: 60_000,
   };
+}
+
+/** Start the selected tab on touch-down without replaying a cached page history. */
+export async function prepareBrowseTab(client: QueryClient, viewer: string, tab: TabName, period?: string) {
+  const options = exploreBrowseQueryOptions(viewer, tab, period);
+  // ensureInfiniteQueryData returns even a stale history without refetching
+  // its pages. The mounted tab owns retries and user-visible errors.
+  await client.ensureInfiniteQueryData({ ...options, retry: false }).catch(() => undefined);
 }

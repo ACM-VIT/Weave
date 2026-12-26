@@ -2,7 +2,7 @@ import { homeFeedQueryOptions } from '@/services/homeFeedQuery';
 import { KeyboardProvider } from 'react-native-keyboard-controller';
 import '@/global.css';
 import { useEffect, useRef, useState } from 'react';
-import { Pressable, Text, View } from 'react-native';
+import { AppState, Pressable, Text, View } from 'react-native';
 import { type Href, usePathname, useRouter, useSegments, useGlobalSearchParams } from 'expo-router';
 import Head from 'expo-router/head';
 import { useFonts } from 'expo-font';
@@ -88,10 +88,12 @@ function RootLayoutNav({ fontsReady }: { fontsReady: boolean }) {
   }, [user, isReady, pathname, segments, router, inAuthGroup, inPublicRoute, unlinkCallback, emailConfirmationCallback]);
 
   useEffect(() => {
-    if (isLoading || startupError || !user?.user_id || user.onboarding_completed !== true || unlinkCallback) return;
-    // The mounted Home screen joins this exact query and pagination controller.
+    // A successful request excludes these projects for a week, even without an
+    // impression. Only overlap font loading for a confirmed Home landing.
+    if (fontsReady || pathname !== '/home' || AppState.currentState !== 'active'
+      || isLoading || startupError || !user?.user_id || user.onboarding_completed !== true) return;
     void queryClient.prefetchInfiniteQuery(homeFeedQueryOptions(queryClient, user.user_id));
-  }, [isLoading, startupError, queryClient, user?.user_id, user?.onboarding_completed, unlinkCallback]);
+  }, [fontsReady, pathname, isLoading, startupError, queryClient, user?.user_id, user?.onboarding_completed]);
 
   useEffect(() => {
     if (!splashHidden.current && fontsReady && (startupComplete || startupError || publicRouteReady)) {

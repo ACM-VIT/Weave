@@ -51,18 +51,17 @@ async function fixture(t:test.TestContext){
  function Card(props:any){useEffect(()=>{mounts++;},[]);return React.createElement('Card',props);}
  const filename=resolve('src/app/(tabs)/home.tsx'),nativeRequire=createRequire(filename);
  const mocks:Record<string,unknown>={
-  'react-native':{FlatList,View:'View',Text:'Text',Pressable:'Pressable',ActivityIndicator:'ActivityIndicator',AppState:{addEventListener:()=>({remove(){}})},Platform:{OS:'web'},StyleSheet:{create:(styles:unknown)=>styles},useWindowDimensions:()=>({width:400,height:800})},
+  'react-native':{FlatList,View:'View',Text:'Text',Pressable:'Pressable',ActivityIndicator:'ActivityIndicator',AppState:{currentState:'active',addEventListener:()=>({remove(){}})},Platform:{OS:'web'},StyleSheet:{create:(styles:unknown)=>styles},useWindowDimensions:()=>({width:400,height:800})},
   '@/components/responsive-layout':{getResponsiveContentWidth:()=>400},'@/components/home/RepositoryFeedItem':{RepositoryFeedItem:Card},'@/components/home/FeedHeader':{FeedHeader:(props:any)=>React.createElement('FeedHeader',props)},
   '@/constants/theme':{REFERENCE_THEME:{}},'expo-router':{router:{push(){}},useFocusEffect:(callback:any)=>useEffect(callback,[])},
   '../../utils/storage':{getItemAsync:async()=>{await tokenWait;return owner;}},
   '@/api/feed-sessions':{feedSessions:()=>({prepare:async(id:string)=>id,reset:async(id:string)=>{resetSession=id;return true;}})},
   '@/api/home-feed':{fetchHomeFeed:(...args:any[])=>loadPage(...args)},'@/api/session-lifecycle':{authSessionLifecycle:lifecycle},
-  '@/store/AuthContext':{useAuth:()=>({...auth,user:{user_id:owner}})},
+  '@/store/AuthContext':{useAuth:()=>({...auth,user:{user_id:owner,onboarding_completed:true}})},
   '@/services/activityOutboxClient':{getActivityOutbox:(id:string)=>outboxes.get(id)??null},
   '@react-native-community/netinfo':{useNetInfo:()=>({isConnected:true,isInternetReachable:true}),addEventListener:(listener:typeof connectivity)=>{connectivity=listener;return ()=>{};}},
  };
  const {loadSource}=await import('./support/startup-harness');
- mocks['@/hooks/use-browse-prefetch']={useBrowsePrefetch(){}};
  mocks['@/services/homeFeedQuery']=loadSource('src/services/homeFeedQuery.ts',{
   '../utils/storage':{getStorageItem:async()=>owner},'../api/access-token-owner':{accessTokenOwner:()=>owner},
   '../api/session-lifecycle':{authSessionLifecycle:lifecycle,SessionChangedError},
@@ -86,6 +85,7 @@ async function fixture(t:test.TestContext){
     await act(async()=>{await tick();});
   },
   refresh:()=>root.root.findByType('FeedHeader' as any).props.onRefresh(),
+  get readyPage(){return root.root.findByType('FeedHeader' as any).props.onShowNew;},
   get refreshMessage(){return root.root.findByType('FeedHeader' as any).props.statusMessage;},
   get mounts(){return mounts;},get prepared(){return prepared;},
   set quota(value:boolean){quota=value;},set offline(value:boolean){offline=value;},set failRemoval(value:boolean){failRemoval=value;},advance(){clock+=2000;},
@@ -218,4 +218,31 @@ test('mounted Home refresh and pagination share the current controller after a G
  await act(async()=>{await app.refresh();});
  assert.equal(app.resetSession,currentSession,'refresh must reset the session used by the replacement query');
  assert.equal(sessions.at(-1),currentSession,'refresh and query pagination must retain the same session');
+});
+
+test('a refresh never moves a reader who continued scrolling, repeats a serve, or blanks good cards on empty', async t => {
+  const app = await fixture(t);
+  await app.appendRepo();
+  await app.show(0);
+  let finish!: (page: unknown) => void;
+  let requests = 0;
+  app.setPageLoader(() => { requests++; return new Promise(resolve => { finish = resolve; }); });
+  const original = app.client.getQueryData(['feed',ownerA]);
+  let refreshing!: Promise<void>;
+  await act(async () => { refreshing = app.refresh(); await app.refresh(); await tick(); });
+  await app.show(1);
+  const replacement = {items:[{repo_id:repo,full_name:'fixture/new',serve_id:serve,position:0}],nextCursor:null,feedVersion:'2',sessionId:session,mode:'personalized'};
+  await act(async () => { finish(replacement); await refreshing; });
+  assert.strictEqual(app.client.getQueryData(['feed',ownerA]), original);
+  assert.deepEqual(app.scrolls, []);
+  assert.equal(requests, 1);
+  await act(async () => { app.readyPage(); await tick(); });
+  assert.equal(requests, 1, 'the ready action uses the already served page');
+  const current = app.client.getQueryData<any>(['feed',ownerA]);
+  assert.equal(current.pages[0].feedVersion, '2');
+  assert.deepEqual(app.scrolls, [{offset:0,animated:false}]);
+  app.setPageLoader(async () => ({...replacement,items:[]}));
+  await act(async () => { await app.refresh(); });
+  assert.strictEqual(app.client.getQueryData(['feed',ownerA]), current);
+  assert.match(app.refreshMessage, /No new/);
 });

@@ -478,11 +478,13 @@ test('failed acknowledgement persistence retries changed state without reissuing
 });
 }
 
-test('page prefetch starts with six remaining cards and stops for background, offline, failure or outstanding work', async () => {
+test('page prefetch adapts to reading speed and network cost, and stops for background, offline, failure or outstanding work', async () => {
   const {shouldPrefetchFeedPage}=await import('../src/services/feedPagination');
-  const ready={remaining:6,hasNextPage:true,fetching:false,failed:false,active:true,online:true};
+  const ready={remaining:2,hasNextPage:true,fetching:false,failed:false,active:true,online:true};
   assert.equal(shouldPrefetchFeedPage(ready),true);
-  for(const changed of [{remaining:7},{remaining:-1},{hasNextPage:false},{fetching:true},{failed:true},{active:false},{online:false}]) {
+  assert.equal(shouldPrefetchFeedPage({...ready,remaining:3,fast:true}),true);
+  assert.equal(shouldPrefetchFeedPage({...ready,remaining:1,expensive:true}),true);
+  for(const changed of [{remaining:3},{remaining:4,fast:true},{expensive:true,fast:true},{remaining:-1},{hasNextPage:false},{fetching:true},{failed:true},{active:false},{online:false}]) {
     assert.equal(shouldPrefetchFeedPage({...ready,...changed}),false);
   }
 });
