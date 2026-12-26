@@ -64,6 +64,7 @@ export function RepositoryFeedItem({
   onSavedChange?: (saved: boolean, saveStateChanged: boolean) => void;
   onQueueActivity?: (event:ActivityInput,flushNow?:boolean)=>void;
 }) {
+  const [optionsOpen, setOptionsOpen] = useState(false);
   const [isSaveVisible, setIsSaveVisible] = useState(false);
   const [saveMutations, setSaveMutations] = useState<SavePopupMutationState>({ save: false, create: false, error: null });
   const [isShareVisible, setIsShareVisible] = useState(false);
@@ -109,7 +110,8 @@ export function RepositoryFeedItem({
   }),[ownerId,repoId,serveId,feedPosition,feedSessionId,generation]);
   const overlaysOpen = isSaveVisible || isShareVisible || isReadmeVisible || isOriginalReadmeVisible || isCommentsVisible;
   const prepareLists = usePrepareRepositoryLists(repoId, ownerId, isViewable && isAppActive);
-  const measurementActive = isViewable && isAppActive && !overlaysOpen;
+  const hidden = repository.viewerReaction === 'dislike';
+  const measurementActive = isViewable && isAppActive && !overlaysOpen && !optionsOpen && !hidden;
   const attributionState=useRef(new WeakMap<object,{original:OriginalFeedImpression|null;deliver:typeof onQueueActivity}>());
   // A row keeps its clock across optimistic callbacks; an old cleanup retains
   // its own owner/row lease and callback rather than reading a replacement row.
@@ -219,7 +221,7 @@ export function RepositoryFeedItem({
   }, [onSavedChange, repository.id, serverSaved]);
 
   const saveSwipeGesture = React.useMemo(() => Gesture.Pan()
-    .enabled(!overlaysOpen)
+    .enabled(!overlaysOpen && !optionsOpen && !hidden)
     .activeOffsetX(SAVE_SWIPE_ACTIVATION_DISTANCE)
     .failOffsetX(-SAVE_SWIPE_LEFT_FAIL_DISTANCE)
     .failOffsetY([
@@ -232,7 +234,7 @@ export function RepositoryFeedItem({
       if (shouldOpenSavePicker(event.translationX, event.translationY)) {
         scheduleOnRN(openSaveFromSwipe);
       }
-    }), [overlaysOpen, openSaveFromSwipe]);
+    }), [overlaysOpen, optionsOpen, hidden, openSaveFromSwipe]);
 
   const boundaryHeight = boundary ? 56 : 0;
 
@@ -251,6 +253,7 @@ export function RepositoryFeedItem({
               isActive={isViewable}
               reactionsEnabled={isAppActive && !overlaysOpen}
               isSaved={isSaved}
+              onOptionsChange={setOptionsOpen}
               onCommentPress={() => setIsCommentsVisible(true)}
               onOwnerPress={onOwnerPress}
               onRepositoryPress={openRepository}

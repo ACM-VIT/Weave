@@ -17,6 +17,7 @@ import {
   type LayoutChangeEvent,
   type ViewStyle,
 } from 'react-native';
+import { useReducedMotion } from 'react-native-reanimated';
 import { getResponsiveContentWidth } from '@/components/responsive-layout';
 import type { RepositoryData } from '@/data/repositories';
 import { RepositoryFeedItem } from '@/components/home/RepositoryFeedItem';
@@ -66,6 +67,15 @@ const WEB_FEED_LIST_STYLE =
 const VIEWABILITY_CONFIG = { itemVisiblePercentThreshold: 50 } as const;
 const ACTIVITY_FLUSH_INTERVAL_MS = 8_000;
 
+type Dismissal = {
+  feedId: string;
+  repository: RepositoryData;
+  event: ActivityInput;
+  wasLiked: boolean;
+  generation: number;
+  controller: ReturnType<typeof homeFeedController>;
+};
+
 export default function HomeTab() {
   return <TabScreen><HomeScreen /></TabScreen>;
 }
@@ -100,8 +110,24 @@ function HomeScreen() {
   const retentionPins = useRef<string[]>([]);
   const scrollOffset = useRef(0);
   const committedItems = useRef<FeedItem[]>([]);
+  const reduceMotion = useReducedMotion();
   const pendingSkip = useRef<string | null>(null);
+  const [dismissal, setDismissal] = useState<Dismissal | null>(null);
+  const dismissalRef = useRef<Dismissal | null>(null);
   const controller = homeFeedController(queryClient, user?.user_id ?? '');
+  const undo = dismissal?.generation === viewerGeneration && dismissal.controller === controller
+    ? dismissal : null;
+  useLayoutEffect(() => () => { dismissalRef.current = null; }, [viewerGeneration, controller]);
+  useEffect(() => {
+    if (!undo || !active) return;
+    const timeout = setTimeout(() => {
+      if (dismissalRef.current === undo) {
+        dismissalRef.current = null;
+        setDismissal(null);
+      }
+    }, 8000);
+    return () => clearTimeout(timeout);
+  }, [undo, active]);
   const refreshRequest = useRef<AbortController | null>(null);
   const [refreshState, setRefreshState] = useState<{
     key: typeof feedQueryKey;
@@ -203,27 +229,40 @@ function HomeScreen() {
       pendingSkip.current = null;
     } else if (index + 1 < feedItems.length) {
       pendingSkip.current = null;
-      listRef.current?.scrollToOffset({ offset: (index + 1) * pageHeight, animated: true });
+      listRef.current?.scrollToOffset({ offset: (index + 1) * pageHeight, animated: !reduceMotion });
     } else if (!hasNextPage) {
       pendingSkip.current = null;
     } else if (!offline && !awaitingPage && !isFetching && !isFetchNextPageError) {
       void fetchNextPage({ cancelRefetch: false });
     }
-  }, [active, awaitingPage, feedItems, fetchNextPage, hasNextPage, isFetchNextPageError, isFetching, offline, pageHeight]);
+  }, [active, awaitingPage, feedItems, fetchNextPage, hasNextPage, isFetchNextPageError, isFetching, offline, pageHeight, reduceMotion]);
 
   const handleQueueActivity = useCallback((repository: RepositoryData, event: ActivityInput, flushNow?: boolean) => {
     if (!authSessionLifecycle.isCurrent(viewerGeneration)) return;
     const source = committedItems.current.find(item => item.repository.id === event.repo_id
       && (item.repository.serveId ?? null) === (event.serve_id ?? null)
       && (item.repository.feedPosition ?? null) === (event.position ?? null));
-    if (source && event.action === 'dislike' && visibleIds.current.includes(source.feedId)) {
-      pendingSkip.current = source.feedId;
-    } else if (event.action === 'undislike' && pendingSkip.current === source?.feedId) {
-      pendingSkip.current = null;
-    }
     const currentLikeOverrides = queryClient.getQueryData<ProfileLikeOverrides>(
       profileLikeOverridesQueryKey(user?.user_id),
     );
+    if (source && event.action === 'dislike' && visibleIds.current.includes(source.feedId)) {
+      pendingSkip.current = source.feedId;
+      const next = {
+        feedId: source.feedId, repository, event, controller, generation: viewerGeneration,
+        wasLiked: isRepositoryOptimisticallyLiked(currentLikeOverrides, repository),
+      };
+      dismissalRef.current = next;
+      setDismissal(next);
+    } else if (event.action === 'undislike' || event.action === 'like' || event.action === 'unlike') {
+      if (pendingSkip.current === source?.feedId) pendingSkip.current = null;
+      const previous = dismissalRef.current;
+      if (previous && previous.repository.id === event.repo_id) {
+        // A single like replaces a dislike in SQL and restores the previous count.
+        if (event.action === 'undislike' && previous.wasLiked) event = { ...event, action: 'like' };
+        dismissalRef.current = null;
+        setDismissal(null);
+      }
+    }
     const likeDelta = optimisticLikeDelta(
       isRepositoryOptimisticallyLiked(currentLikeOverrides, repository),
       event.action,
@@ -251,7 +290,16 @@ function HomeScreen() {
         await flushActivityBatch();
       }
     }).catch(() => undefined); // The owner-bound outbox publishes retained recovery state.
-  }, [activityOutbox, adjustLikesGivenCount, feedQueryKey, flushActivityBatch, queryClient, user?.user_id, viewerGeneration]);
+  }, [activityOutbox, adjustLikesGivenCount, controller, feedQueryKey, flushActivityBatch, queryClient, user?.user_id, viewerGeneration]);
+
+  const undoDismissal = () => {
+    if (!undo || dismissalRef.current !== undo || !authSessionLifecycle.isCurrent(undo.generation)) return;
+    // Preserve the original attribution, but let the outbox mint a fresh ID and occurrence time.
+    const { repo_id, serve_id, position, session_id, impression_event_id } = undo.event;
+    handleQueueActivity({ ...undo.repository, viewerReaction: 'dislike' }, {
+      action: 'undislike', repo_id, serve_id, position, session_id, impression_event_id,
+    }, true);
+  };
 
   const handleSavedChange = useCallback((
     repository: RepositoryData,
@@ -583,7 +631,18 @@ function HomeScreen() {
           viewabilityConfig={VIEWABILITY_CONFIG}
         />
         <FeedHeader pageWidth={pageWidth} discovery={data?.pages[0]?.mode === 'discovery'} onRefresh={refreshFeed} refreshing={Boolean(refresh?.refreshing) || (isFetching && !isFetchingNextPage)} statusMessage={refresh?.message ?? null} onShowNew={refresh?.ready ? refreshFeed : undefined} />
-
+        {active && undo && !viewableItems.includes(undo.feedId) && (
+          <View style={styles.notice}>
+            <Text accessibilityLiveRegion="polite" style={styles.noticeText} numberOfLines={2}>
+              Hidden · {undo.repository.fullName}
+            </Text>
+            <Pressable accessibilityRole="button" accessibilityLabel="Undo not interested"
+              accessibilityHint={`Restore ${undo.repository.fullName} without leaving this project`}
+              style={styles.undo} onPress={undoDismissal}>
+              <Text style={styles.undoText}>Undo</Text>
+            </Pressable>
+          </View>
+        )}
       </View>
     </View>
   );
@@ -617,6 +676,12 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     backgroundColor: REFERENCE_THEME.canvas,
   },
+  notice: { position: 'absolute', zIndex: 8, bottom: 16, left: 14, right: 68, paddingLeft: 16,
+    flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 56, borderRadius: 18,
+    backgroundColor: REFERENCE_THEME.surfaceElevated, borderColor: REFERENCE_THEME.border, borderWidth: 1 },
+  noticeText: { flex: 1, color: REFERENCE_THEME.text, fontFamily: 'NataSans-Medium', fontSize: 14 },
+  undo: { minHeight: 48, paddingHorizontal: 14, justifyContent: 'center' },
+  undoText: { color: REFERENCE_THEME.accentLight, fontFamily: 'NataSans-Bold', fontSize: 15 },
   centered: {
     justifyContent: 'center',
   },

@@ -20,11 +20,15 @@ import {
   MessageCircle,
   Forward as ShareIcon,
   Star,
-  Ban,
+  CircleMinus,
+  Ellipsis,
+  Undo2,
   Bookmark,
   Heart,
 } from 'lucide-react-native';
 
+import { ActionSheet } from '../action-sheet';
+import { RecommendationReason } from './RecommendationReason';
 import { REFERENCE_THEME } from '@/constants/theme';
 import { useAuth } from '@/store/AuthContext';
 import { getAvatarColor } from '@/utils/avatar-color';
@@ -155,17 +159,13 @@ function ActionButton({
         <Icon color={colour} fill={active && fillActive ? colour : 'none'} size={renderedIconSize} strokeWidth={1.9} />
       </View>
       <Text
-        numberOfLines={label === 'Not interested' ? 2 : undefined}
-        adjustsFontSizeToFit={label === 'Not interested'}
-        minimumFontScale={0.8}
         style={[
           styles.actionLabel,
           dense && styles.actionLabelDense,
-          label === 'Not interested' && { fontSize: dense ? 8.5 : 9.5, width: dense ? 40 : 46 },
           active && { color: activeColor },
         ]}
       >
-        {count ?? (label === 'Not interested' ? 'Not\ninterested' : label)}
+        {count ?? label}
       </Text>
     </Pressable>
   );
@@ -188,6 +188,7 @@ export function RepositoryScreen({
   onOwnerPress,
   onRepositoryPress,
   onQueueActivity,
+  onOptionsChange,
 }: {
   pageWidth: number;
   pageHeight: number;
@@ -205,20 +206,26 @@ export function RepositoryScreen({
   onOwnerPress?: () => void;
   onRepositoryPress?: () => void;
   onQueueActivity?: QueueActivity;
+  onOptionsChange?: (open: boolean) => void;
 }) {
   const insets = useSafeAreaInsets();
   const { user } = useAuth();
   const queryClient = useQueryClient();
   const compact = pageWidth < 360 || pageHeight < 720;
+  const [optionsOpen, changeOptions] = React.useState(false);
+  if (optionsOpen && isActive === false) changeOptions(false);
+  React.useLayoutEffect(() => { onOptionsChange?.(optionsOpen); }, [onOptionsChange, optionsOpen]);
+
   const serverReaction = repository.viewerReaction ?? null;
   const reactionStateKey = `${repository.serveId ?? 'repository'}:${repository.id}:${repository.feedPosition ?? 'unknown'}`;
   const [localReactionState, setLocalReactionState] = React.useState({
-    key: reactionStateKey,
-    reaction: serverReaction,
+    key: reactionStateKey, baseline: serverReaction, reaction: serverReaction,
   });
-  const reaction = localReactionState.key === reactionStateKey
-    ? localReactionState.reaction
-    : serverReaction;
+  // A Home-level Undo can arrive while this row is retained offscreen.
+  if (localReactionState.key !== reactionStateKey || localReactionState.baseline !== serverReaction) {
+    setLocalReactionState({ key: reactionStateKey, baseline: serverReaction, reaction: serverReaction });
+  }
+  const reaction = localReactionState.reaction;
   const serverLiked = serverReaction === 'like';
   const liked = reaction === 'like';
   const disliked = reaction === 'dislike';
@@ -264,7 +271,7 @@ export function RepositoryScreen({
   React.useLayoutEffect(() => { reactionRef.current = reaction; }, [reaction]);
   const setReaction = (next: 'like' | 'dislike' | null) => {
     reactionRef.current = next;
-    setLocalReactionState({ key: reactionStateKey, reaction: next });
+    setLocalReactionState({ key: reactionStateKey, baseline: serverReaction, reaction: next });
   };
   const likeRepository = () => {
     if (reactionRef.current === 'like') return;
@@ -279,16 +286,17 @@ export function RepositoryScreen({
       onQueueActivity?.({ repo_id: repository.id, action: FEEDBACK_ACTIONS.unlike }, true);
     } else likeRepository();
   };
-  const toggleDislike = () => {
-    if (!reactionsAvailable) return;
-    const undo = reactionRef.current === 'dislike';
+  const changeInterest = (undo: boolean) => {
+    if (!reactionsAvailable || undo !== (reactionRef.current === 'dislike')) return;
+    changeOptions(false);
     setReaction(undo ? null : 'dislike');
     onQueueActivity?.({ repo_id: repository.id, action: undo ? FEEDBACK_ACTIONS.undislike : FEEDBACK_ACTIONS.dislike }, true);
   };
+  const canDoubleTap = reactionsAvailable && !optionsOpen && !disliked;
   const saveSwipe = React.useContext(SaveSwipeGestureContext);
   const interaction = React.useRef({ key: reactionStateKey, enabled: false, like: likeRepository });
   React.useLayoutEffect(() => {
-    interaction.current = { key: reactionStateKey, enabled: isActive !== false && reactionsEnabled, like: likeRepository };
+    interaction.current = { key: reactionStateKey, enabled: canDoubleTap, like: likeRepository };
   });
   const doubleTapTask = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   React.useEffect(() => () => {
@@ -307,13 +315,13 @@ export function RepositoryScreen({
   }, []);
   const doubleTap = React.useMemo(() => {
     const gesture = Gesture.Tap()
-      .enabled(isActive !== false && reactionsEnabled)
+      .enabled(canDoubleTap)
       .numberOfTaps(2)
       .maxDelay(300)
       .maxDuration(250)
       .maxDistance(12)
       // The header overlays the card; navigation is outside this screen.
-      .hitSlop({ top: -(Math.max(insets.top + 6, 40) + 44) })
+      .hitSlop({ top: -(Math.max(insets.top + 6, 40) + 48) })
       .cancelsTouchesInView(false)
       .runOnJS(true)
       // RNGH only stores this event callback; it does not read refs during render.
@@ -321,7 +329,7 @@ export function RepositoryScreen({
       .onEnd(handleDoubleTap);
     if (saveSwipe) gesture.simultaneousWithExternalGesture(saveSwipe);
     return gesture;
-  }, [isActive, reactionsEnabled, insets.top, saveSwipe, handleDoubleTap]);
+  }, [canDoubleTap, insets.top, saveSwipe, handleDoubleTap]);
 
   const handleOwnerFollowingChange = (following: boolean) => {
     const viewerUserId = user?.user_id;
@@ -345,6 +353,21 @@ export function RepositoryScreen({
       refetchType: 'none',
     });
   };
+
+  if (disliked) {
+    return (
+      <View style={[styles.hiddenCard, { width: pageWidth, height: pageHeight }]}>
+        <CircleMinus size={30} color={REFERENCE_THEME.textSecondary} />
+        <Text style={styles.optionTitle} accessibilityLiveRegion="polite">Project hidden</Text>
+        <Text numberOfLines={2} style={styles.optionHint}>{repository.fullName}</Text>
+        <Pressable accessibilityRole="button" accessibilityLabel="Undo not interested" disabled={!reactionsAvailable}
+          onPress={() => changeInterest(true)} style={styles.restore}>
+          <Undo2 color={REFERENCE_THEME.accentLight} size={18} />
+          <Text style={styles.restoreText}>Show again</Text>
+        </Pressable>
+      </View>
+    );
+  }
 
   return (
     <GestureDetector gesture={doubleTap} touchAction="pan-y">
@@ -413,6 +436,12 @@ export function RepositoryScreen({
                   targetUserId={repository.ownerUserId}
                 />
               ) : null}
+              <Pressable accessibilityRole="button" accessibilityLabel={`More options for ${repository.name}`}
+                accessibilityHint="See why this project is recommended or hide it from Home"
+                disabled={!reactionsAvailable} onPress={() => changeOptions(true)}
+                style={({pressed}) => [styles.more, pressed && styles.ownerPressed]}>
+                <Ellipsis color={REFERENCE_THEME.text} size={24} />
+              </Pressable>
             </View>
 
             <Pressable cssInterop={false}
@@ -550,25 +579,36 @@ export function RepositoryScreen({
               label="Share"
               onPress={onSharePress}
             />
-            <ActionButton
-              accessibilityLabel={disliked ? 'Undo not interested' : 'Not interested in this repository'}
-              active={disliked}
-              disabled={!reactionsAvailable}
-              activeColor={REFERENCE_THEME.danger}
-              dense={veryShort}
-              icon={Ban}
-              label="Not interested"
-              onPress={toggleDislike}
-            />
           </ScrollView>
         </View>
       </View>
+      {optionsOpen && <ActionSheet title={repository.fullName} onClose={() => changeOptions(false)}>
+        <RecommendationReason source={repository.recommendationSource} />
+        <Pressable accessibilityRole="button" accessibilityLabel="Not interested in this repository"
+          accessibilityHint="Hide this project from Home. You can undo this."
+          style={({pressed}) => [styles.option, pressed && styles.ownerPressed]} onPress={() => changeInterest(false)}>
+          <CircleMinus color={REFERENCE_THEME.text} size={23} />
+          <View style={styles.optionCopy}>
+            <Text style={styles.optionTitle}>Not interested</Text>
+            <Text style={styles.optionHint}>Hide this project from Home. You’ll still find it in search.</Text>
+          </View>
+        </Pressable>
+      </ActionSheet>}
     </View>
     </GestureDetector>
   );
 }
 
 const styles = StyleSheet.create({
+  more: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center', marginLeft: 'auto' },
+  option: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingVertical: 12, minHeight: 56 },
+  optionCopy: { flex: 1, gap: 4 },
+  optionTitle: { color: REFERENCE_THEME.text, fontFamily: 'NataSans-SemiBold', fontSize: 17, lineHeight: 23 },
+  optionHint: { color: REFERENCE_THEME.textPrimary, fontFamily: 'NataSans-Regular', fontSize: 14, lineHeight: 20 },
+  hiddenCard: { backgroundColor: REFERENCE_THEME.background, alignItems: 'center', justifyContent: 'center', gap: 10, padding: 24 },
+  restore: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 20, minHeight: 48,
+    borderRadius: 24, backgroundColor: REFERENCE_THEME.surface },
+  restoreText: { color: REFERENCE_THEME.accentLight, fontSize: 15, fontFamily: 'NataSans-SemiBold' },
   screen: {
     position: 'relative',
     overflow: 'hidden',

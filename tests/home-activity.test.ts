@@ -34,7 +34,7 @@ async function fixture(t:test.TestContext){
  const storage=new IncrementalActivityStorage(fs,async()=>[]);await storage.load();
  const outboxes=new Map<string,DurableActivityOutbox>();
  const outbox=new DurableActivityOutbox({load:()=>storage.load(),append:event=>storage.append(event),acknowledge:ids=>storage.acknowledge(ids),
-  now:()=>clock,prepare:event=>{prepared++;return {...event,event_id:prepared===1?eventId:'00000000-0000-4000-8000-000000000007',session_id:session,client_occurred_at:expected.client_occurred_at};},
+  now:()=>clock,prepare:event=>{prepared++;return {...event,event_id:prepared===1?eventId:`00000000-0000-4000-8000-${String(5+prepared).padStart(12,'0')}`,session_id:session,client_occurred_at:expected.client_occurred_at};},
   session:{capture:()=>lifecycle.currentGeneration(),assertCurrent:(token,generation)=>{lifecycle.assertCurrent(generation);if(token!==ownerA)throw new SessionChangedError();}},
   send:async(events,token)=>{assert.deepEqual(await storage.load(),events,'transport sees only exact committed records');sent.push({token,events:structuredClone(events)});
    if(offline)throw new Error('Offline');return {accepted:events.length,duplicates:0,feed_version:'2',results:events.map(event=>({event_id:event.event_id,status:'accepted' as const}))};}});
@@ -53,6 +53,7 @@ async function fixture(t:test.TestContext){
  const mocks:Record<string,unknown>={
   'react-native':{FlatList,View:'View',Text:'Text',Pressable:'Pressable',ActivityIndicator:'ActivityIndicator',AppState:{currentState:'active',addEventListener:()=>({remove(){}})},Platform:{OS:'web'},StyleSheet:{create:(styles:unknown)=>styles},useWindowDimensions:()=>({width:400,height:800})},
   '@/components/responsive-layout':{getResponsiveContentWidth:()=>400},'@/components/home/RepositoryFeedItem':{RepositoryFeedItem:Card},'@/components/home/FeedHeader':{FeedHeader:(props:any)=>React.createElement('FeedHeader',props)},
+  'react-native-reanimated':{useReducedMotion:()=>false},
   '@/constants/theme':{REFERENCE_THEME:{}},'expo-router':{router:{push(){}},useFocusEffect:(callback:any)=>useEffect(callback,[])},
   '../../utils/storage':{getItemAsync:async()=>{await tokenWait;return owner;}},
   '@/api/feed-sessions':{feedSessions:()=>({prepare:async(id:string)=>id,reset:async(id:string)=>{resetSession=id;return true;}})},
@@ -85,6 +86,7 @@ async function fixture(t:test.TestContext){
     await act(async()=>{await tick();});
   },
   refresh:()=>root.root.findByType('FeedHeader' as any).props.onRefresh(),
+  get undo(){return root.root.findAllByType('Pressable' as any).find(button=>button.props.accessibilityLabel==='Undo not interested')?.props.onPress;},
   get readyPage(){return root.root.findByType('FeedHeader' as any).props.onShowNew;},
   get refreshMessage(){return root.root.findByType('FeedHeader' as any).props.statusMessage;},
   get mounts(){return mounts;},get prepared(){return prepared;},
@@ -104,9 +106,46 @@ test('Not interested advances to the next loaded repo without waiting for feedba
  await app.react('dislike');
  assert.deepEqual(app.scrolls,[{offset:800,animated:true}]);
  assert.equal((await app.storage.load())[0].action,'dislike','failed delivery retains the same durable feedback');
- await app.react('undislike');assert.equal(app.scrolls.length,1,'undo does not skip another card');
- await app.show(1);await app.react('dislike');
+ await app.show(1);
+ const undo=app.undo;
+ assert.ok(undo);
+ await act(async()=>{undo();undo();await tick();});
+ assert.deepEqual((await app.storage.load()).map(({action,repo_id,serve_id,position})=>({action,repo_id,serve_id,position})),
+   ['dislike','undislike'].map(action=>({action,repo_id:repo,serve_id:serve,position:4})));
+ assert.equal(app.scrolls.length,1,'Undo targets the original card without interrupting the reader');
+ await app.react('dislike');
  assert.equal(app.scrolls.length,1,'a late action on a card that is no longer visible cannot move the current card');
+});
+
+test('Undo restores a previous like with the original attribution', async t => {
+ const app=await fixture(t);
+ app.offline=true;
+ await app.appendRepo();
+ await app.show(0);
+ await app.react('like');
+ await app.react('dislike');
+ await app.show(1);
+ await act(async()=>{app.undo();await tick();});
+ assert.deepEqual((await app.storage.load()).map(event=>[event.action,event.serve_id]),[['like',serve],['dislike',serve],['like',serve]]);
+ const restored=app.client.getQueryData<any>(['feed',ownerA]).pages[0].items[0];
+ assert.equal(restored.viewer_reaction,'like');
+ assert.equal(restored.likes_count,1);
+});
+
+test('Undo cannot cross accounts or consume the pending advance on the next viewer',async t=>{
+ const app=await fixture(t);
+ app.offline=true;
+ await app.appendRepo();
+ await app.show(0);
+ await app.react('dislike');
+ await app.show(1);
+ const previous=app.undo;
+ assert.ok(previous);
+ await app.switchOwner();
+ assert.equal(app.undo,undefined);
+ await act(async()=>{previous();await tick();});
+ assert.deepEqual((await app.storage.load()).map(event=>event.action),['dislike']);
+ assert.equal(app.scrolls.filter(scroll=>scroll.animated).length,1,'only the original dismissal advances');
 });
 
 test('Not interested waits for an in-flight next page before advancing past the loaded end',async t=>{

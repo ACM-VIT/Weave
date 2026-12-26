@@ -84,7 +84,9 @@ export function loadActionComponent(path: string, overrides: Record<string, any>
   }).outputText;
   const loaded = { exports: {} as any };
   new Function('require', 'module', 'exports', source)(
-    (specifier: string) => mocks[specifier] ?? nativeRequire(specifier), loaded, loaded.exports,
+    (specifier: string) => specifier === '../action-sheet'
+      ? loadActionComponent('src/components/action-sheet.tsx', overrides)
+      : mocks[specifier] ?? nativeRequire(specifier), loaded, loaded.exports,
   );
   return loaded.exports;
 }

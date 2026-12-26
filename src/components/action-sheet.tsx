@@ -1,0 +1,45 @@
+import { type PropsWithChildren } from 'react';
+import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useReducedMotion } from 'react-native-reanimated';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+
+import { REFERENCE_THEME as theme } from '@/constants/theme';
+import { useModalScrollLock } from '@/hooks/use-modal-scroll-lock';
+
+/** Mount only while open. The platform modal owns focus and the back gesture. */
+export function ActionSheet({ title, children, onClose }: PropsWithChildren<{
+  title: string;
+  onClose: () => void;
+}>) {
+  const insets = useSafeAreaInsets();
+  const reducedMotion = useReducedMotion();
+  useModalScrollLock(true);
+  return (
+    <Modal transparent visible animationType={reducedMotion ? 'none' : 'fade'} onRequestClose={onClose}>
+      <View style={[styles.overlay, { paddingTop: insets.top + 16, paddingBottom: insets.bottom + 12 }]}>
+        <Pressable accessible={false} focusable={false} onPress={onClose} style={StyleSheet.absoluteFill} />
+        <View accessibilityViewIsModal style={styles.panel}>
+          <ScrollView bounces={false} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>
+            <Text accessibilityRole="header" style={styles.title}>{title}</Text>
+            {children}
+            <Pressable accessibilityRole="button" accessibilityLabel="Cancel" onPress={onClose}
+              style={({pressed}) => [styles.cancel, pressed && styles.pressed]}>
+              <Text style={styles.cancelText}>Cancel</Text>
+            </Pressable>
+          </ScrollView>
+        </View>
+      </View>
+    </Modal>
+  );
+}
+
+const styles = StyleSheet.create({
+  overlay: { flex: 1, alignItems: 'center', justifyContent: 'flex-end', paddingHorizontal: 12, backgroundColor: 'rgba(0,0,0,0.65)' },
+  panel: { width: '100%', maxWidth: 480, maxHeight: '100%', flexShrink: 1, backgroundColor: theme.surface,
+    borderRadius: 24, borderWidth: StyleSheet.hairlineWidth, borderColor: theme.border, overflow: 'hidden' },
+  content: { padding: 16, gap: 12 },
+  title: { fontFamily: 'NataSans-Bold', fontSize: 19, lineHeight: 26, color: theme.text },
+  cancel: { minHeight: 48, justifyContent: 'center', alignItems: 'center', backgroundColor: theme.surfaceElevated, borderRadius: 14 },
+  cancelText: { color: theme.text, fontFamily: 'NataSans-SemiBold', fontSize: 16 },
+  pressed: { opacity: 0.72 },
+});

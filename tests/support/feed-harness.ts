@@ -172,6 +172,7 @@ export function feed(ids: string[], reducedMotion = false, attribution?: { owner
     }).outputText;
     const boundary = (specifier: string) => {
       if (specifier in mocks) return mocks[specifier];
+      if (specifier === '../action-sheet') return loadSource('src/components/action-sheet.tsx');
       if (specifier.startsWith('@/')) return loadSource(`src/${specifier.slice(2)}.ts`);
       if (/^\.\/(CommentSheet|ReadmePopup|FeedReadmePopup|save-popup|share-repository-sheet|RepositoryScreen)$/.test(specifier)) {
         return loadSource(`src/components/home/${specifier.slice(2)}.tsx`);
