@@ -145,3 +145,41 @@ test('GitHub reconnection confirms only the current account and retires an old p
   await assert.rejects(stale,{name:'SessionChangedError'});
   assert.equal(calls.length,1,'an old account cannot complete after another account signs in');
 });
+
+test('a late deletion receipt cleans only the former account without retiring or notifying the new viewer', async t => {
+  const { loadSource, deferred } = await import('./support/startup-harness');
+  const lifecycle = new SessionLifecycle();
+  const sessions = { ...await import('../src/api/session-lifecycle'), authSessionLifecycle: lifecycle };
+  const token = (userId: string) => `header.${Buffer.from(JSON.stringify({ userId })).toString('base64url')}.signature`;
+  const storage = new Map([['access_token', token('alice')]]);
+  const device = {
+    getStorageItemStrict: async (key: string) => storage.get(key) ?? null,
+    setStorageItem: async (key: string, value: string) => { storage.set(key, value); },
+    removeStorageItem: async (key: string) => { storage.delete(key); },
+  };
+  const transitions = loadSource('src/api/session-transitions.ts', {
+    '../utils/storage': device, './session-lifecycle': sessions,
+  });
+  const removed: string[] = [];
+  const remove = async (owner: string) => { removed.push(owner); };
+  const service = loadSource('src/services/accountDeletion.ts', {
+    '@/api/config': { API_URL: 'https://api.example.invalid' },
+    '@/api/access-token-owner': await import('../src/api/access-token-owner'),
+    '@/api/session-lifecycle': sessions, '@/api/session-transitions': transitions, '@/utils/storage': device,
+    '@/api/feed-sessions': { removeDeletedFeedSessions: remove },
+    './activityOutboxClient': { retireActivityOutbox: remove },
+    './pinnedRepositoryStorage': { removeDeletedAccountPins: remove },
+  });
+  const response = deferred<Response>();
+  const started = deferred<void>();
+  t.mock.method(globalThis, 'fetch', () => { started.resolve(); return response.promise; });
+  const generation = lifecycle.currentGeneration();
+  const request = service.requestAccountDeletion('alice', generation);
+  await started.promise;
+  lifecycle.retire(generation);
+  storage.set('access_token', token('bob'));
+  response.resolve(Response.json({ data: { request_id: 'accepted' } }, { status: 202 }));
+  assert.equal(await request, null);
+  assert.equal(storage.get('access_token'), token('bob'));
+  assert.deepEqual(removed, ['alice', 'alice', 'alice']);
+});

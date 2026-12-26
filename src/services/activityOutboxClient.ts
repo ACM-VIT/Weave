@@ -3,9 +3,14 @@ import { accessTokenOwner } from '../api/access-token-owner';
 import { authSessionLifecycle, SessionChangedError } from '../api/session-lifecycle';
 import { getStorageItem } from '../utils/storage';
 import { DurableActivityOutbox } from './activityOutbox';
-import { acknowledgeActivityOutboxEvents, appendActivityOutboxEvent, loadActivityOutbox } from './activityOutboxStorage';
+import { acknowledgeActivityOutboxEvents, appendActivityOutboxEvent, loadActivityOutbox, removeDeletedAccountActivity } from './activityOutboxStorage';
 
 const userOutboxes = new Map<string, DurableActivityOutbox>();
+
+export function retireActivityOutbox(userId: string) {
+  userOutboxes.delete(userId);
+  return removeDeletedAccountActivity(userId);
+}
 
 export function getActivityOutbox(userId: string): DurableActivityOutbox {
   const existing = userOutboxes.get(userId);

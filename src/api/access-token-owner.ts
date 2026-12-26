@@ -20,21 +20,32 @@ function decodeBase64Url(value: string): string | null {
   return decoded;
 }
 
-export function accessTokenOwner(token: string): string | null {
+function tokenClaims(token: string): { userId?: unknown; sub?: unknown; auth_time?: unknown } | null {
   const payload = token.split('.')[1];
   if (!payload) return null;
 
   try {
     const decoded = decodeBase64Url(payload);
     if (!decoded) return null;
-    const claims = JSON.parse(decoded) as { userId?: unknown; sub?: unknown };
-    if (typeof claims.userId === 'string' && claims.userId) return claims.userId;
-    if (typeof claims.sub === 'string' && claims.sub) return claims.sub;
+    return JSON.parse(decoded);
   } catch {
     return null;
   }
+}
 
+export function accessTokenOwner(token: string): string | null {
+  const claims = tokenClaims(token);
+  if (typeof claims?.userId === 'string' && claims.userId) return claims.userId;
+  if (typeof claims?.sub === 'string' && claims.sub) return claims.sub;
   return null;
+}
+
+// Presentation hint only. The API checks the signed claim against database time.
+export function hasRecentSignIn(token: string, now = Date.now()): boolean {
+  const time = tokenClaims(token)?.auth_time;
+  if (typeof time !== 'string') return false;
+  const age = now - Date.parse(time);
+  return age >= 0 && age < 5 * 60_000;
 }
 
 export function tokensHaveSameOwner(first: string, second: string): boolean {
