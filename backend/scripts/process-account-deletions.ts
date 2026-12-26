@@ -2,14 +2,15 @@ import 'dotenv/config';
 import { setTimeout as delay } from 'node:timers/promises';
 import postgres from 'postgres';
 import { accountErasureProviders } from '../adapters/accountErasureProviders.js';
+import { erasureCapability } from '../config/ml.js';
 import { createAvatarStorageClient } from '../config/supabase.js';
 import { MlV2Client } from '../services/mlService.js';
 import { processAccountDeletion } from '../workers/accountDeletionWorker.js';
 
 async function main() {
   const url = process.env.ACCOUNT_ERASURE_DATABASE_URL;
-  const capability = process.env.ACCOUNT_ERASURE_CAPABILITY;
-  if (!url || !capability || capability === process.env.INTERNAL_API_SECRET) {
+  const capability = erasureCapability();
+  if (!url) {
     throw new Error('Missing dedicated erasure credentials.');
   }
   const providers = accountErasureProviders(

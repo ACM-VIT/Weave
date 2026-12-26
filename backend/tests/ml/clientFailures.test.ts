@@ -71,6 +71,9 @@ function repositoryResponse(overrides: Record<string, unknown> = {}): MlReposito
 }
 
 test('profile erasure requires the matching receipt and keeps its capability off ordinary deliveries', async () => {
+  const { snapshotHistograms } = await import('../../observability/metrics.js');
+  const key = JSON.stringify({ operation: 'profile_erasure', stage: 'ml_transport', outcome: 'success' });
+  const before = snapshotHistograms()[key]?.count ?? 0;
   const owner = feedback.events[0].user_id, id = repositoryJob.job_id, capability = 'b'.repeat(64);
   const observed: unknown[] = [];
   let confirmed = false;
@@ -84,6 +87,7 @@ test('profile erasure requires the matching receipt and keeps its capability off
     await client.eraseProfile(owner, id, capability);
     assert.ok((await client.deliverFeedback(feedback)).accepted);
     assert.deepEqual(observed, [capability, capability, undefined]);
+    assert.equal(snapshotHistograms()[key]?.count - before, 2, 'record both HTTP deliveries without credential labels');
   });
 });
 

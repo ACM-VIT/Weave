@@ -1,10 +1,17 @@
 import test from "node:test";
 import { describe } from "node:test";
 import assert from "node:assert/strict";
-import { feedGenerationBudget, mlTimeoutMs, resolveMlTimeouts } from "../../config/ml.js";
+import { erasureCapability, feedGenerationBudget, mlTimeoutMs, resolveMlTimeouts } from "../../config/ml.js";
 import { applyMlReadinessGate, type MlHealthCheck } from "../../runtime/mlReadiness.js";
 import { applyOutboxReadinessGate, getOutboxDeadLimit } from "../../runtime/outboxReadiness.js";
 import { resolveRedisUrl, validateProductionIntegrations } from "../../config/runtimeConfig.js";
+
+test('the erasure worker rejects a credential still accepted during service rotation', () => {
+  const key = 'a'.repeat(64);
+  const env = { ACCOUNT_ERASURE_CAPABILITY: key, INTERNAL_API_SECRET: 'b'.repeat(64) };
+  assert.throws(() => erasureCapability({ ...env, INTERNAL_API_SECRET_PREVIOUS: key }), /dedicated/);
+  assert.equal(erasureCapability(env), key);
+});
 
 describe("mlDeadlines", () => {
   test('operation budgets separate health, generation, and durable writes', () => {

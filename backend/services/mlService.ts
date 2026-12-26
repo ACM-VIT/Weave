@@ -406,7 +406,8 @@ export class MlV2Client implements RecommendationPort, OutboxTransportPort {
       outcome = httpOutcome(response.status);
       return { status: response.status, body, retryAfterMs };
     } catch (error) {
-      if (controller.signal.aborted) throw new MlTransportTimeoutError('ML transport deadline exceeded.', scoringCaptureCapability ? undefined : { cause: error });
+      if (controller.signal.aborted) throw new MlTransportTimeoutError('ML transport deadline exceeded.', capability ? undefined : { cause: error });
+      if (erasureCapability) throw new Error('ML profile erasure transport failed.');
       if (scoringCaptureCapability && !(error instanceof MlRecommendationError)) throw new Error('ML captured transport failed.');
       throw error;
     } finally {
