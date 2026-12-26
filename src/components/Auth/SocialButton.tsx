@@ -27,7 +27,9 @@ export default function SocialButton({
 
   return (
     <TouchableOpacity
-      className="flex-row items-center border-2 rounded-[9px] h-[61px] px-4"
+      accessibilityRole="button"
+      accessibilityState={{ disabled }}
+      className="flex-row items-center border rounded-xl min-h-[52px] py-2 px-4"
       disabled={disabled}
       style={[
         {
@@ -44,10 +46,10 @@ export default function SocialButton({
       </View>
 
       <Text
-        className="flex-1 ml-3 text-[16px] font-nata"
+        className="flex-1 ml-2 text-[16px] font-nata"
         style={{
           color: disabled
-            ? "rgba(235,235,245,0.35)"
+            ? "#A6A6AE"
             : isPrimary
               ? "#000000"
               : "#FFFFFF",
@@ -61,7 +63,7 @@ export default function SocialButton({
           size={20}
           color={
             disabled
-              ? "rgba(235,235,245,0.35)"
+              ? "#A6A6AE"
               : isPrimary
                 ? "#000000"
                 : "#63E08A"

@@ -1,4 +1,4 @@
-import AuthInput from './AuthInput';
+import LoginInput from './LoginInput';
 
 interface DateOfBirthFieldProps {
   value: string;
@@ -7,7 +7,7 @@ interface DateOfBirthFieldProps {
 
 export default function DateOfBirthField({ value, onChange }: DateOfBirthFieldProps) {
   return (
-    <AuthInput
+    <LoginInput
       placeholder="YYYY-MM-DD"
       value={value}
       onChangeText={onChange}

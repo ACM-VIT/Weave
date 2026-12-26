@@ -77,7 +77,7 @@ function RootLayoutNav({ fontsReady }: { fontsReady: boolean }) {
     if (!user && !inAuthGroup && !inPublicRoute) {
       router.replace('/(auth)/login');
     } else if (user) {
-      if (user.onboarding_completed === false && !inOnboardingGroup) {
+      if (user.onboarding_completed === false && !inOnboardingGroup && (inAuthGroup || !inPublicRoute)) {
         router.replace('/onboarding/create-profile');
       } else if (user.onboarding_completed === true && (inAuthGroup || inOnboardingGroup)) {
         const destination = postAuthenticationRoute(pendingProtectedRouteRef.current);

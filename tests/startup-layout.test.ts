@@ -98,16 +98,16 @@ test('font failure releases the splash only after anonymous restoration and keep
   }
 });
 
-test('anonymous public routes remain public once both startup tasks finish', async () => {
-  const app = startup({ segments: ['privacy'], viewer: null });
-  await app.mount();
-  try {
-    await act(async () => { app.session.resolve(null); app.fonts.resolve(); });
-    assert.ok(app.navigationMounts > 0);
-    assert.equal(app.splashHides, 1);
-    assert.deepEqual(app.redirects, []);
-  } finally {
-    await app.unmount();
+test('privacy and terms stay reachable before login and during incomplete onboarding', async () => {
+  for (const viewer of [null, { user_id: 'new', username: 'new', onboarding_completed: false }]) {
+    const app = startup({ segments: [viewer ? 'terms' : 'privacy'], viewer });
+    await app.mount();
+    try {
+      await act(async () => { app.session.resolve(viewer ? 'stored-token' : null); app.fonts.resolve(); });
+      assert.ok(app.navigationMounts > 0);
+      assert.equal(app.splashHides, 1);
+      assert.deepEqual(app.redirects, []);
+    } finally { await app.unmount(); }
   }
 });
 

@@ -1,177 +1,118 @@
+import { isValidEmail } from '@/utils/email';
+import { useRouter } from 'expo-router';
+import { useRef, useState } from 'react';
+import { Text, type TextInput, View } from 'react-native';
+
+import { login } from '@/api/auth';
+import AuthFooter from '@/components/Auth/AuthFooter';
+import BrandWord from '@/components/Auth/BrandWord';
+import ForgotPassword from '@/components/Auth/ForgotPassword';
+import { GithubIcon, GoogleIcon } from '@/components/Auth/icons';
+import LoginInput from '@/components/Auth/LoginInput';
+import LogoCircle from '@/components/Auth/LogoCircle';
+import OrDivider from '@/components/Auth/OrDivider';
+import PrimaryButton from '@/components/Auth/PrimaryButton';
+import SocialButton from '@/components/Auth/SocialButton';
+import TermsFooter from '@/components/Auth/TermsFooter';
 import { KeyboardForm } from '@/components/keyboard/keyboard-layout';
-import { Href, useRouter } from "expo-router";
-import { useState } from "react";
-import { Text, View } from "react-native";
-import { useAuth } from "../../store/AuthContext";
-import { login } from "../../api/auth";
-import { useOAuth } from "../../hooks/useOAuth";
-
-import AuthFooter from "@/components/Auth/AuthFooter";
-import BrandWord from "@/components/Auth/BrandWord";
-import LogoCircle from "@/components/Auth/LogoCircle";
-import OrDivider from "@/components/Auth/OrDivider";
-import PrimaryButton from "@/components/Auth/PrimaryButton";
-import SocialButton from "@/components/Auth/SocialButton";
-
-import LoginInput from "@/components/Auth/LoginInput";
-import ForgotPassword from "@/components/Auth/ForgotPassword";
-
-import {
-    GithubIcon,
-    GoogleIcon,
-} from "@/components/Auth/icons";
+import { useOAuth } from '@/hooks/useOAuth';
+import { useAuth } from '@/store/AuthContext';
 
 export default function LoginScreen() {
   const router = useRouter();
   const { setSession } = useAuth();
   const { signInWithProvider, isLoading: oauthLoading, error: oauthError } = useOAuth();
-
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
+  const passwordInput = useRef<TextInput>(null);
+  const pending = useRef(false);
+  const [method, setMethod] = useState<'email' | 'github' | 'google'>('email');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
   const [isLoading, setIsLoading] = useState(false);
-  const [errorMsg, setErrorMsg] = useState("");
-
-  const isFormValid = email.trim().length > 0 && password.length > 0 && !isLoading;
+  const [errorMsg, setErrorMsg] = useState('');
+  const busy = isLoading || oauthLoading;
+  const disabled = busy || !email.trim() || !password;
 
   const handleLogin = async () => {
-    if (!isFormValid) return;
+    if (disabled || pending.current) return;
+    setMethod('email');
+    if (!isValidEmail(email)) {
+      setErrorMsg('Enter a valid email address.');
+      return;
+    }
+    pending.current = true;
     setIsLoading(true);
-    setErrorMsg("");
+    setErrorMsg('');
     try {
-      const data = await login(email, password);
-      await setSession(data);
-      // _layout.tsx will handle redirection
-    } catch (err: any) {
-      setErrorMsg(err.message || 'Login failed');
+      await setSession(await login(email.trim(), password));
+    } catch (error) {
+      setErrorMsg(error instanceof TypeError
+        ? 'Couldn’t connect. Check your connection and try again.'
+        : error instanceof Error ? error.message : 'Couldn’t sign in. Try again.');
     } finally {
+      pending.current = false;
       setIsLoading(false);
     }
   };
 
+  const openProvider = async (provider: 'github' | 'google') => {
+    if (pending.current || busy) return;
+    pending.current = true;
+    setMethod(provider);
+    setErrorMsg('');
+    try {
+      await signInWithProvider(provider);
+    } finally {
+      pending.current = false;
+    }
+  };
+
   return (
-      <KeyboardForm
-        className="flex-1 bg-[#000000]"
-        showsVerticalScrollIndicator={false}
-        contentContainerStyle={{ paddingTop: 24, paddingBottom: 40, flexGrow: 1, justifyContent: 'center' }}
-        keyboardShouldPersistTaps="handled"
-      >
-        <View className="px-8 w-full" style={{ maxWidth: 450, alignSelf: 'center' }}>
-
-          {/* Logo */}
-          <View className="items-center">
-            <LogoCircle />
-          </View>
-
-          {/* Heading */}
-          <View className="items-center mt-8">
-            <Text
-
-              className="text-white text-[30px] text-center font-nataBold"
-            >
-              Welcome to{' '}
-              <BrandWord />
-            </Text>
-
-            <Text
-              
-              className="text-[rgba(235,235,245,0.6)] text-[14px] mt-3 text-center font-nata"
-            >
-              Glad to see you again.
-            </Text>
-          </View>
-
-          {/* Social buttons */}
-          <View className="mt-10 gap-y-5">
-            <SocialButton
-              label={oauthLoading ? "Opening..." : "Continue with GitHub"}
-              icon={
-                <GithubIcon
-                  color={oauthLoading ? "rgba(235,235,245,0.35)" : "#FFFFFF"}
-                />
-              }
-              showChevron
-              disabled={oauthLoading}
-              onPress={() => signInWithProvider('github')}
-            />
-
-            <SocialButton
-              label={oauthLoading ? "Opening..." : "Continue with Google"}
-              icon={<GoogleIcon />}
-              showChevron
-              disabled={oauthLoading}
-              onPress={() => signInWithProvider('google')}
-            />
-          </View>
-
-          {oauthError ? (
-            <Text className="text-[#FF453A] text-[13px] font-nata mt-3 text-center">
-              {oauthError}
-            </Text>
-          ) : null}
-
-          {/* Divider */}
-          <View className="mt-7">
-            <OrDivider />
-          </View>
-
-          {/* Email */}
-          <Text
-
-            className="text-white text-[15px] mt-8 mb-3 font-nata"
-          >
-            Email Address
+    <KeyboardForm className="flex-1 bg-black" showsVerticalScrollIndicator={false}
+      contentContainerStyle={{ paddingVertical: 16, justifyContent: 'center' }}>
+      <View className="w-full self-center px-5" style={{ maxWidth: 440 }}>
+        <View className="flex-row items-center mb-5">
+          <LogoCircle size={56} />
+          <Text accessibilityRole="header" className="flex-1 ml-2 text-white text-[25px] font-nataBold">
+            Sign in to <BrandWord />
           </Text>
-
-          <LoginInput
-            placeholder="Enter your email"
-            value={email}
-            onChangeText={setEmail}
-            autoCapitalize="none"
-            keyboardType="email-address"
-          />
-
-          {/* Password */}
-          <Text
-
-            className="text-white text-[15px] mt-7 mb-3 font-nata"
-          >
-            Password
-          </Text>
-
-          <LoginInput
-            placeholder="Enter your password"
-            secureTextEntry
-            value={password}
-            onChangeText={setPassword}
-          />
-
-          <View className="items-end mt-5">
-            <ForgotPassword onPress={() => router.push('/(auth)/forgot-password' as Href)} />
-          </View>
-
-          {errorMsg ? (
-            <Text className="text-[#FF453A] text-[13px] font-nata mt-4 text-center">
-              {errorMsg}
-            </Text>
-          ) : null}
-
-          {/* Button */}
-          <View className="mt-8">
-            <PrimaryButton
-              label={isLoading ? "Logging In..." : "Log In"}
-              onPress={handleLogin}
-              disabled={!isFormValid}
-            />
-          </View>
-
-          {/* Footer */}
-          <AuthFooter
-            prompt="Don't have an account?"
-            linkLabel="Sign up"
-            onPress={() => router.push("/(auth)/sign-up")}
-          />
-
         </View>
-      </KeyboardForm>
+        <Text className="text-white text-[15px] font-nataSemiBold mb-2">Email</Text>
+        <LoginInput
+          placeholder="you@example.com" accessibilityLabel="Email" value={email}
+          onChangeText={value => { setEmail(value); setErrorMsg(''); }}
+          autoCapitalize="none" autoCorrect={false} autoComplete="username"
+          keyboardType="email-address" returnKeyType="next" submitBehavior="submit"
+          onSubmitEditing={() => passwordInput.current?.focus()}
+        />
+        <View className="flex-row flex-wrap items-center justify-between">
+          <Text className="text-white text-[15px] font-nataSemiBold">Password</Text>
+          <ForgotPassword disabled={busy} onPress={() => router.push('/(auth)/forgot-password')} />
+        </View>
+        <LoginInput
+          ref={passwordInput} placeholder="Enter your password" accessibilityLabel="Password"
+          secureTextEntry value={password} returnKeyType="go" onSubmitEditing={handleLogin}
+          onChangeText={value => { setPassword(value); setErrorMsg(''); }}
+        />
+        {errorMsg ? <Text accessibilityRole="alert" className="text-[#FF8994] text-[14px] font-nata mt-3">
+          {errorMsg}
+        </Text> : null}
+        <View className="my-4">
+          <PrimaryButton label={isLoading ? 'Signing in…' : 'Sign in'} onPress={handleLogin}
+            disabled={disabled} accessibilityState={{ disabled, busy: isLoading }} />
+        </View>
+        <OrDivider />
+        <View className="mt-3 gap-3">
+          <SocialButton label={oauthLoading && method === 'github' ? 'Opening GitHub…' : 'Continue with GitHub'}
+            icon={<GithubIcon color="#FFFFFF" />} disabled={busy} onPress={() => openProvider('github')} />
+          <SocialButton label={oauthLoading && method === 'google' ? 'Opening Google…' : 'Continue with Google'}
+            icon={<GoogleIcon />} disabled={busy} onPress={() => openProvider('google')} />
+        </View>
+        {method !== 'email' && oauthError ? (
+          <Text accessibilityRole="alert" className="text-[#FF8994] text-[14px] font-nata mt-3">{oauthError}</Text>
+        ) : null}
+        <AuthFooter prompt="New to Weave?" linkLabel="Sign up" onPress={() => router.push('/(auth)/sign-up')} />
+        <TermsFooter />
+      </View>
+    </KeyboardForm>
   );
 }

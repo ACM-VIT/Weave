@@ -14,10 +14,10 @@ export default function PrimaryButton({
     <TouchableOpacity
       accessibilityRole="button"
       accessibilityState={{ disabled }}
-      className="min-h-[52px] rounded-[9px] items-center justify-center"
+      className="min-h-[52px] py-3 rounded-xl items-center justify-center"
       disabled={disabled}
       style={[
-        { backgroundColor: disabled ? "#1C1C1E" : "#FFFFFF" },
+        { backgroundColor: disabled ? "#232325" : "#63E08A" },
         style,
       ]}
       activeOpacity={0.8}
@@ -25,7 +25,7 @@ export default function PrimaryButton({
     >
       <Text
         className="font-nataSemiBold text-[16px] tracking-wide"
-        style={{ color: disabled ? "rgba(235,235,245,0.35)" : "#000000" }}
+        style={{ color: disabled ? "#ACACB5" : "#071009" }}
       >
         {label}
       </Text>

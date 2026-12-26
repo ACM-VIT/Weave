@@ -1,5 +1,7 @@
-import { Href, useRouter } from 'expo-router';
-import { ScrollView, Text, View } from 'react-native';
+import { useRouter } from 'expo-router';
+import { Text, View } from 'react-native';
+import { KeyboardForm } from '@/components/keyboard/keyboard-layout';
+import TermsFooter from '@/components/Auth/TermsFooter';
 import { useOAuth } from '../../hooks/useOAuth';
 
 import AuthFooter from '@/components/Auth/AuthFooter';
@@ -15,27 +17,27 @@ export default function SignUpScreen() {
 
   return (
     <View className="flex-1 bg-[#000000]">
-      <ScrollView
+      <KeyboardForm
         contentContainerStyle={{
-          paddingBottom: 48,
-          paddingHorizontal: 30,
+          paddingVertical: 20,
+          paddingHorizontal: 20,
           flexGrow: 1,
           justifyContent: 'center',
         }}
         showsVerticalScrollIndicator={false}
       >
         <View style={{ maxWidth: 450, width: '100%', alignSelf: 'center' }}>
-          <View className="items-center mb-10">
-            <LogoCircle size={190} />
+          <View className="items-center mb-3">
+            <LogoCircle size={88} />
           </View>
 
-        <View className="mb-10 items-center">
+        <View className="mb-6 items-center">
           <Text className="text-white text-3xl leading-tight text-center font-nataBold">
             Join{' '}
             <BrandWord className="font-nataBold" />
           </Text>
           <Text className="text-[rgba(235,235,245,0.6)] text-sm mt-2 text-center font-nata">
-            Connect. Collaborate. Work Together.
+            Find GitHub projects you’ll want to build with.
           </Text>
         </View>
 
@@ -63,6 +65,7 @@ export default function SignUpScreen() {
             label="Continue with Email"
             icon={<MailIcon size={20} color="#63E08A" />}
             showChevron
+            disabled={oauthLoading}
             onPress={() => router.push('/(auth)/sign-up-email')}
           />
         </View>
@@ -73,23 +76,19 @@ export default function SignUpScreen() {
           </Text>
         ) : null}
 
-        <View className="mt-8 mb-6">
+        <View className="mt-4">
           <OrDivider />
         </View>
 
         <AuthFooter
           prompt="Already have an account?"
           linkLabel="Log in"
-          onPress={() => router.push('/(auth)/login')}
+          onPress={() => router.replace('/(auth)/login')}
         />
 
-        <Text className="text-[rgba(235,235,245,0.3)] text-[16px] text-center mt-6 leading-6 font-nata">
-          By signing up, you agree to our{'\n'}
-          <Text accessibilityRole="link" onPress={() => router.push('/terms' as Href)} className="text-[#63E08A] font-nata">Terms of Service</Text>{' '}
-          and <Text accessibilityRole="link" onPress={() => router.push('/privacy' as Href)} className="text-[#63E08A] font-nata">Privacy Policy</Text>.
-        </Text>
+        <TermsFooter agreement />
         </View>
-      </ScrollView>
+      </KeyboardForm>
     </View>
   );
 }
