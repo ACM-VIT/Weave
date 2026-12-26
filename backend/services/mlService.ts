@@ -337,8 +337,10 @@ export class MlV2Client implements RecommendationPort, OutboxTransportPort {
     idempotencyKey: string,
     timeoutMs = this.config.timeoutMs,
     responseFormat: 'required-json' | 'optional-json' = 'required-json',
-    scoringCaptureCapability?: string,
+    capability?: string,
   ): Promise<{ status: number; body: unknown; retryAfterMs?: number }> {
+    const scoringCaptureCapability = path === '/api/v2/recommendations/generate' ? capability : undefined;
+    const erasureCapability = path === '/api/v2/users/erase' ? capability : undefined;
     const span = startSpan(mlOperation(path), 'ml_transport');
     let outcome: StageOutcome = 'failure';
     const controller = new AbortController();
@@ -351,6 +353,7 @@ export class MlV2Client implements RecommendationPort, OutboxTransportPort {
           'content-type': 'application/json',
           'x-internal-secret': this.config.internalSecret,
           ...(scoringCaptureCapability ? { 'x-scoring-capture-capability': scoringCaptureCapability } : {}),
+          ...(erasureCapability ? { 'x-account-erasure-capability': erasureCapability } : {}),
           'x-request-id': crypto.randomUUID(),
           traceparent: span.traceparent,
           'idempotency-key': idempotencyKey,
@@ -367,7 +370,7 @@ export class MlV2Client implements RecommendationPort, OutboxTransportPort {
       try {
         ({ text, oversized } = await readBoundedResponse(response,
           scoringCaptureCapability ? Math.min(this.config.maxResponseBytes, 1_000_000) : this.config.maxResponseBytes,
-          Boolean(scoringCaptureCapability)));
+          Boolean(capability)));
       } catch (error) {
         if (controller.signal.aborted) throw error;
         if (scoringCaptureCapability) throw new MlRecommendationError('ML captured response decoding failed.', response.status, 'contract');
@@ -384,7 +387,7 @@ export class MlV2Client implements RecommendationPort, OutboxTransportPort {
       }
       let body: unknown = oversized ? text.slice(0, 4_000) : null;
       if (text && !oversized) {
-        try { body = JSON.parse(text); if (scoringCaptureCapability) rejectDuplicateJsonKeys(text); }
+        try { body = JSON.parse(text); if (capability) rejectDuplicateJsonKeys(text); }
         catch {
           if (responseFormat === 'required-json' && response.ok) {
             if (path === '/api/v2/recommendations/generate') throw new MlRecommendationError('ML returned invalid JSON.', response.status, 'contract');
@@ -584,6 +587,21 @@ export class MlV2Client implements RecommendationPort, OutboxTransportPort {
       const body=modelRecord(result.body);if(body.schema_version!==1||Object.keys(body).sort().join(',')!=='model_context,schema_version')throw new ModelOperationError();
       return {schema_version:1,model_context:parseAppliedModelContext(body.model_context)};
     }catch{throw new ModelOperationError();}
+  }
+
+  async eraseProfile(userId: string, requestId: string, capability: string): Promise<void> {
+    if (!/^[a-f0-9]{64}$/.test(capability) || capability === this.config.internalSecret
+        || !isValidUuid(userId) || !isValidUuid(requestId)) {
+      throw new Error('Invalid profile erasure configuration or identity.');
+    }
+    const { status, body } = await this.request('/api/v2/users/erase', {
+      schema_version: 2, job_id: requestId, user_id: userId,
+    }, requestId, 30_000, 'required-json', capability);
+    if (status !== 200 || !body || typeof body !== 'object' || Object.keys(body).sort().join(',') !== 'erased,job_id,user_id'
+        || !('erased' in body) || body.erased !== true || !('user_id' in body) || body.user_id !== userId
+        || !('job_id' in body) || body.job_id !== requestId) {
+      throw new Error('ML did not confirm erasure for this request.');
+    }
   }
 
   deliverFeedback(batch: MlFeedbackBatch): Promise<DeliveryResult> {

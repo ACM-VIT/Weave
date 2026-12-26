@@ -70,6 +70,23 @@ function repositoryResponse(overrides: Record<string, unknown> = {}): MlReposito
   } as MlRepositoryIndexResponse;
 }
 
+test('profile erasure requires the matching receipt and keeps its capability off ordinary deliveries', async () => {
+  const owner = feedback.events[0].user_id, id = repositoryJob.job_id, capability = 'b'.repeat(64);
+  const observed: unknown[] = [];
+  let confirmed = false;
+  await withServer((req, res) => {
+    observed.push(req.headers['x-account-erasure-capability']);
+    res.end(JSON.stringify({ erased: true, user_id: confirmed ? owner : id, job_id: id }));
+  }, async baseUrl => {
+    const client = new MlV2Client({ baseUrl, internalSecret: 'test', timeoutMs: 1_000, maxResponseBytes: 10_000 });
+    await assert.rejects(client.eraseProfile(owner, id, capability), /did not confirm/);
+    confirmed = true;
+    await client.eraseProfile(owner, id, capability);
+    assert.ok((await client.deliverFeedback(feedback)).accepted);
+    assert.deepEqual(observed, [capability, capability, undefined]);
+  });
+});
+
 test('ML transport classifies 429 and 5xx as retryable and 4xx as terminal', async () => {
   for (const [status, retryable] of [[429, true], [503, true], [400, false]] as const) {
     await withServer((_req, response) => { response.writeHead(status, {

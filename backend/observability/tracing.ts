@@ -83,7 +83,7 @@ export function httpOutcome(status: number): StageOutcome {
 export function mlOperation(path: string): string {
   const paths: Record<string, string> = {
     '/api/v2/recommendations/generate': 'recommendations', '/api/v2/search/repositories': 'search',
-    '/api/v2/feedback/batch': 'feedback', '/api/v2/users/onboard': 'onboard',
+    '/api/v2/feedback/batch': 'feedback', '/api/v2/users/onboard': 'onboard', '/api/v2/users/erase': 'erase_profile',
     '/api/v2/repositories/embed': 'repo_index', '/api/v2/repositories/refresh': 'repo_refresh',
     '/api/v2/health': 'health',
     '/api/v2/model-operations': 'model_operation', '/api/v2/model-operation-withdrawals': 'model_withdrawal',

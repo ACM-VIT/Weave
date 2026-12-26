@@ -3,7 +3,7 @@ import type { components, paths } from './ml-v2.generated.js';
 type Schemas = components['schemas'];
 export type MlPostPath = keyof paths;
 export type MlRequest<Path extends MlPostPath> = paths[Path]['post']['requestBody']['content']['application/json'];
-export type MlDeliveryPath = Exclude<MlPostPath, '/api/v2/recommendations/generate' | '/api/v2/search/repositories'>;
+export type MlDeliveryPath = Exclude<MlPostPath, '/api/v2/recommendations/generate' | '/api/v2/search/repositories' | '/api/v2/users/erase'>;
 
 export const ML_SCHEMA_VERSION = 2 as const;
 export const ML_DESCRIPTION_FALLBACK_MODEL_VERSION = 'repository-description-fallback-v1' as const;
