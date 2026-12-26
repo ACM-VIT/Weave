@@ -148,11 +148,12 @@ export function RepositoryDetailScreen({ repositoryId,navigationToken }: { repos
         : detail;
     },
     staleTime: 60_000,
-    retry: (failures, error) => ![401,403,404,410].includes((error as {status?:number}).status ?? 0) && failures < 1,
+    retry: (failures, error) => ![400,401,403,404,410].includes((error as {status?:number}).status ?? 0) && failures < 1,
     placeholderData: () => repositoryPreview(queryClient, viewerUserId, repositoryId),
   });
 
-  const terminalDetailError = repositoryQuery.isError && [401,403,404,410].includes((repositoryQuery.error as {status?:number})?.status ?? 0);
+  const detailStatus = (repositoryQuery.error as { status?: number } | null)?.status ?? 0;
+  const terminalDetailError = repositoryQuery.isError && [400, 401, 403, 404, 410].includes(detailStatus);
   const preview = terminalDetailError ? undefined : repositoryPreview(queryClient, viewerUserId, repositoryId);
   const partialDetail = repositoryQuery.isPlaceholderData || Boolean(!repositoryQuery.data && preview);
   const detail = terminalDetailError ? undefined : repositoryQuery.data ?? preview;
@@ -218,17 +219,6 @@ export function RepositoryDetailScreen({ repositoryId,navigationToken }: { repos
     if (!opened) setGithubOpenFailedFor(repository.id);
   }, [queueActivity, repository]);
 
-  if (!repositoryId) {
-    return (
-      <View style={[styles.stateScreen, { paddingTop: insets.top }]}>
-        <Text style={styles.stateTitle}>Repository link is incomplete</Text>
-        <Pressable accessibilityRole="button" onPress={goBack} style={styles.retryButton}>
-          <Text style={styles.retryLabel}>Go back</Text>
-        </Pressable>
-      </View>
-    );
-  }
-
   if (isAuthLoading || (repositoryQuery.isLoading && !repository)) {
     return (
       <View style={[styles.stateScreen, { paddingTop: insets.top }]}>
@@ -238,28 +228,33 @@ export function RepositoryDetailScreen({ repositoryId,navigationToken }: { repos
     );
   }
 
-  if (!repository) {
+  if (!repository || !repositoryId) {
+    const canRetry = Boolean(repositoryId) && !terminalDetailError;
+    const backLabel = router.canGoBack() ? 'Go back' : 'Go to Home';
     return (
-      <View style={[styles.stateScreen, { paddingTop: insets.top }]}>
-        <Text style={styles.stateTitle}>Couldn&apos;t load this repository</Text>
-        <Text style={styles.stateBody}>
-          {repositoryQuery.error instanceof Error
-            ? repositoryQuery.error.message
-            : 'Please try again.'}
+      <ScrollView style={styles.statePage} contentContainerStyle={[styles.stateScreen, {
+        paddingTop: insets.top + 24, paddingBottom: insets.bottom + 24,
+      }]}>
+        <Text accessibilityRole="header" style={styles.stateTitle}>
+          {canRetry ? 'Couldn’t load this repository' : 'Repository unavailable'}
+        </Text>
+        <Text accessibilityRole="alert" style={styles.stateBody}>
+          {canRetry ? 'Check your connection and try again.'
+            : detailStatus === 401 ? 'Sign in again to view this repository.'
+            : 'This link may be out of date, or the project may no longer be public.'}
         </Text>
         <View style={styles.stateActions}>
-          <Pressable accessibilityRole="button" onPress={goBack} style={styles.secondaryButton}>
-            <Text style={styles.secondaryButtonLabel}>Back</Text>
+          <Pressable accessibilityRole="button" onPress={goBack}
+            style={canRetry ? styles.secondaryButton : styles.retryButton}>
+            <Text style={canRetry ? styles.secondaryButtonLabel : styles.retryLabel}>{backLabel}</Text>
           </Pressable>
-          <Pressable
-            accessibilityRole="button"
-            onPress={() => void repositoryQuery.refetch()}
-            style={styles.retryButton}
-          >
-            <Text style={styles.retryLabel}>Try again</Text>
-          </Pressable>
+          {canRetry && (
+            <Pressable accessibilityRole="button" onPress={() => void repositoryQuery.refetch()} style={styles.retryButton}>
+              <Text style={styles.retryLabel}>Try again</Text>
+            </Pressable>
+          )}
         </View>
-      </View>
+      </ScrollView>
     );
   }
 
@@ -517,13 +512,14 @@ const styles = StyleSheet.create({
   primaryLabel: { color: '#07130A', fontFamily: 'NataSans-Bold', fontSize: 15, flexShrink: 1 },
   githubButton: { alignItems: 'center', justifyContent: 'center', flexGrow: 1, borderColor: REFERENCE_THEME.border, borderRadius: 14, borderWidth: 1, flexDirection: 'row', gap: 8, minHeight: 50, paddingHorizontal: 20 },
   githubButtonLabel: { flexShrink: 1, color: REFERENCE_THEME.text, fontFamily: 'NataSans-SemiBold', fontSize: 14 },
-  stateScreen: { alignItems: 'center', backgroundColor: REFERENCE_THEME.canvas, flex: 1, gap: 14, justifyContent: 'center', paddingHorizontal: 30 },
+  statePage: { flex: 1, backgroundColor: REFERENCE_THEME.canvas },
+  stateScreen: { alignItems: 'center', backgroundColor: REFERENCE_THEME.canvas, flexGrow: 1, gap: 14, justifyContent: 'center', paddingHorizontal: 30 },
   stateTitle: { color: REFERENCE_THEME.text, fontFamily: 'NataSans-SemiBold', fontSize: 20, textAlign: 'center' },
-  stateBody: { color: REFERENCE_THEME.textSecondary, fontFamily: 'NataSans-Regular', fontSize: 14, lineHeight: 21, textAlign: 'center' },
-  stateActions: { flexDirection: 'row', gap: 10 },
-  retryButton: { backgroundColor: REFERENCE_THEME.accent, borderRadius: 12, paddingHorizontal: 18, paddingVertical: 11 },
+  stateBody: { maxWidth: 350, color: REFERENCE_THEME.textSecondary, fontFamily: 'NataSans-Regular', fontSize: 14, lineHeight: 21, textAlign: 'center' },
+  stateActions: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 10 },
+  retryButton: { minHeight: 48, justifyContent: 'center', backgroundColor: REFERENCE_THEME.accent, borderRadius: 12, paddingHorizontal: 18, paddingVertical: 11 },
   retryLabel: { color: '#07130A', fontFamily: 'NataSans-SemiBold', fontSize: 14 },
-  secondaryButton: { borderColor: REFERENCE_THEME.border, borderRadius: 12, borderWidth: 1, paddingHorizontal: 18, paddingVertical: 11 },
+  secondaryButton: { minHeight: 48, justifyContent: 'center', borderColor: REFERENCE_THEME.border, borderRadius: 12, borderWidth: 1, paddingHorizontal: 18, paddingVertical: 11 },
   secondaryButtonLabel: { color: REFERENCE_THEME.text, fontFamily: 'NataSans-SemiBold', fontSize: 14 },
   pressed: { opacity: 0.72 },
 });
