@@ -12,7 +12,7 @@ export type SearchRef = { type: 'repository' | 'person' | 'list'; id: string };
 export type SearchResult = SearchRef & { data: Record<string, unknown> };
 export interface SearchPersistence {
   lexical(request: SearchRequest, work?: SearchWork): Promise<{ id: string; exact: boolean }[]>;
-  people(request: SearchRequest, work?: SearchWork): Promise<SearchRef[]>;
+  people(viewer: string, request: SearchRequest, work?: SearchWork): Promise<SearchRef[]>;
   lists(viewer: string, request: SearchRequest, work?: SearchWork): Promise<SearchRef[]>;
   hydrate(viewer: string, refs: SearchRef[], request: SearchRequest, work?: SearchWork): Promise<SearchResult[]>;
 }
@@ -125,7 +125,7 @@ export class SearchService {
         const repositories = request.group === 'all' || request.group === 'repositories';
         const [lexical, people, lists, semantic] = await settleSearchWork([
           repositories ? this.persistence.lexical(request, retrieval) : [],
-          ['all','people'].includes(request.group) ? this.persistence.people(request, retrieval) : [],
+          ['all','people'].includes(request.group) ? this.persistence.people(viewer, request, retrieval) : [],
           ['all','lists'].includes(request.group) ? this.persistence.lists(viewer, request, retrieval) : [],
           repositories ? this.semantic(request, retrieval.signal).then(body => ({ items: parseSemanticResponse(body, request.search_id), ok: true })).catch(() => ({ items: [], ok: false })) : { items: [], ok: true },
         ] as const);

@@ -185,7 +185,11 @@ export async function getRepositoryDetails(
         )
       ORDER BY (profile.claimed_by_user_id IS NOT NULL) DESC,profile.created_at ASC
       LIMIT 1
-    ) owner_profile ON true
+    ) owner_profile ON (owner_profile.claimed_by_user_id IS NULL OR (
+      owner_profile.claimed_by_user_id NOT IN (SELECT app.social_exclusions(${viewerUserId}::uuid))
+      AND EXISTS (SELECT 1 FROM app.users account
+        WHERE account.user_id=owner_profile.claimed_by_user_id AND account.status='active')
+    ))
     LEFT JOIN app.users owner_user ON owner_user.user_id=owner_profile.claimed_by_user_id
     LEFT JOIN app.follows owner_follow
       ON owner_follow.follower_id=${viewerUserId}::uuid

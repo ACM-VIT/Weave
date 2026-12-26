@@ -1,3 +1,4 @@
+import safetyRoutes from './safetyRoutes.js';
 import { confirmGithubReconnect } from '../controllers/githubReconnectController.js';
 import { profileAvatarRoutes } from '../runtime/profileAvatar.js';
 import { createFeedIntentSessionRouter } from './feedIntentSessionRoutes.js';
@@ -11,6 +12,7 @@ import { githubUnlinkRoutes } from '../runtime/githubUnlink.js';
 const router = Router();
 router.get('/repositories/:repoId/share', product.getRepositoryShare);
 router.use(requireAuth);
+router.use('/safety', safetyRoutes);
 router.post('/onboarding/github-reconnect', confirmGithubReconnect);
 router.use('/users/me/avatar', profileAvatarRoutes);
 router.use('/feed-sessions',createFeedIntentSessionRouter());

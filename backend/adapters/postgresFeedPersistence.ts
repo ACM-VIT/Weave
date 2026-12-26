@@ -388,6 +388,7 @@ export class PostgresFeedPersistence implements FeedPersistencePort, FeedReconci
           FROM app.follows follow
           JOIN app.users followed ON followed.user_id=follow.following_id
           WHERE follow.follower_id IN (SELECT user_id FROM viewer) AND followed.status='active'
+          AND followed.user_id NOT IN (SELECT app.social_exclusions(${userId}::uuid))
             AND followed.github_identity_verified_at IS NOT NULL
           UNION ALL
           SELECT profile.provider_subject,'external:' || profile.profile_id::text,follow.created_at
@@ -445,6 +446,7 @@ export class PostgresFeedPersistence implements FeedPersistencePort, FeedReconci
           ON repo.owner_github_id::text=followed.github_id
         WHERE follow.follower_id=${userId}::uuid
           AND followed.status='active'
+          AND followed.user_id NOT IN (SELECT app.social_exclusions(${userId}::uuid))
           AND followed.github_identity_verified_at IS NOT NULL
           AND followed.github_id IS NOT NULL
           AND repo.status='active'
@@ -551,7 +553,11 @@ export class PostgresFeedPersistence implements FeedPersistencePort, FeedReconci
           )
         ORDER BY (profile.claimed_by_user_id IS NOT NULL) DESC,profile.created_at ASC
         LIMIT 1
-      ) social_profile ON true
+      ) social_profile ON (social_profile.claimed_by_user_id IS NULL OR (
+        social_profile.claimed_by_user_id NOT IN (SELECT app.social_exclusions(${String(serve.user_id)}::uuid))
+        AND EXISTS (SELECT 1 FROM app.users account
+          WHERE account.user_id=social_profile.claimed_by_user_id AND account.status='active')
+      ))
       LEFT JOIN app.users owner_user ON owner_user.user_id=social_profile.claimed_by_user_id
       LEFT JOIN app.follows viewer_follow
         ON viewer_follow.follower_id=${String(serve.user_id)}::uuid
@@ -871,7 +877,11 @@ export class PostgresFeedPersistence implements FeedPersistencePort, FeedReconci
           )
         ORDER BY (profile.claimed_by_user_id IS NOT NULL) DESC,profile.created_at ASC
         LIMIT 1
-      ) social_profile ON true
+      ) social_profile ON (social_profile.claimed_by_user_id IS NULL OR (
+        social_profile.claimed_by_user_id NOT IN (SELECT app.social_exclusions(${viewerUserId ?? null}::uuid))
+        AND EXISTS (SELECT 1 FROM app.users account
+          WHERE account.user_id=social_profile.claimed_by_user_id AND account.status='active')
+      ))
       LEFT JOIN app.users owner_user ON owner_user.user_id=social_profile.claimed_by_user_id
       LEFT JOIN app.follows viewer_follow
         ON viewer_follow.follower_id=${viewerUserId ?? null}::uuid

@@ -120,7 +120,7 @@ async function seed(): Promise<void> {
   `;
 }
 
-integration('registered v2 HTTP paths complete controlled integration flows', async () => {
+integration('registered v2 HTTP paths complete controlled integration flows', async t => {
   Object.assign(process.env, {
     DB_SCHEMA_V2_READS: 'true',
     DB_SCHEMA_V2_WRITES: 'true',
@@ -1475,6 +1475,71 @@ integration('registered v2 HTTP paths complete controlled integration flows', as
       'public List cursors remain bound to the subject');
     await sqlClient`UPDATE app.users SET status='suspended' WHERE user_id=${pageViewer}::uuid`;
     assert.equal((await fetch(publicListsUrl,{headers:authHeaders})).status,404,'inactive owners do not expose public Lists');
+
+    await t.test('block wins against a follow and removes direct, claimed and cached social access', async t => {
+      const { closeSearchSql } = await import('../../db/searchSqlLane.js');
+      t.after(closeSearchSql);
+      const asOwner = { ...otherViewerHeaders, 'content-type': 'application/json' };
+      const request = (path: string, method = 'GET', data?: object, headers = authHeaders) =>
+        fetch(`${base}/api/v2${path}`, { headers, method, body: data && JSON.stringify(data) });
+      const comments = `/repositories/${repoId}/comments`;
+      const target = `/users/${ownerUserId}`;
+      const block = `/safety/blocks/${ownerUserId}`;
+      const follow = `${target}/follow`;
+      const profile = `/profiles/${ownerProfileId}`;
+      const { PostgresSearchPersistence } = await import('../../adapters/postgresSearchPersistence.js');
+      const { parseSearchRequest } = await import('../../services/searchService.js');
+      const search = new PostgresSearchPersistence();
+      const query = parseSearchRequest({ schema_version: 2, search_id: crypto.randomUUID(), query: 'http_owner' });
+      const refs = await search.people(userId, query);
+      assert.ok(refs.some(row => row.id === `user:${ownerUserId}`));
+      assert.equal((await request(comments,'POST',{ body: 'fuck you' },asOwner)).status,422);
+      const posted = await request(comments,'POST',{ body: 'Try a class with a constructor.' },asOwner);
+      assert.equal(posted.status,201);
+      const { data: comment } = await posted.json() as { data: { comment_id: string } };
+      const report = { kind: 'comment', target_id: comment.comment_id, reason: 'spam' };
+      assert.equal((await request('/safety/reports','POST',report,asOwner)).status,404);
+      for (let i=0; i<2; i++) assert.equal((await request('/safety/reports','POST',report)).status,202);
+      const reports = await sqlClient`SELECT report_id,subject_id,evidence FROM app.safety_reports WHERE target_id=${comment.comment_id}::uuid`;
+      assert.equal(reports.length,1);
+      assert.equal(reports[0].subject_id,ownerUserId);
+      assert.equal(reports[0].evidence.body,'Try a class with a constructor.');
+
+      const before = await sqlClient`SELECT followers_count FROM app.user_stats WHERE user_id=${ownerUserId}::uuid`;
+      const [attempt,blocked] = await Promise.all([request(follow,'PUT'),request(block,'PUT')]);
+      assert.ok([204,404].includes(attempt.status));
+      assert.equal(blocked.status,204);
+      assert.equal((await request(block,'PUT')).status,204);
+      assert.equal((await request(follow,'PUT')).status,404);
+      assert.equal((await request(`${profile}/follow`,'PUT')).status,404);
+      assert.equal((await request(`/users/${userId}`,'GET',undefined,asOwner)).status,404);
+      for (const path of [target, profile, `${target}/followers`, `${target}/boards`]) {
+        assert.equal((await request(path)).status,404,path);
+      }
+      assert.deepEqual(await search.hydrate(userId,refs), [], 'old result references are rechecked');
+      assert.deepEqual(await search.people(userId,query), []);
+      const visible = await (await request(comments)).json() as { data: {items: {user_id: string}[]} };
+      assert.ok(!visible.data.items.some(row => row.user_id===ownerUserId));
+      assert.equal((await request(comments,'POST',{ body:'reply',parent_comment_id:comment.comment_id })).status,400);
+      assert.equal((await request(block,'DELETE')).status,204);
+      assert.equal((await request(target)).status,200);
+      const [after] = await sqlClient`SELECT followers_count FROM app.user_stats WHERE user_id=${ownerUserId}::uuid`;
+      assert.equal(after.followers_count,before[0].followers_count,'unblocking must not recreate a follow');
+
+      const id = reports[0].report_id;
+      await sqlClient`UPDATE app.safety_reports SET status='restricted',reviewed_by=session_user,reviewed_at=now()
+        WHERE report_id=${id}::uuid`;
+      assert.equal((await request(comments,'POST',{ body: 'New post' },asOwner)).status,403);
+      const appeal = `/safety/decisions/${id}/appeal`;
+      const feedback = { explanation:'Please check the context.' };
+      assert.equal((await request(appeal,'POST',feedback)).status,404,'only the subject can appeal');
+      assert.equal((await request(appeal,'POST',feedback,asOwner)).status,202);
+      const decisions = await (await request('/safety/decisions','GET',undefined,asOwner)).json() as {
+        data: { items: { report_id:string; appeal:string }[] }
+      };
+      assert.equal(decisions.data.items[0].appeal,'pending');
+      assert.ok(!JSON.stringify(decisions).includes(userId),'do not identify the reporter to the subject');
+    });
 
     const status = await fetch(`${base}/api/internal/v2/operations/status`, {
       headers: { 'x-internal-secret': process.env.INTERNAL_API_SECRET! },
