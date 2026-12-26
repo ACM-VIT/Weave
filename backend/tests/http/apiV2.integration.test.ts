@@ -1576,6 +1576,40 @@ integration('registered v2 HTTP paths complete controlled integration flows', as
       assert.ok(!JSON.stringify(decisions).includes(userId),'do not identify the reporter to the subject');
     });
 
+    await t.test('deletion requires fresh sign-in, revokes every session and cannot target another account', async () => {
+      const owner = crypto.randomUUID();
+      const { authAttemptStartedAt, issueRefreshToken } = await import('../../services/authSessionService.js');
+      await sqlClient`INSERT INTO auth.users(id) VALUES (${owner}::uuid)`;
+      await sqlClient`INSERT INTO app.users(user_id,username) VALUES (${owner}::uuid,${owner})`;
+      const started = await authAttemptStartedAt();
+      await issueRefreshToken(owner, started);
+      const headersFor = (authTime?: string) => ({
+        authorization: 'Bearer ' + jwt.sign({ userId: owner, auth_time: authTime }, process.env.JWT_SECRET!, { expiresIn: '15m' }),
+        'content-type': 'application/json',
+      });
+      const remove = (headers: ReturnType<typeof headersFor>, target = owner) =>
+        fetch(base + '/api/auth/delete-account', { method: 'POST', headers,
+          body: JSON.stringify({ user_id: target, confirmation: 'delete' }) });
+      const recent = headersFor(started);
+      assert.equal((await remove(headersFor())).status, 403, 'refresh alone cannot authorize deletion');
+      assert.equal((await remove(headersFor(new Date(Date.now() - 360_000).toISOString()))).status, 403);
+      assert.equal((await remove(recent, userId)).status, 400);
+      const accepted = await remove(recent);
+      assert.equal(accepted.status, 202);
+      assert.match(accepted.headers.get('set-cookie') ?? '', /refresh_token=;.*Path=\/api\/auth/);
+      const [row] = await sqlClient`SELECT u.status,d.request_id,EXISTS(SELECT FROM app.refresh_tokens WHERE user_id=u.user_id) AS refresh
+        FROM app.users u JOIN app.account_deletions d USING(user_id) WHERE u.user_id=${owner}::uuid`;
+      assert.equal(row.status, 'deleted');
+      assert.equal(row.refresh, false);
+      assert.equal(row.request_id, (await accepted.json() as {data:{request_id:string}}).data.request_id);
+      await assert.rejects(issueRefreshToken(owner, await authAttemptStartedAt()), /session changed/);
+      await assert.rejects(sqlClient`UPDATE app.users SET status='active' WHERE user_id=${owner}::uuid`, /retired/);
+      for (const path of ['users/me', 'feed', 'interactions/batch']) {
+        const response = await fetch(base + '/api/v2/' + path, { headers: recent, method: path === 'users/me' ? 'GET' : 'POST' });
+        assert.equal(response.status, 401, path);
+      }
+    });
+
     const status = await fetch(`${base}/api/internal/v2/operations/status`, {
       headers: { 'x-internal-secret': process.env.INTERNAL_API_SECRET! },
     });

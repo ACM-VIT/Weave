@@ -29,7 +29,7 @@ async function lockAdmissionFence(tx: Transaction, userId: string): Promise<void
 }
 
 async function lockOwner(tx: Transaction, userId: string): Promise<boolean> {
-  const rows = await tx`SELECT user_id FROM app.users WHERE user_id=${userId}::uuid FOR UPDATE`;
+  const rows = await tx`SELECT user_id FROM app.users WHERE user_id=${userId}::uuid AND status='active' FOR UPDATE`;
   return rows.length === 1;
 }
 
@@ -75,16 +75,39 @@ export async function rotateRefreshToken(userId: string, tokenHash: string): Pro
   });
 }
 
+async function revokeSessions(tx: Transaction, userId: string): Promise<void> {
+  await tx`UPDATE app.auth_session_fences SET revoked_at=GREATEST(revoked_at,clock_timestamp())
+    WHERE user_id=${userId}::uuid`;
+  // Keep the cutoff even when a first login has not provisioned the profile.
+  if (!await lockOwner(tx, userId)) return;
+  await tx`UPDATE app.users SET sessions_revoked_at=GREATEST(sessions_revoked_at,clock_timestamp())
+    WHERE user_id=${userId}::uuid`;
+  await tx`DELETE FROM app.refresh_tokens WHERE user_id=${userId}::uuid`;
+  await tx`DELETE FROM app.oauth_codes WHERE user_id=${userId}::uuid`;
+}
+
 export async function revokeRefreshSessions(userId: string): Promise<void> {
   await sqlClient.begin(async tx => {
     await lockAdmissionFence(tx, userId);
-    await tx`UPDATE app.auth_session_fences SET revoked_at=GREATEST(revoked_at,clock_timestamp())
-      WHERE user_id=${userId}::uuid`;
-    // Keep the cutoff even when a first login has not provisioned the profile.
-    if (!await lockOwner(tx, userId)) return;
-    await tx`UPDATE app.users SET sessions_revoked_at=GREATEST(sessions_revoked_at,clock_timestamp())
-      WHERE user_id=${userId}::uuid`;
-    await tx`DELETE FROM app.refresh_tokens WHERE user_id=${userId}::uuid`;
-    await tx`DELETE FROM app.oauth_codes WHERE user_id=${userId}::uuid`;
+    await revokeSessions(tx, userId);
+  });
+}
+
+export async function requestAccountDeletion(userId: string, authTime: string) {
+  return sqlClient.begin(async tx => {
+    await lockAdmissionFence(tx, userId);
+    const [account] = await tx`SELECT u.status,
+      ${authTime}::timestamptz BETWEEN clock_timestamp()-interval '5 minutes' AND clock_timestamp()
+      AND (u.sessions_revoked_at IS NULL OR u.sessions_revoked_at < ${authTime}::timestamptz)
+      AND (f.revoked_at IS NULL OR f.revoked_at < ${authTime}::timestamptz) AS recent
+      FROM app.users u JOIN app.auth_session_fences f USING(user_id)
+      WHERE user_id=${userId}::uuid FOR UPDATE OF u`;
+    if (account?.status !== 'active') throw new SessionRevokedError();
+    if (!account.recent) return null;
+    await revokeSessions(tx, userId);
+    await tx`UPDATE app.users SET status='deleted',updated_at=now() WHERE user_id=${userId}::uuid`;
+    const [receipt] = await tx`INSERT INTO app.account_deletions(user_id) VALUES(${userId}::uuid)
+      RETURNING request_id,requested_at`;
+    return { request_id: String(receipt.request_id), requested_at: receipt.requested_at as Date };
   });
 }

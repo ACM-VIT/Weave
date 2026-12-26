@@ -115,6 +115,8 @@ export class OutboxService {
         AND (${options.attempts ?? null}::text IS NULL
           OR (${options.attempts ?? null}='first' AND candidate.attempts=0)
           OR (${options.attempts ?? null}='retry' AND candidate.attempts>0))
+        AND (candidate.job_type NOT IN ('feedback','onboard') OR NOT EXISTS (
+          SELECT 1 FROM app.account_deletions d WHERE d.user_id=candidate.aggregate_id))
         AND (candidate.job_type<>'model_operation' OR candidate.withdrawal_json IS NOT NULL OR NOT EXISTS(
           SELECT 1 FROM telemetry.ml_outbox predecessor WHERE predecessor.job_type='model_operation'
             AND predecessor.aggregate_id=candidate.aggregate_id AND predecessor.model_operation_version<candidate.model_operation_version

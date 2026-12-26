@@ -1,4 +1,5 @@
 import type { Request, Response, NextFunction } from 'express';
+import { isValidUuid } from '../utils/validators.js';
 import jwt from 'jsonwebtoken';
 import { sendError } from '../utils/response.js';
 
@@ -12,6 +13,7 @@ export interface AuthRequest extends Request {
   user?: {
     userId: string;
     email: string;
+    auth_time?: string;
   };
 }
 
@@ -26,17 +28,13 @@ export async function requireAuth(req: AuthRequest, res: Response, next: NextFun
 
     const token = authHeader.split(' ')[1];
 
-    // Validate the Custom JWT locally (No Supabase network call needed)
-    // This will automatically throw an error to the catch block if tampered/expired
-    const decodedPayload = jwt.verify(token, JWT_SECRET) as { userId: string; email: string };
-
-    // Attach the decoded user data to the request object
-    req.user = decodedPayload;
-    
-    next();
-  } catch (error) {
-    // Safely catches JsonWebTokenError and TokenExpiredError without crashing
-    sendError(res, 401, 'Invalid or expired authentication token.');
-    return;
+    const payload = jwt.verify(token, JWT_SECRET, { algorithms: ['HS256'] });
+    if (typeof payload === 'string' || typeof payload.userId !== 'string' || !isValidUuid(payload.userId)) {
+      return sendError(res, 401, 'Invalid authentication token.');
+    }
+    req.user = { userId: payload.userId, email: payload.email, auth_time: payload.auth_time };
+  } catch {
+    return sendError(res, 401, 'Invalid or expired authentication token.');
   }
+  next();
 }
