@@ -1595,6 +1595,11 @@ integration('registered v2 HTTP paths complete controlled integration flows', as
       assert.equal((await remove(headersFor())).status, 403, 'refresh alone cannot authorize deletion');
       assert.equal((await remove(headersFor(new Date(Date.now() - 360_000).toISOString()))).status, 403);
       assert.equal((await remove(recent, userId)).status, 400);
+      const [parent] = await sqlClient`INSERT INTO app.comments(user_id,repo_id,body)
+        VALUES (${owner}::uuid,${repoId}::uuid,'Parent') RETURNING comment_id`;
+      const [reply] = await sqlClient`INSERT INTO app.comments(user_id,repo_id,parent_comment_id,body)
+        VALUES (${userId}::uuid,${repoId}::uuid,${parent.comment_id}::uuid,'Keep this reply') RETURNING comment_id`;
+      await sqlClient`UPDATE app.repo_engagement SET comments_count=comments_count+2 WHERE repo_id=${repoId}::uuid`;
       const accepted = await remove(recent);
       assert.equal(accepted.status, 202);
       assert.match(accepted.headers.get('set-cookie') ?? '', /refresh_token=;.*Path=\/api\/auth/);
@@ -1609,6 +1614,26 @@ integration('registered v2 HTTP paths complete controlled integration flows', as
         const response = await fetch(base + '/api/v2/' + path, { headers: recent, method: path === 'users/me' ? 'GET' : 'POST' });
         assert.equal(response.status, 401, path);
       }
+
+      const { processAccountDeletion } = await import('../../workers/accountDeletionWorker.js');
+      const run = () => processAccountDeletion(sqlClient, {
+        async eraseProfile() {}, async removePhotos() {}, async verifyIdentityGone() {},
+        async deleteIdentity(id) {
+          // First delivery loses the provider response after the real cascade.
+          const removed = await sqlClient`DELETE FROM auth.users WHERE id=${id}::uuid RETURNING id`;
+          if (removed.length) throw new Error('Lost response');
+        },
+      });
+      const ready = () => sqlClient`UPDATE app.account_deletions SET available_at=now() WHERE user_id=${owner}::uuid`;
+      await ready();
+      assert.deepEqual((await Promise.all([run(),run()])).sort(), ['auth','idle']);
+      await ready();
+      assert.equal(await run(), 'complete');
+      const [survivor] = await sqlClient`SELECT c.parent_comment_id,e.comments_count,
+        (SELECT count(*)::int FROM app.comments WHERE repo_id=e.repo_id) AS actual
+        FROM app.comments c JOIN app.repo_engagement e USING(repo_id) WHERE c.comment_id=${reply.comment_id}::uuid`;
+      assert.equal(survivor.parent_comment_id, null);
+      assert.equal(survivor.comments_count, survivor.actual);
     });
 
     const status = await fetch(`${base}/api/internal/v2/operations/status`, {

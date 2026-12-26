@@ -23,6 +23,7 @@
     "ingest:trending": "tsx scripts/ingest-github-trending.ts",
     "load:feed:v2": "node scripts/load-feed-v2.mjs",
     "test": "npm run typecheck:test && tsx --test --test-concurrency=1 tests/**/*.test.ts",
+    "worker:deletions": "node dist/scripts/process-account-deletions.js",
     "worker:readme": "node dist/scripts/process-readme-summaries.js",
     "readme:regenerate": "tsx scripts/process-readme-summaries.ts",
     "readme:media-backfill": "tsx scripts/backfill-readme-media.ts",
