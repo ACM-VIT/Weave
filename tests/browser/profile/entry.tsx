@@ -70,6 +70,10 @@ async function run() {
     assert(edit.getBoundingClientRect().top >= lastStat.getBoundingClientRect().bottom, 'Edit Profile is below the stats row');
     assert(edit.getBoundingClientRect().height >= 48, 'Edit Profile retains its touch target');
     assert(header.scrollWidth <= header.clientWidth + 1, 'Profile identity spills outside the available width');
+    for (const text of header.querySelectorAll<HTMLElement>('[dir="auto"]')) {
+        assert(text.scrollHeight <= text.clientHeight + 1 && text.scrollWidth <= text.clientWidth + 1,
+            `Profile text is clipped: ${text.textContent}`);
+    }
     edit.click();
     assert(actions.join(',') === 'edit', 'Edit Profile does not invoke a neighboring stat or logout');
     assert(!!list().querySelector('[role="progressbar"][aria-label="Loading Lists"]'), 'Slow collections retain a loading placeholder alongside ready Lists');

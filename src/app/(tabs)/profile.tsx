@@ -41,7 +41,7 @@ export default function ProfileTab() {
 }
 
 function ProfileScreen() {
-  const { width, height } = useWindowDimensions()
+  const { width, height, fontScale } = useWindowDimensions()
   const insets = useSafeAreaInsets()
   const { user, signOut, checkOnboardingStatus, updateUserProfile } = useAuth()
   const isTablet = width >= 768
@@ -143,7 +143,7 @@ function ProfileScreen() {
       <View className="w-full" style={{ maxWidth: isTablet ? 760 : 600, gap: isTablet ? 34 : 28 }}>
         <View className="w-full" style={{ gap: isTablet ? 34 : 28 }}>
           <View className="w-full" style={{ gap: isTablet ? 30 : 25 }}>
-            <ProfileHeader username={username} name={name} job={job} avatarUrl={user?.avatar_url} isTablet={isTablet} isCompact={isCompact} stats={stats} onEdit={openEditor} onChangePhoto={() => setPhotoVisible(true)} onLogout={() => { setLogoutError(""); setLogoutVisible(true) }}
+            <ProfileHeader username={username} name={name} job={job} avatarUrl={user?.avatar_url} isTablet={isTablet} isCompact={width / fontScale < 360} stats={stats} onEdit={openEditor} onChangePhoto={() => setPhotoVisible(true)} onLogout={() => { setLogoutError(""); setLogoutVisible(true) }}
               onGitHubPreferences={() => setGithubPreferencesVisible(true)} githubPreferencesVisible={githubPreferencesVisible}
               githubIcon={<GitHubIcon width={20} height={20} fill={APP_THEME.primary} />} />
           </View>
