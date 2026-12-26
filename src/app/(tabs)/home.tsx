@@ -1,4 +1,5 @@
 import { throwIfAborted } from '../../utils/abort-signal';
+import { TabScreen } from '@/components/navigation/TabScreen';
 import { homeFeedController, homeFeedQueryOptions } from '@/services/homeFeedQuery';
 import { rememberRepositoryPreview } from '@/services/repositoryPreview';
 import { feedSessions } from '@/api/feed-sessions';
@@ -65,7 +66,11 @@ const WEB_FEED_LIST_STYLE =
 const VIEWABILITY_CONFIG = { itemVisiblePercentThreshold: 50 } as const;
 const ACTIVITY_FLUSH_INTERVAL_MS = 8_000;
 
-export default function HomeScreen() {
+export default function HomeTab() {
+  return <TabScreen><HomeScreen /></TabScreen>;
+}
+
+function HomeScreen() {
   const {
     user,
     checkOnboardingStatus,

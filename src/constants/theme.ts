@@ -102,5 +102,6 @@ export const APP_THEME = {
   inactiveAccent: '#77767C',
   borderDark: '#242524',
   tabBarBackground: '#0A0C09',
+  tabBarIndicator: '#20331F',
   tabBarBorder: '#0A0C09',
 } as const;

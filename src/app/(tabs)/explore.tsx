@@ -1,4 +1,5 @@
 import { rememberRepositoryPreview } from '@/services/repositoryPreview';
+import { TabScreen } from '@/components/navigation/TabScreen';
 import { KeyboardSurface } from '@/components/keyboard/keyboard-layout';
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, FlatList, Platform, Pressable, ScrollView, StatusBar, Text, View } from 'react-native';
@@ -33,7 +34,11 @@ function SearchRow({ item, onOpen }: { item: SearchItem; onOpen: (item: SearchIt
   </Pressable>;
 }
 
-export default function ExploreScreen() {
+export default function ExploreTab() {
+  return <TabScreen><ExploreScreen /></TabScreen>;
+}
+
+function ExploreScreen() {
   const insets = useSafeAreaInsets();
   const network = useNetInfo();
   const offline = network.isConnected === false || network.isInternetReachable === false;

@@ -4,6 +4,41 @@ import test from "node:test";
 import { act } from "react";
 import { deferred, type Viewer, startup } from "./support/startup-harness";
 
+test('native tabs defer unvisited screens and retain visited screen state across tab switches', async () => {
+  const React = await import('react');
+  const { create } = await import('react-test-renderer');
+  const { loadSource } = await import('./support/startup-harness');
+  let focused = false;
+  let mounts = 0;
+  const { TabScreen } = loadSource('src/components/navigation/TabScreen.native.tsx', {
+    'expo-router': { useFocusEffect(callback: () => void) {
+      React.useEffect(() => { if (focused) callback(); }, [callback, focused]);
+    } },
+    'react-native-screens/experimental': { SafeAreaView: 'SafeAreaView' },
+  });
+  function Screen() {
+    const [count, setCount] = React.useState(0);
+    React.useEffect(() => { mounts++; }, []);
+    return React.createElement('button', { onClick: () => setCount(n => n + 1) }, count);
+  }
+  const render = () => React.createElement(TabScreen, null, React.createElement(Screen));
+  let root!: ReturnType<typeof create>;
+  await act(async () => { root = create(render()); });
+  try {
+    assert.equal(mounts, 0, 'unvisited native tabs must not start screen work');
+    focused = true;
+    await act(async () => { root.update(render()); });
+    assert.equal(mounts, 1);
+    await act(async () => { root.root.findByType('button').props.onClick(); });
+    focused = false;
+    await act(async () => { root.update(render()); });
+    focused = true;
+    await act(async () => { root.update(render()); });
+    assert.equal(mounts, 1, 'returning to a tab must not remount it');
+    assert.deepEqual(root.root.findByType('button').children, ['1']);
+  } finally { await act(async () => { root.unmount(); }); }
+});
+
 test('session restoration starts while fonts are pending; fonts alone cannot reveal protected navigation', async () => {
   const app = startup({ segments: ['(tabs)'] });
   await app.mount();

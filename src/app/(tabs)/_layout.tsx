@@ -1,4 +1,5 @@
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { APP_THEME, REFERENCE_THEME } from '@/constants/theme';
 import { Tabs } from 'expo-router';
 import { Home, Search, User } from 'lucide-react-native';
 
@@ -7,13 +8,14 @@ export default function TabsLayout() {
   return (
     <Tabs
       initialRouteName="home"
+      backBehavior="initialRoute"
       screenOptions={{
         headerShown: false,
-        tabBarActiveTintColor: '#8EFF7A',
-        tabBarInactiveTintColor: '#FFFFFF',
+        tabBarActiveTintColor: APP_THEME.primary,
+        tabBarInactiveTintColor: REFERENCE_THEME.textStrong,
         tabBarStyle: {
-          backgroundColor: '#090B08',
-          borderTopColor: '#090B08',
+          backgroundColor: APP_THEME.tabBarBackground,
+          borderTopColor: APP_THEME.borderDark,
           borderTopWidth: 0.5,
           height: 64 + Math.max(insets.bottom, 12),
           paddingTop: 6,
@@ -27,8 +29,8 @@ export default function TabsLayout() {
           paddingBottom: 0,
         },
         tabBarLabelStyle: {
-          fontSize: 10,
-          lineHeight: 14,
+          fontSize: 12,
+          lineHeight: 16,
           flexShrink: 0,
           fontWeight: '500',
           marginTop: 4,

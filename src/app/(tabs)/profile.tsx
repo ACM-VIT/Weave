@@ -1,4 +1,5 @@
 import { ProfilePhotoEditor } from '@/components/profile/ProfilePhotoEditor'
+import { TabScreen } from '@/components/navigation/TabScreen';
 import GitHubIcon from '@/assets/icons/github.svg';
 import { useReducedMotion } from 'react-native-reanimated';
 import { KeyboardForm } from '@/components/keyboard/keyboard-layout';
@@ -35,7 +36,11 @@ function boardHref(params: Record<string, string>): Href {
   return { pathname: "/board", params } as unknown as Href
 }
 
-export default function ProfileScreen() {
+export default function ProfileTab() {
+  return <TabScreen><ProfileScreen /></TabScreen>;
+}
+
+function ProfileScreen() {
   const { width, height } = useWindowDimensions()
   const insets = useSafeAreaInsets()
   const { user, signOut, checkOnboardingStatus, updateUserProfile } = useAuth()
