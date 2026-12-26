@@ -34,8 +34,9 @@ test('README layout, linked-image event propagation and independent Tech Stack w
   `}, outfile:path.join(directory,'bundle.js'),bundle:true,platform:'browser',format:'iife',jsx:'automatic',resolveExtensions:['.web.tsx','.tsx','.web.ts','.ts','.web.js','.js','.json'],loader:{'.js':'jsx','.css':'empty'},
     alias:{'react-native':'react-native-web'},define:{'process.env.NODE_ENV':'"development"','__DEV__':'true'},
     plugins:[{name:'summary-transport-and-motion',setup(builder){
-      builder.onResolve({filter:/^expo-blur$|\/ReadmeImagePopup$|\/ReadmeVideoPopup$|readme-external-link$/},args=>({path:args.path,namespace:'readme-media-boundary'}));
-      builder.onLoad({filter:/.*/,namespace:'readme-media-boundary'},args=>({contents:args.path==='expo-blur'?
+      builder.onResolve({filter:/keyboard-layout$|^expo-blur$|\/ReadmeImagePopup$|\/ReadmeVideoPopup$|readme-external-link$/},args=>({path:args.path,namespace:'readme-media-boundary'}));
+      builder.onLoad({filter:/.*/,namespace:'readme-media-boundary'},args=>({contents:args.path.endsWith('keyboard-layout')?
+        "export {View as KeyboardSurface} from 'react-native';":args.path==='expo-blur'?
         "export {View as BlurView} from 'react-native';":args.path.includes('readme-external-link')?
         "export const openReadmeExternalLink=href=>{window.fixture.externalLinks.push(href);document.body.dataset.externalLinks=JSON.stringify(window.fixture.externalLinks);};":
         `import React from'react';export const ${args.path.includes('ReadmeImagePopup')?'ReadmeImagePopup':'ReadmeVideoPopup'}=({url,onClose})=>React.createElement('section',{'aria-label':'README image viewer','data-url':url},React.createElement('button',{'aria-label':'Close fixture image',onClick:onClose},'Close image'));`,resolveDir:process.cwd()}));
