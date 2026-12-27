@@ -490,6 +490,13 @@
       "when": 1795392000007,
       "tag": "0066_report_admission",
       "breakpoints": true
+    },
+    {
+      "idx": 70,
+      "version": "7",
+      "when": 1795392000008,
+      "tag": "0067_repository_discovery_observations",
+      "breakpoints": true
     }
   ]
 }

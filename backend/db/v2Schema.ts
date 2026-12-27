@@ -361,6 +361,7 @@ export const repoStatSnapshots = appSchema.table('repo_stat_snapshots', {
   starCount: integer('star_count').notNull().default(0),
   forkCount: integer('fork_count').notNull().default(0),
   openIssuesCount: integer('open_issues_count').notNull().default(0),
+  isDiscovery: boolean('is_discovery').notNull().default(false),
   observedAt: timestamp('observed_at', { withTimezone: true }).notNull(),
 }, (table) => [uniqueIndex('repo_stat_repo_observed_uidx').on(table.repoId, table.observedAt)]);
 

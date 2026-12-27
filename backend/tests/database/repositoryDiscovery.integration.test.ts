@@ -44,17 +44,37 @@ integration('create-only graph discovery preserves rich content and races safely
     assert.equal(job.payload.repository.readme ?? null, null, 'unknown README is not fabricated');
     const [observed] = await sqlClient`SELECT star_count,fork_count,open_issues_count FROM app.repo_stat_snapshots WHERE repo_id=${created[0].repo_id}::uuid`;
     assert.deepEqual([Number(observed.star_count), Number(observed.fork_count), Number(observed.open_issues_count)], [17, 3, 2]);
-    const concurrent = await Promise.all(Array.from({ length: 4 }, () => persistence.registerDiscoveredRepositories([record(githubIds[2])])));
+    const discovery = { ...record(githubIds[2]), observed_at: '2026-10-27T12:00:00Z' };
+    const full = { ...discovery, observed_at: '2026-10-27T10:00:00Z', star_count: 15,
+      name: 'old-name', full_name: `${owner}/old-name`, url: `https://github.com/${owner}/old-name`,
+      description: 'Previous description', topics: ['old-topic'],
+      readme: '# Real enriched content', readme_source_path: 'README.md' };
+    const concurrent = await Promise.all(Array.from({ length: 4 }, () => persistence.registerDiscoveredRepositories([discovery])));
     assert.equal(concurrent.reduce((sum, rows) => sum + rows.length, 0), 1);
     await Promise.all([
-      persistence.registerDiscoveredRepositories([record(githubIds[2])]),
-      persistence.bulkUpsert([{ ...record(githubIds[2]), readme: '# Real enriched content' }]),
+      persistence.registerDiscoveredRepositories([discovery]),
+      persistence.bulkUpsert([full]),
     ]);
-    const [final] = await sqlClient`SELECT content.readme FROM app.repos repo JOIN app.repo_content content USING(repo_id) WHERE github_id=${githubIds[2]}::bigint`;
-    assert.equal(final.readme, '# Real enriched content');
+    const [final] = await sqlClient`SELECT content.readme,content.readme_source_path,stats.star_count
+      FROM app.repos repo JOIN app.repo_content content USING(repo_id) JOIN app.repo_stat_snapshots stats USING(repo_id)
+      WHERE github_id=${githubIds[2]}::bigint ORDER BY stats.observed_at DESC LIMIT 1`;
+    assert.equal(final.readme, full.readme);
+    assert.equal(final.readme_source_path, full.readme_source_path);
+    assert.equal(final.star_count, discovery.star_count, 'activity counts remain current after delayed enrichment');
+    assert.equal((await persistence.bulkUpsert([full]))[0].changed, false);
     assert.equal(Number((await sqlClient`SELECT count(*) FROM app.repos WHERE github_id=${githubIds[2]}::bigint`)[0].count), 1);
-    const [versions] = await sqlClient`SELECT count(*) FROM telemetry.ml_outbox job JOIN app.repos repo ON job.aggregate_id=repo.repo_id WHERE repo.github_id=${githubIds[2]}::bigint AND job.job_type='repo_index'`;
-    assert.equal(Number(versions.count), 2, 'one initial index and one real enrichment version');
+    const versions = await sqlClient`SELECT job.payload FROM telemetry.ml_outbox job JOIN app.repos repo ON job.aggregate_id=repo.repo_id
+      WHERE repo.github_id=${githubIds[2]}::bigint AND job.job_type='repo_index' ORDER BY (job.payload->>'content_version')::int`;
+    assert.equal(versions.length, 2, 'one initial index and one real enrichment version');
+    const indexed = versions[1].payload.repository;
+    assert.equal(indexed.readme, full.readme);
+    assert.equal(indexed.star_count, discovery.star_count);
+    assert.equal(indexed.full_name, discovery.full_name);
+    assert.equal(indexed.description, discovery.description);
+    assert.deepEqual(indexed.topics, discovery.topics);
+    const [removed] = await persistence.bulkUpsert([{ ...full, observed_at: '2026-10-27T11:00:00Z', readme: null }]);
+    assert.equal(removed.changed, true, 'a newer full observation can remove the README');
+    assert.equal((await persistence.bulkUpsert([full]))[0].changed, false, 'an older delivery cannot undo removal');
   } finally {
     await sqlClient`DELETE FROM telemetry.ml_outbox WHERE aggregate_id IN (SELECT repo_id FROM app.repos WHERE github_id=ANY(${githubIds}::bigint[]))`;
     await sqlClient`DELETE FROM app.repos WHERE github_id=ANY(${githubIds}::bigint[])`;
