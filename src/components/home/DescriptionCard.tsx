@@ -13,6 +13,7 @@ import type { RepositoryDetail } from '@/models/repository';
 
 type DescriptionCardProps = {
   technologies: string[];
+  topics: string[];
   breakdown?: RepositoryDetail['languageBreakdown'];
   totalSize?: number | null;
   compact?: boolean;
@@ -29,6 +30,7 @@ export function stackHeight(compact: boolean) {
 
 export default function DescriptionCard({
   technologies,
+  topics,
   breakdown,
   totalSize,
   compact = false,
@@ -37,7 +39,9 @@ export default function DescriptionCard({
   const gap = compact ? 12 : 16;
   const itemWidth = (availableWidth - gap * 2) / 3;
   const byName = new Map(breakdown?.map(row => [row.name, row]));
-  const languages = technologies.map(name => {
+  const showTopics = technologies.length === 0;
+  const entries = (showTopics ? topics : technologies).map(name => {
+    if (showTopics) return { name, color: undefined, percent: null };
     const entry = byName.get(name);
     const percent = entry?.percentage ?? (entry?.size != null && totalSize && totalSize > 0
       ? 100 * entry.size / totalSize : null);
@@ -46,7 +50,7 @@ export default function DescriptionCard({
       : entry?.color;
     return { name, color: color ?? '#8E8E93', percent };
   });
-  const measured = languages.filter(language => language.percent != null && language.percent > 0);
+  const measured = entries.filter(language => language.percent != null && language.percent > 0);
   const saveSwipeGesture = React.useContext(SaveSwipeGestureContext);
   const techStackScrollGesture = React.useMemo(() => {
     const gesture = Gesture.Native().shouldCancelWhenOutside(false);
@@ -58,7 +62,7 @@ export default function DescriptionCard({
     <View style={[styles.card, compact && styles.compact, { minHeight: stackHeight(compact) }]}>
       <View style={styles.headingRow}>
         <Layers size={12} color={REFERENCE_THEME.textSecondary} strokeWidth={2} />
-        <Text style={styles.heading}>TECH STACK</Text>
+        <Text style={styles.heading}>{showTopics ? 'TOPICS' : 'TECH STACK'}</Text>
       </View>
       {measured.length > 0 && (
         <View style={styles.bar} aria-hidden>
@@ -75,11 +79,11 @@ export default function DescriptionCard({
           nestedScrollEnabled
           showsHorizontalScrollIndicator={false}
         >
-          {languages.map(({ name, color, percent }) => (
-            <View key={name} style={[styles.item, { minWidth: itemWidth }]}>
-              <View style={[styles.dot, { backgroundColor: color }]} />
+          {entries.map(({ name, color, percent }) => (
+            <View key={name} style={[styles.item, !showTopics && { minWidth: itemWidth }]}>
+              {color && <View style={[styles.dot, { backgroundColor: color }]} />}
               <Text style={styles.label} numberOfLines={1}
-                accessibilityLabel={percent == null ? name : `${name}, ${Number(percent.toFixed(1))}%`}>{name}</Text>
+                accessibilityLabel={percent == null ? name : `${name}, ${Number(percent.toFixed(1))}%`}>{showTopics ? `#${name}` : name}</Text>
             </View>
           ))}
         </ScrollView>

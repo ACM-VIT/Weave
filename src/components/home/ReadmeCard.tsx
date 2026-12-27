@@ -75,7 +75,8 @@ export default function ReadmeCard({
   const statusText = noReadme ? 'This project has no README.'
     : summaryQuery.isError ? "Couldn’t load the README summary."
     : summaryQuery.data?.status === 'failed' ? 'README summary unavailable.'
-    : summaryQuery.data?.status === 'pending' || summaryQuery.data?.status === 'processing' ? 'Summary in progress.'
+    : summaryQuery.data?.status === 'processing' ? 'Summary in progress.'
+    : summaryQuery.data?.status === 'pending' ? 'No preview available yet.'
       : !isActive || summaryQuery.isLoading ? 'Checking for a summary…' : 'README summary unavailable.';
   const roomy = !compact && slotHeight >= 320;
   const reader = summaryAvailable && !compact && !noReadme;

@@ -251,12 +251,10 @@ export function RepositoryScreen({
   const railWidth = Math.max(48, Math.min(76, Math.round(46 * fontScale)));
   const railGap = compact ? 4 : 8;
   const bodyGap = veryShort ? 4 : compact ? 8 : 12;
-  // Keep the full project text in the detail view and in the accessible link.
-  const purpose = repository.description?.match(/^.*?[.!?](?=\s)/)?.[0] ?? repository.description;
   const technologies = repository.languages.length
     ? repository.languages
     : repository.primaryLanguage ? [repository.primaryLanguage] : [];
-  const showStack = !hideStack && technologies.length > 0;
+  const showStack = !hideStack && (technologies.length > 0 || repository.topics.length > 0);
   const availableStackWidth = Math.max(pageWidth - bodyLeft - outerRight, 1);
   const availableCardWidth = Math.max(availableStackWidth - railWidth - railGap, 1);
   const bodyStyle: StyleProp<ViewStyle> = {
@@ -457,9 +455,9 @@ export function RepositoryScreen({
                 <ChevronRight style={{ flexShrink: 0 }} color={REFERENCE_THEME.textSecondary} size={compact ? 19 : 23} />
               ) : null}
             </View>
-            {purpose ? (
+            {repository.description ? (
               <Text style={styles.description} numberOfLines={1}>
-                {purpose}
+                {repository.description}
               </Text>
             ) : null}
           </Pressable>
@@ -528,6 +526,7 @@ export function RepositoryScreen({
           <DescriptionCard
             availableWidth={availableStackWidth}
             technologies={technologies}
+            topics={repository.topics}
             breakdown={repository.languageBreakdown}
             totalSize={repository.languageTotalSize}
             compact={compact}
