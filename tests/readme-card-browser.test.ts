@@ -207,6 +207,7 @@ test('README layout, linked-image event propagation and independent Tech Stack w
   };
   for(const {width,height,left=0,right=0,textScale=1}of[
     {width:320,height:568},
+    {width:412,height:915},
     {width:412,height:915,textScale:1.5},
     {width:900,height:900,left:32,right:24},
   ]){
@@ -236,6 +237,7 @@ test('README layout, linked-image event propagation and independent Tech Stack w
     assert.ok(bounds.summaryTop>=bounds.detailsBottom && bounds.railTop>=bounds.detailsBottom,'the project details stay above the summary and actions');
     assert.ok(bounds.gaps.every((gap:number)=>gap>=0&&gap<=16),'feed actions stay close without overlapping on tall screens');
     assert.ok(bounds.stack.top>=Math.max(bounds.summaryBottom,bounds.railBottom)&&bounds.stack.bottom<=bounds.ownerTop,'tech stack fits between the reader and owner');
+    assert.ok(bounds.stack.top - bounds.railBottom <= 16, 'Share stays just above the tech stack on tall screens');
     assert.ok(bounds.ownerTop>(height-76)/2&&bounds.lessTop>(height-76)/2,'owner and feed controls stay in the lower half');
     assert.ok(bounds.lessBottom<=height-76,'Not interested stays above the tab bar');
     assert.equal(bounds.overflow,false);

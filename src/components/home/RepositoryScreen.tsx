@@ -517,9 +517,8 @@ export function RepositoryScreen({
             <View style={[styles.actionRail, {
               width: railWidth,
               gap: veryShort ? 0 : compact ? 6 : 10,
-              // Split extra height around the actions without depending on each project’s metadata.
-              paddingBottom: (veryShort ? 0 : Math.max(0, (usableHeight - 636) / 2))
-                + (!hideStack && !showStack ? stackHeight(compact) + bodyGap : 0),
+              // Keep Share just above the stack, even when a project has no language data.
+              paddingBottom: !hideStack && !showStack ? stackHeight(compact) + bodyGap : 0,
             }]}>
               {actions}
             </View>
