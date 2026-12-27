@@ -37,8 +37,6 @@ type ReadmeCardProps = {
   compact?: boolean;
 };
 
-// Show the delivered card immediately. Skip the optional digest request on quick swipes.
-const SUMMARY_DWELL_MS = 450;
 const ACTION_HEIGHT = 48;
 
 export default function ReadmeCard({
@@ -50,15 +48,7 @@ export default function ReadmeCard({
   onOpenReadme,
   compact = false,
 }: ReadmeCardProps) {
-  const [settledId, setSettledId] = React.useState<string | null>(null);
-  if (!isActive && settledId !== null) setSettledId(null);
-  React.useEffect(() => {
-    if (!isActive) return;
-    const timer = setTimeout(() => setSettledId(repository.id), SUMMARY_DWELL_MS);
-    return () => clearTimeout(timer);
-  }, [isActive, repository.id]);
-  const settled = isActive && settledId === repository.id;
-  const summaryQuery = useRepositoryReadmeSummary(repository, settled);
+  const summaryQuery = useRepositoryReadmeSummary(repository, isActive);
   const [slotHeight, setSlotHeight] = React.useState(0);
   const preview = useMemo(
     () => summaryQuery.digest
@@ -86,7 +76,7 @@ export default function ReadmeCard({
     : summaryQuery.isError ? "Couldn’t load the README summary."
     : summaryQuery.data?.status === 'failed' ? 'README summary unavailable.'
     : summaryQuery.data?.status === 'pending' || summaryQuery.data?.status === 'processing' ? 'Summary in progress.'
-      : !settled || summaryQuery.isLoading ? 'Checking for a summary…' : 'README summary unavailable.';
+      : !isActive || summaryQuery.isLoading ? 'Checking for a summary…' : 'README summary unavailable.';
   const roomy = !compact && slotHeight >= 320;
   const reader = summaryAvailable && !compact && !noReadme;
   const lineHeight = compact ? 21 : roomy ? 27 : 24;

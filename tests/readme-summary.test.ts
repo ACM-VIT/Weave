@@ -1,6 +1,10 @@
-import test from "node:test";
-import { describe } from "node:test";
+import test, { describe } from "node:test";
 import assert from "node:assert/strict";
+import React, { act } from 'react';
+import { create } from 'react-test-renderer';
+import * as queries from '@tanstack/react-query';
+import { authSessionLifecycle } from '../src/api/session-lifecycle';
+import { loadActionComponent } from './fixtures/repository-action-components';
 import { parseReadmeDigest, readmeSummaryQueryKey, readmeDigestMarkdown, resolveReadmeDigest, type ReadmeDigest } from "../src/models/readme-digest";
 import { prepareReadmePreview, prepareReadmeSummaryDocument, normalizeOptionalRepositoryText, normalizeRepositoryCardSummary, prepareReadmeForDisplay, readmePreviewLineCount, README_CARD_SUMMARY_MAX_CHARACTERS, README_MAX_CHARACTERS, README_SUMMARY_PENDING } from "../src/utils/readme";
 import { mapRepositoryDetail } from "../src/utils/repository-mapper";
@@ -74,6 +78,49 @@ describe("readme digest", () => {
   test('digest query caches separate canonical content versions and accounts',()=>{
     assert.notDeepEqual(readmeSummaryQueryKey('viewer','repo',4),readmeSummaryQueryKey('viewer','repo',5));
     assert.notDeepEqual(readmeSummaryQueryKey('viewer','repo',4),readmeSummaryQueryKey('other','repo',4));
+  });
+
+  test('scrolling cancels a skipped preview and reuses the next excerpt on its first visible render', async t => {
+    const previous = (globalThis as any).IS_REACT_ACT_ENVIRONMENT;
+    (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+    t.after(() => { (globalThis as any).IS_REACT_ACT_ENVIRONMENT = previous; });
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const client = new queries.QueryClient();
+    const requests: string[] = [];
+    const { usePrepareNextReadmeSummary, useRepositoryReadmeSummary } = loadActionComponent('src/hooks/use-repository-readme-summary.ts', {
+      '@tanstack/react-query': queries,
+      '@/models/readme-digest': { readmeSummaryQueryKey, resolveReadmeDigest },
+      '@/api/session-lifecycle': { authSessionLifecycle },
+      '@/api/repositories': { fetchRepositoryReadmeSummary: async (id: string) => {
+        requests.push(id);
+        return { status: 'pending', content_version: 4, summary: null, excerpt: 'Cached excerpt' };
+      } },
+      '@react-native-community/netinfo': { useNetInfo: () => ({ isConnected: true }) },
+      'expo-router': { useIsFocused: () => true },
+      native: { AppState: { currentState: 'active', addEventListener: () => ({ remove() {} }) } },
+    });
+    const renders: string[] = [];
+    function Card({ id, visible }: { id: string; visible: boolean }) {
+      const repo = { id, contentVersion: 4 };
+      usePrepareNextReadmeSummary(visible ? undefined : repo);
+      const result = useRepositoryReadmeSummary(repo, visible);
+      if (visible) renders.push(result.data?.excerpt);
+      return null;
+    }
+    const card = (id: string, visible = false) => React.createElement(queries.QueryClientProvider, { client },
+      React.createElement(Card, { id, visible }));
+    let root!: ReturnType<typeof create>;
+    await act(async () => { root = create(card('skipped')); });
+    try {
+      await act(async () => root.update(card('next')));
+      await act(async () => t.mock.timers.tick(1000));
+      await act(async () => root.update(card('next', true)));
+      assert.equal(renders[0], 'Cached excerpt');
+      assert.deepEqual(requests, ['next']);
+    } finally {
+      await act(async () => root.unmount());
+      client.clear();
+    }
   });
 });
 
