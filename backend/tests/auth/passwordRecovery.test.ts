@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
 import test from 'node:test';
 
 import { updatePasswordFromRecoverySession } from '../../services/passwordRecoveryService.js';
@@ -355,12 +356,15 @@ test('auth HTTP admission refuses Redis failure and invalid counters without rea
   const filename=fileURLToPath(new URL('../../middlewares/securityMiddleware.ts',import.meta.url));
   const require=createRequire(filename);
   let outcome: number | string | Error = 1, admitted=0;
-  const redis={async eval(){if(outcome instanceof Error)throw outcome;return outcome;}};
-  const box={exports:{}};
+  const redis={duplicate(){return this;},once(){},on(){},async eval(){if(outcome instanceof Error)throw outcome;return outcome;}};
   const source=ts.transpileModule(readFileSync(filename,'utf8'),{fileName:filename,compilerOptions:{module:ts.ModuleKind.CommonJS,esModuleInterop:true}}).outputText;
-  new Function('require','module','exports',source)((name:string)=>name==='../config/redis.js'?redis:require(name),box,box.exports);
-  const {authRateLimit}=box.exports as typeof import('../../middlewares/securityMiddleware.js');
-  const app=express();app.use('/api/auth',authRateLimit);
+  function loadAdmission(client: unknown) {
+    const box={exports:{}};
+    new Function('require','module','exports',source)((name:string)=>name==='../config/redis.js'?client:require(name),box,box.exports);
+    return (box.exports as typeof import('../../middlewares/securityMiddleware.js')).authRateLimit;
+  }
+  let admission=loadAdmission(redis);
+  const app=express();app.use('/api/auth',(req,res,next)=>admission(req,res,next));
   app.post('/api/auth/login',(_req,res)=>{admitted++;res.status(204).end();});
   app.get('/api/v2/probe',(_req,res)=>res.status(204).end());
   const server=app.listen(0,'127.0.0.1');await new Promise<void>(resolve=>server.listening?resolve():server.once('listening',resolve));
@@ -383,4 +387,35 @@ test('auth HTTP admission refuses Redis failure and invalid counters without rea
   assert.equal((await fetch(base+'/api/v2/probe')).status,204,'the auth outage policy does not block unrelated product routes');
   outcome=1;
   assert.equal((await fetch(base+'/api/auth/login',{method:'POST'})).status,204,'admission recovers when Redis does');
+
+  // Delay a real EVAL reply until after the HTTP handler has timed out.
+  const {createServer}=await import('node:net');
+  const {Redis}=await import('ioredis');
+  let delayed: import('node:net').Socket | undefined;
+  const stalled=createServer(socket=>socket.on('data',data=>{
+    if (/\beval\b/i.test(data.toString())) delayed=socket;
+    else if (/\bping\b/i.test(data.toString())) socket.write('+PONG\r\n');
+  }));
+  await new Promise<void>(resolve=>stalled.listen(0,'127.0.0.1',resolve));
+  const endpoint=stalled.address();assert.ok(endpoint&&typeof endpoint==='object');
+  let connection!:InstanceType<typeof Redis>;
+  try {
+    admission=loadAdmission({
+      duplicate(options: import('ioredis').RedisOptions) {
+        connection=new Redis(endpoint.port,'127.0.0.1',{...options,enableReadyCheck:false,disableClientInfo:true});
+        return connection;
+      },
+      once(){},
+    });
+    await once(connection,'ready',{signal:AbortSignal.timeout(3000)});
+    const timeout=await fetch(base+'/api/auth/login',{method:'POST',signal:AbortSignal.timeout(3000)});
+    assert.equal(timeout.status,503);
+    assert.ok(delayed);
+    delayed.write(':1\r\n');
+    // The next response proves the late success was consumed in wire order.
+    assert.equal(await connection.ping(), 'PONG');
+    assert.equal(admitted,2);
+  } finally {
+    connection?.disconnect();stalled.close();
+  }
 });

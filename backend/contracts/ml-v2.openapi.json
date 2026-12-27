@@ -489,6 +489,17 @@
             ],
             "title": "Feedback Version"
           },
+          "first_occurrence": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Occurrence"
+          },
           "occurred_at": {
             "format": "date-time",
             "title": "Occurred At",
@@ -1598,6 +1609,22 @@
           }
         ],
         "properties": {
+          "candidate_repo_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                "maxItems": 500,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Candidate Repo Ids"
+          },
           "context": {
             "$ref": "#/components/schemas/RecommendationContext"
           },

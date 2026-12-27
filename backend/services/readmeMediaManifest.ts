@@ -130,51 +130,29 @@ function isBadgeImage(source: string, alt: string): boolean {
   return BADGE_PATTERN.test(`${alt} ${source}`);
 }
 
-type ImageCandidate = { alt: string; source: string };
-
-function readmeImageCandidates(markdown: string): ImageCandidate[] {
-  const candidates: ImageCandidate[] = [];
-  marked.walkTokens(marked.lexer(markdown.slice(0, 1_000_000)), token => {
-    if (token.type === 'image') candidates.push({ alt: token.text, source: token.href });
-    if (token.type === 'html') for (const candidate of scanReadmeHtmlMediaCandidates(token.raw)) {
-      if (candidate.kind === 'image') candidates.push({ alt: candidate.alt, source: candidate.source });
-    }
-  });
-  return candidates;
-}
-
-function previewImage(markdown: string, context: ReadmeMediaContext): ReadmeMediaImage | null {
-  const candidates = readmeImageCandidates(markdown).map((candidate, index) => ({
-    alt: decodeBasicHtmlEntities(candidate.alt).trim(), index,
-    url: resolveMediaUrl(candidate.source, context),
-  })).filter((candidate): candidate is { alt: string; index: number; url: string } =>
-    Boolean(candidate.url) && !isBadgeImage(candidate.url ?? '', candidate.alt));
-  candidates.sort((left, right) => Number(PREFERRED_PREVIEW_PATTERN.test(`${right.alt} ${right.url}`))
-    - Number(PREFERRED_PREVIEW_PATTERN.test(`${left.alt} ${left.url}`)) || left.index - right.index);
-  return candidates.length ? { alt: candidates[0].alt || 'Repository preview', url: candidates[0].url } : null;
-}
-
-function summaryImages(markdown: string, context: ReadmeMediaContext): ReadmeMediaImage[] {
+function readmeMedia(markdown: string, context: ReadmeMediaContext) {
   const images: ReadmeMediaImage[] = [];
   const seen = new Set<string>();
-  const add = (candidate: ImageCandidate) => {
-    const url = resolveMediaUrl(candidate.source, context);
-    const alt = decodeBasicHtmlEntities(candidate.alt).trim();
-    if (!url || seen.has(url) || isBadgeImage(url, alt) || images.length >= MAX_README_MEDIA_ITEMS) return;
-    seen.add(url); images.push({ alt: alt || 'Repository image', url });
-  };
-  marked.walkTokens(marked.lexer(markdown.slice(0, 1_000_000)), token => {
-    if (token.type === 'image') add({ source: token.href, alt: token.text });
-    if (token.type === 'html') for (const candidate of scanReadmeHtmlMediaCandidates(token.raw)) {
-      if (candidate.kind === 'image') add(candidate);
-    }
-  });
-  return images;
-}
-
-function summaryVideos(markdown: string, context: ReadmeMediaContext): string[] {
   const videos = new Set<string>();
-  const add = (source: string) => {
+  let poster: ReadmeMediaImage | null = null;
+  let preferred = false;
+
+  const addImage = (source: string, text: string) => {
+    if (preferred && images.length >= MAX_README_MEDIA_ITEMS) return;
+    const url = resolveMediaUrl(source, context);
+    const alt = decodeBasicHtmlEntities(text).trim();
+    if (!url || isBadgeImage(url, alt)) return;
+    // A later image can be the best poster even beyond the summary limit.
+    if (!preferred) {
+      preferred = PREFERRED_PREVIEW_PATTERN.test(`${alt} ${url}`);
+      if (!poster || preferred) poster = { alt: alt || 'Repository preview', url };
+    }
+    if (images.length < MAX_README_MEDIA_ITEMS && !seen.has(url)) {
+      seen.add(url);
+      images.push({ alt: alt || 'Repository image', url });
+    }
+  };
+  const addVideo = (source: string) => {
     if (videos.size >= MAX_README_MEDIA_ITEMS) return;
     const url = resolveMediaUrl(source, context);
     if (!url) return;
@@ -187,12 +165,14 @@ function summaryVideos(markdown: string, context: ReadmeMediaContext): string[] 
     if (direct || attachment) videos.add(url);
   };
   marked.walkTokens(marked.lexer(markdown.slice(0, 1_000_000)), token => {
-    if (token.type === 'link') add(token.href);
+    if (token.type === 'image') addImage(token.href, token.text);
+    if (token.type === 'link') addVideo(token.href);
     if (token.type === 'html') for (const candidate of scanReadmeHtmlMediaCandidates(token.raw)) {
-      if (candidate.kind === 'video') add(candidate.source);
+      if (candidate.kind === 'image') addImage(candidate.source, candidate.alt);
+      if (candidate.kind === 'video') addVideo(candidate.source);
     }
   });
-  return [...videos];
+  return { poster, images, videos: [...videos] };
 }
 
 export function deriveReadmeMediaManifest(input: {
@@ -208,9 +188,7 @@ export function deriveReadmeMediaManifest(input: {
     content_hash: input.contentHash,
     readme_available: input.markdown !== null,
     representation: 'deferred',
-    poster: previewImage(markdown, input.context),
-    images: summaryImages(markdown, input.context),
-    videos: summaryVideos(markdown, input.context),
+    ...readmeMedia(markdown, input.context),
   };
   if (isCurrentReadmeMediaManifest(manifest, input.contentVersion, input.contentHash)) return manifest;
   return {

@@ -182,7 +182,7 @@ export async function processInteractionBatchV2InTransaction(
   const impressions = deltas.filter(row => row.impressions > 0);
   if (impressions.length) await tx`UPDATE app.repo_engagement target SET views_count=target.views_count+input.impressions,updated_at=now()
     FROM jsonb_to_recordset(${JSON.stringify(impressions)}::jsonb) AS input(repo_id uuid,impressions bigint) WHERE target.repo_id=input.repo_id`;
-  if (deltas.length) await tx`
+  const totals = deltas.length ? await tx`
     INSERT INTO telemetry.user_repo_engagement(user_id,repo_id,impressions,readme_opens,github_opens,shares,total_dwell_ms,feedback_score,last_event_at)
     SELECT ${userId}::uuid,repo_id,impressions,readme_opens,github_opens,shares,total_dwell_ms,feedback_score,last_event_at
     FROM jsonb_to_recordset(${JSON.stringify(deltas)}::jsonb) AS input(repo_id uuid,impressions integer,readme_opens integer,
@@ -195,7 +195,23 @@ export async function processInteractionBatchV2InTransaction(
       total_dwell_ms=telemetry.user_repo_engagement.total_dwell_ms+EXCLUDED.total_dwell_ms,
       feedback_score=telemetry.user_repo_engagement.feedback_score+EXCLUDED.feedback_score,
       last_event_at=GREATEST(telemetry.user_repo_engagement.last_event_at,EXCLUDED.last_event_at)
-  `;
+    RETURNING repo_id,readme_opens AS readme_open,github_opens AS github_open,shares AS share
+  ` : [];
+  if (!modelLane && feedback.length) {
+    // The feed-state lock serializes this viewer. Walk the accepted events
+    // backwards from the committed totals to identify each first occurrence
+    // without querying history or trusting a flag from the client.
+    const counts = new Map(totals.map(row => [String(row.repo_id), row]));
+    for (let i = feedback.length - 1; i >= 0; i--) {
+      const { payload } = feedback[i]!;
+      const type = payload.event_type;
+      if (type !== 'readme_open' && type !== 'github_open' && type !== 'share') continue;
+      const row = counts.get(payload.repo_id);
+      if (!row || row[type] < 1) throw new Error('Missing engagement counter for accepted feedback.');
+      payload.first_occurrence = row[type] === 1;
+      row[type]--;
+    }
+  }
   if (feedback.length) {
     await tx`UPDATE telemetry.interaction_events target SET feedback_version=input.feedback_version
       FROM jsonb_to_recordset(${JSON.stringify(feedback)}::jsonb) AS input(event_id uuid,feedback_version bigint) WHERE target.event_id=input.event_id`;

@@ -19,6 +19,7 @@ type VerifiedGithubClaim = {
 };
 
 type GithubProfileIdentity = {
+  kind?: 'user' | 'organization';
   githubId: string;
   githubHandle: string;
 };
@@ -182,7 +183,7 @@ export async function reconcileGithubProfileForIngestion(
   if (!canonical) {
     const inserted = await tx`
       INSERT INTO app.social_profiles(provider,provider_subject,handle,profile_kind)
-      VALUES ('github',${githubId},${identity.githubHandle},'unknown')
+      VALUES ('github',${githubId},${identity.githubHandle},${identity.kind ?? 'unknown'})
       ON CONFLICT DO NOTHING
       RETURNING profile_id,provider_subject,handle,claimed_by_user_id,status
     `;
@@ -267,6 +268,8 @@ export async function reconcileGithubProfileForIngestion(
     UPDATE app.social_profiles
     SET provider_subject=${githubId},
         handle=${identity.githubHandle},
+        profile_kind=CASE WHEN claimed_by_user_id IS NULL
+          THEN COALESCE(${identity.kind ?? null},profile_kind) ELSE profile_kind END,
         status='active',
         updated_at=now()
     WHERE profile_id=${canonicalId}::uuid

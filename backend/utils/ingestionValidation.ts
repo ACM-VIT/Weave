@@ -60,6 +60,7 @@ export function isRepositoryUpsert(value: unknown): value is RepositoryUpsert {
   if (typeof item.github_id !== 'string' || !/^[0-9]{1,32}$/.test(item.github_id)) return false;
   if (typeof item.owner_github_id !== 'string' || !/^[0-9]{1,32}$/.test(item.owner_github_id)) return false;
   try { validateRepositoryLineage(item as RepositoryLineage,item.github_id); } catch { return false; }
+  if (item.owner_kind !== undefined && item.owner_kind !== 'user' && item.owner_kind !== 'organization') return false;
   try { if (item.lifecycle != null) validateRepositoryLifecycle(item.lifecycle); } catch { return false; }
   try { if (hasLanguageObservation(normalizeRepositoryLanguages(item.languages, item))) repositoryObservationMicros(item.observed_at); } catch { return false; }
   const githubId = BigInt(item.github_id);

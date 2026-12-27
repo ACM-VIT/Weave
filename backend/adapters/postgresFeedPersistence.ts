@@ -127,7 +127,7 @@ export class PostgresFeedPersistence implements FeedPersistencePort, FeedReconci
 
   async getGenerationContext(userId: string): Promise<import('../ports/feedPersistencePort.js').FeedGenerationContext | null> {
     const rows = await sqlClient`
-      SELECT state.feed_version,u.profile_version,state.model_policy_sha256,
+      SELECT state.feed_version,state.feedback_version,u.profile_version,state.model_policy_sha256,
         COALESCE(job.profile_version=u.profile_version,false) AS delivered
       FROM app.users u JOIN app.user_feed_state state USING(user_id)
       LEFT JOIN telemetry.feed_prewarm_jobs job USING(user_id)
@@ -139,7 +139,7 @@ export class PostgresFeedPersistence implements FeedPersistencePort, FeedReconci
       await this.getFeedVersion(userId);
       return this.getGenerationContext(userId);
     }
-    return rows[0] ? { feedVersion: BigInt(rows[0].feed_version),
+    return rows[0] ? { feedVersion: BigInt(rows[0].feed_version), feedbackVersion: BigInt(rows[0].feedback_version),
       profileVersion: BigInt(rows[0].profile_version), delivered: rows[0].delivered === true,
       ...(rows[0].model_policy_sha256?{modelPolicySha256:String(rows[0].model_policy_sha256)}:{}) } : null;
   }
@@ -213,10 +213,8 @@ export class PostgresFeedPersistence implements FeedPersistencePort, FeedReconci
     });
   }
 
-  async listExcludedRepositoryIds(userId: string, sessionId: string | undefined, limit: number): Promise<string[]> {
-    const boundedLimit = Number.isFinite(limit) ? Math.max(0, Math.min(Math.trunc(limit), 500)) : 0;
-    if (!boundedLimit) return [];
-    const rows = await sqlClient`
+  private exposureHistory(userId: string, sessionId: string | undefined) {
+    return sqlClient`
       WITH exposures AS (
         -- Preserve the original serve/interaction history budget first. Exact
         -- familiarity eligibility remains authoritative beyond these ML hints.
@@ -252,9 +250,35 @@ export class PostgresFeedPersistence implements FeedPersistencePort, FeedReconci
             SELECT 1 FROM telemetry.feed_serves origin WHERE origin.serve_id=event.serve_id
               AND origin.user_id=event.user_id AND origin.created_at>=${this.exposureResetAt}::timestamptz
           ))
+        UNION ALL
+        -- Current dislikes outlive recent telemetry. Fill remaining hint slots
+        -- without displacing recent serves or verified GitHub familiarity.
+        SELECT repo_id,updated_at AS observed_at,3 AS priority
+        FROM app.reactions WHERE user_id=${userId}::uuid AND reaction='dislike'
       )
+    `;
+  }
+
+  async listExcludedRepositoryIds(userId: string, sessionId: string | undefined, limit: number): Promise<string[]> {
+    const boundedLimit = Number.isFinite(limit) ? Math.max(0, Math.min(Math.trunc(limit), 500)) : 0;
+    if (!boundedLimit) return [];
+    const rows = await sqlClient`
+      ${this.exposureHistory(userId, sessionId)}
       SELECT repo_id FROM exposures GROUP BY repo_id
       ORDER BY min(priority),max(observed_at) DESC,repo_id LIMIT ${boundedLimit}
+    `;
+    return rows.map(row => String(row.repo_id));
+  }
+
+  async listUnseenRepositoryIds(userId: string, sessionId: string | undefined, reserved: string[]): Promise<string[]> {
+    // Use the complete history inside PostgreSQL. Only bounded identities
+    // cross the service boundary, and ML still owns eligibility and ranking.
+    const rows = await sqlClient`
+      ${this.exposureHistory(userId, sessionId)}
+      SELECT repo.repo_id FROM app.repos repo
+      WHERE repo.status='active' AND NOT (repo.repo_id = ANY(${reserved}::uuid[]))
+        AND NOT EXISTS (SELECT 1 FROM exposures WHERE exposures.repo_id=repo.repo_id)
+      ORDER BY repo.repo_id LIMIT 501
     `;
     return rows.map(row => String(row.repo_id));
   }

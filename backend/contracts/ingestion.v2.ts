@@ -8,6 +8,7 @@ export interface RepositoryUpsert extends RepositoryLineage, RepositoryLanguageO
   github_id: string;
   github_node_id?: string | null;
   owner_github_id: string;
+  owner_kind?: 'user' | 'organization';
   full_name: string;
   owner: string;
   name: string;

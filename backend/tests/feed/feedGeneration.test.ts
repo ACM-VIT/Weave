@@ -24,10 +24,12 @@ const otherRepoId = '00000000-0000-4000-8000-000000000003';
 class GenerationPersistence implements FeedPersistencePort {
   async listPreferenceEligibleRepositoryIds(_userId: string, repoIds: string[]) { return repoIds; }
   profileVersion = 1n;
+  feedbackVersion = 0n;
   delivered = true;
   served = false;
   async getGenerationContext() {
-    return { feedVersion: await this.getFeedVersion(), profileVersion: this.profileVersion, delivered: this.delivered };
+    return { feedVersion: await this.getFeedVersion(), profileVersion: this.profileVersion, delivered: this.delivered,
+      feedbackVersion: this.feedbackVersion };
   }
   async hasServedFeed() { return this.served; }
   inactive = new Set<string>();
@@ -108,6 +110,31 @@ class CapturingRecommendations implements RecommendationPort {
   }
 }
 
+test('cold onboarding stops when feedback begins, including during ranking', async () => {
+  const previous = process.env.FEED_COLD_START_ENABLED;
+  const persistence = new GenerationPersistence();
+  const queue = new GenerationQueue();
+  const ml = new CapturingRecommendations();
+  const ordinary = ml.generate.bind(ml);
+  try {
+    process.env.FEED_COLD_START_ENABLED = 'true';
+    const service = new FeedGenerationService(persistence, queue, ml);
+    ml.generate = async request => {
+      const result = await ordinary(request);
+      persistence.feedbackVersion = 1n;
+      return result;
+    };
+    assert.equal((await service.generate(userId)).status, 'stale');
+    assert.equal(ml.request?.context.cold_start, true);
+    assert.equal(queue.published, false);
+    assert.equal((await service.generate(userId)).status, 'generated');
+    assert.equal(ml.request?.context.cold_start, false);
+  } finally {
+    if (previous === undefined) delete process.env.FEED_COLD_START_ENABLED;
+    else process.env.FEED_COLD_START_ENABLED = previous;
+  }
+});
+
 for (const remaining of [[otherRepoId], []]) {
   test(`generation filters exact recent exposure before publication (${remaining.length} unseen)`, async () => {
     const persistence = new GenerationPersistence();
@@ -147,6 +174,43 @@ test('feed generation sends followed-owner repositories as bounded ML context', 
     { repo_id: otherRepoId, summary_id: null,
       score: 0.9, source: 'semantic', model_version: 'test-model' },
   ]);
+});
+
+test('deep generation passes the bounded SQL remainder to ranking until confirmed exhaustion', async () => {
+  const catalog = Array.from({ length: 1205 }, () => crypto.randomUUID().toString());
+  const session = crypto.randomUUID();
+  const persistence = new GenerationPersistence();
+  persistence.identities = catalog.map(repo_id => ({ repo_id, summary_id: null }));
+  const served = new Set<string>();
+  Object.assign(persistence, {
+    listExcludedRepositoryIds: async () => [...served].slice(-500),
+    listUnseenRepositoryIds: async (viewer: string, current: string, reserved: string[]) => {
+      assert.equal(viewer, userId);
+      assert.equal(current, session);
+      return catalog.filter(id => !served.has(id) && !reserved.includes(id)).slice(0, 501);
+    },
+    listExposureEligibleRepositoryIds: async (_: string, ids: string[]) => ids.filter(id => !served.has(id)),
+  });
+  const provider = new CapturingRecommendations();
+  const generate = provider.generate.bind(provider);
+  provider.generate = async request => {
+    if (served.size < 600) assert.equal(request.candidate_repo_ids, undefined, 'preserve full catalogue ranking');
+    assert.ok((request.candidate_repo_ids?.length ?? 0) <= 500);
+    const ranked = (request.candidate_repo_ids ?? catalog).filter(id => !request.exclude_repo_ids.includes(id));
+    return { ...await generate(request), items: ranked.slice(0, request.limit)
+      .map(repo_id => ({ repo_id, score: 1, source: 'semantic' as const })) };
+  };
+  const queue = new GenerationQueue();
+  const generation = new FeedGenerationService(persistence, queue, provider);
+  for (let offset = 0; offset < catalog.length; offset += 50) {
+    const outcome = await generation.generate(userId, 50, [], 'live', session);
+    assert.deepEqual(outcome, { status: 'generated', feedVersion: 1n, count: Math.min(50, catalog.length - offset) });
+    for (const entry of queue.entries) served.add(entry.repo_id);
+  }
+  assert.deepEqual(served, new Set(catalog));
+  assert.deepEqual(await generation.generate(userId, 50, [], 'live', session),
+    { status: 'generated', feedVersion: 1n, count: 0 });
+  assert.deepEqual(provider.request?.candidate_repo_ids, []);
 });
 
 test('a saturated exclusion hint window can reach unseen ranked candidates beyond a rejected prefix', async () => {
@@ -235,6 +299,45 @@ test('feed generation repairs a missing ML persona and retries exactly once', as
   assert.equal(repairs, 1);
   assert.equal(records[0].generation_id, recommendations.request?.generation_id);
   assert.ok(queue.entries.every(entry => entry.generation_id === records[0].generation_id));
+});
+
+test('a missing vector in the final candidate window retries without widening the window', async () => {
+  const persistence = Object.assign(new GenerationPersistence(), {
+    listExcludedRepositoryIds: async () => Array.from({length: 500}, () => crypto.randomUUID()),
+    listUnseenRepositoryIds: async () => [otherRepoId],
+  });
+  const provider = new CapturingRecommendations();
+  const generate = provider.generate.bind(provider);
+  const attempts: string[] = [];
+  provider.generate = async request => {
+    assert.deepEqual(request.candidate_repo_ids, [otherRepoId]);
+    attempts.push(request.generation_id);
+    if (attempts.length === 1) throw new MlRecommendationError('Missing profile', 503, 'persona_unavailable');
+    const response = await generate(request);
+    return { ...response, items: response.items.filter(item => item.repo_id === otherRepoId) };
+  };
+  const queue = new GenerationQueue();
+  const service = new FeedGenerationService(persistence, queue, provider, 600, 15000, { repair: async () => 1n });
+  assert.equal((await service.generate(userId)).status, 'generated');
+  assert.equal(new Set(attempts).size, 2);
+  assert.deepEqual(queue.entries.map(item => item.repo_id), [otherRepoId]);
+});
+
+test('a missing vector cannot reset feedback committed while ranking was in flight', async () => {
+  const persistence = new GenerationPersistence();
+  const provider = new CapturingRecommendations();
+  provider.generate = async () => {
+    persistence.feedbackVersion++;
+    throw new MlRecommendationError('Missing profile', 503, 'persona_unavailable');
+  };
+  let repairs = 0;
+  const queue = new GenerationQueue();
+  const service = new FeedGenerationService(persistence, queue, provider, 600, 15000,
+    { repair: async () => { repairs++; return 1n; } });
+  await assert.rejects(service.generate(userId), /Missing profile/);
+  assert.equal(repairs, 0);
+  assert.equal(queue.replaced, false);
+  assert.equal(queue.released, true);
 });
 
 test('feed generation drops stale ML repository IDs while preserving valid personalized ranking', async () => {

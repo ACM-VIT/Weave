@@ -539,10 +539,10 @@ integration('canonical ingestion skips unchanged tuples and deduplicates only eq
   assert.deepEqual(sourceTuple.topics, before.topics);
   assert.equal(new Date(sourceTuple.source_updated_at).toISOString(), '2026-10-21T00:00:00.000Z');
 
-  const snapshot = { snapshot_id: crypto.randomUUID(), period: 'noop-fixture', source: 'fixture',
+  const snapshot = { snapshot_id: crypto.randomUUID(), period: 'noop-' + crypto.randomUUID().slice(0, 8), source: 'fixture',
     computed_at: sourceOnly.observed_at, repositories: [{ ...sourceOnly, rank: 0 }] };
   const beforeSnapshotJobs = (await jobs()).length;
-  await persistence.recordTrendingSnapshot(snapshot);
+  const originalSnapshot = await persistence.recordTrendingSnapshot(snapshot);
   assert.equal((await jobs()).length, beforeSnapshotJobs, 'equal normalized patch and timestamp share one authoritative refresh');
   await persistence.recordTrendingSnapshot({ ...snapshot, snapshot_id: crypto.randomUUID(),
     computed_at: '2026-10-21T03:00:00Z' });
@@ -559,6 +559,17 @@ integration('canonical ingestion skips unchanged tuples and deduplicates only eq
   assert.equal(contentChange.content_version, topicChange.content_version + 1);
   assert.ok(new Date((await tuples()).repo_updated_at).getTime() > Date.parse('2000-01-01T00:00:00Z'),
     'real prose changes advance the repository date exposed by feed/followed readers');
+
+  const count = (await jobs()).length;
+  const [lateDelivery] = await persistence.bulkUpsert([record]);
+  assert.equal(lateDelivery.changed, false, 'an old delivery cannot replace newer content');
+  assert.equal(lateDelivery.content_version, contentChange.content_version);
+  assert.deepEqual(await persistence.recordTrendingSnapshot(snapshot), originalSnapshot);
+  await assert.rejects(persistence.recordTrendingSnapshot({ ...snapshot, snapshot_id: crypto.randomUUID() }),
+    /newer Trending snapshot/);
+  const [active] = await sqlClient`SELECT snapshot_id FROM app.trending_snapshots WHERE period=${snapshot.period} AND active`;
+  assert.notEqual(active.snapshot_id, snapshot.snapshot_id);
+  assert.equal((await jobs()).length, count, 'stale deliveries cannot enqueue stale ML work');
 });
 
 integration('refresh tracks the locked content version despite tied or inverted transaction timestamps', async () => {
@@ -634,6 +645,48 @@ integration('legacy refreshes require the current canonical version, not any old
   }
 });
 
+
+integration('README excerpt follows the current canonical version until a real digest is published', async () => {
+  const id = crypto.randomUUID();
+  const description = 'Explore release history for your project.';
+  const paragraph = 'Compare **branches** and inspect [changes](https://example.org) before deploying.';
+  const readme = [
+    '# Releases', '[![build](https://example.org/img)](https://example.org)',
+    '[![Build status][build-image]][ci-url]\n[![Coverage][coverage-image]][coverage-url]', description,
+    '```sh\nnpm install releases\n```', paragraph, 'More details. '.repeat(30),
+  ].join('\n\n');
+  try {
+    await sqlClient`INSERT INTO app.repos(repo_id,github_id,full_name,owner,name,url)
+      VALUES(${id}::uuid,${String(Date.now())}::bigint,'test/releases','test','releases','https://github.com/test/releases')`;
+    await sqlClient`INSERT INTO app.repo_content(repo_id,content_hash,content_version,description,readme)
+      VALUES(${id}::uuid,'excerpt-v1',1,${description},${readme})`;
+    const service = new ReadmeSummaryService({modelVersion:'excerpt-test',async generate(){return digestFixture;}});
+    await service.enqueueMissing([id]);
+    assert.deepEqual(await getReadmeSummaryStatus(id), {
+      status: 'pending', content_version: 1, summary: null,
+      excerpt: 'Compare branches and inspect changes before deploying.',
+    });
+    const job = await service.claim([id]);
+    assert.ok(job);
+    assert.equal(await service.complete(job, digestFixture), true);
+    const ready = await getReadmeSummaryStatus(id);
+    assert.equal(ready?.summary.source, 'generated');
+    assert.equal(ready?.excerpt, null);
+    const longText = '版本控制'.repeat(89) + '说明';
+    await sqlClient`UPDATE app.repo_content SET content_version=2,content_hash='excerpt-v2',
+      readme=${longText + '📚文档'} WHERE repo_id=${id}::uuid`;
+    assert.deepEqual(await getReadmeSummaryStatus(id), {
+      status: 'unavailable', content_version: 2, summary: null, excerpt: longText + '…',
+    });
+    await sqlClient`UPDATE app.repo_content SET content_version=3,content_hash='excerpt-v3',
+      readme=${'# New README\n\n```\n' + 'A lengthy block of source code. '.repeat(20) + '\n```'} WHERE repo_id=${id}::uuid`;
+    assert.deepEqual(await getReadmeSummaryStatus(id), {
+      status: 'unavailable', content_version: 3, summary: null, excerpt: null,
+    });
+  } finally {
+    await sqlClient`DELETE FROM app.repos WHERE repo_id=${id}::uuid`;
+  }
+});
 
 integration('bounded digest processing improves ready latency while retaining real SQL lease and publication ownership',{timeout:30_000},async t=>{
   assertDisposableDatabase();

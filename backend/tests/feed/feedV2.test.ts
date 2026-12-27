@@ -146,6 +146,22 @@ test('v2 feed reserves, persists, commits, and replays the same serve', async ()
   assert.equal(queue.released, 0);
 });
 
+test('a failed Redis commit cannot hide a durable serve or release its reservation', async () => {
+  const persistence = new FakePersistence();
+  const queue = new FakeQueue();
+  queue.commit = async () => { queue.committed++; throw new Error('Redis unavailable'); };
+  const service = new FeedV2Service(persistence, queue);
+  const request = {
+    feed_request_id: crypto.randomUUID(), session_id: crypto.randomUUID(), limit: 10, cursor: null,
+  };
+  const user = crypto.randomUUID();
+  const first = await service.getFeed(user, request);
+  assert.equal(first.items.length, 1);
+  assert.deepEqual(await service.getFeed(user, request), first);
+  assert.equal(queue.committed, 1);
+  assert.equal(queue.released, 0);
+});
+
 test('v2 feed omits private persistence fields from creation and durable replay', async () => {
   const persistence = new FakePersistence();
   const originalCreate = persistence.createServe.bind(persistence);

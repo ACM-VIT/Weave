@@ -260,6 +260,12 @@ integration('candidate membership finds older session deliveries beyond generati
   const boundedHistory = await persistence.listExcludedRepositoryIds(f.user, f.session, 500);
   const omitted = f.repos.slice(0, 502).find(id => !boundedHistory.includes(id));
   assert.ok(omitted);
+  const window = await persistence.listUnseenRepositoryIds(f.user, f.session, []);
+  assert.ok(window.length > 0 && window.length <= 501);
+  const seen = new Set<string>(f.repos.slice(0, 502));
+  assert.ok(window.every(id => !seen.has(id)));
+  const reserved = await persistence.listUnseenRepositoryIds(f.user, f.session, window);
+  assert.ok(reserved.every(id => !window.includes(id)));
   assert.deepEqual(await persistence.listServedRepositoryIds(f.user, f.session, [omitted, f.repos[502]]), [omitted]);
   assert.deepEqual(await persistence.listServedRepositoryIds(f.user, crypto.randomUUID(), [omitted]), []);
   await assert.rejects(persistence.listServedRepositoryIds(f.user, f.session, f.repos), /bounded candidate/);

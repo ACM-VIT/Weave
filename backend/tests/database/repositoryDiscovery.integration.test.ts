@@ -26,8 +26,11 @@ integration('create-only graph discovery preserves rich content and races safely
     const rich = { ...record(githubIds[0]), readme: '# Canonical Markdown\n\n![original](docs/diagram.png)',
       readme_source_path: 'README.md', readme_default_branch: 'main',
       readme_base_url: `https://raw.githubusercontent.com/${owner}/repo-${githubIds[0]}/refs/heads/main/` };
-    const [original] = await persistence.bulkUpsert([rich]);
+    const [original] = await persistence.bulkUpsert([{ ...rich, owner_kind: 'organization' }]);
     const created = await persistence.registerDiscoveredRepositories([record(githubIds[0]), record(githubIds[1])]);
+    const [profile] = await sqlClient`SELECT profile_kind FROM app.social_profiles
+      WHERE provider='github' AND provider_subject=${ownerId}`;
+    assert.equal(profile.profile_kind, 'organization', 'discovery without owner type must preserve GitHub organization');
     assert.equal(created.length, 1);
     assert.equal(created[0].github_id, githubIds[1]);
     assert.match(created[0].repo_id, /^[0-9a-f-]{36}$/);

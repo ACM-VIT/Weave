@@ -390,6 +390,8 @@ export interface components {
             event_type: "dwell" | "readme_open" | "github_open" | "like" | "unlike" | "dislike" | "undislike" | "save" | "unsave" | "share";
             /** Feedback Version */
             feedback_version: number | string;
+            /** First Occurrence */
+            first_occurrence?: boolean | null;
             /**
              * Occurred At
              * Format: date-time
@@ -798,6 +800,8 @@ export interface components {
         };
         /** RecommendationRequest */
         RecommendationRequest: {
+            /** Candidate Repo Ids */
+            candidate_repo_ids?: string[] | null;
             context: components["schemas"]["RecommendationContext"];
             /** Exclude Repo Ids */
             exclude_repo_ids?: string[];

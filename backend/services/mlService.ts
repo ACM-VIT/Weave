@@ -89,11 +89,14 @@ function responseDetail(body: unknown): string | undefined {
 }
 
 function recommendationFailureKind(status: number, body: unknown): MlRecommendationFailureKind {
-  const detail = `${responseDetail(body) ?? ''} ${JSON.stringify(body ?? '')}`.toLowerCase();
-  const mentionsPersona = /(user|persona|profile)/.test(detail);
-  const mentionsVector = /(vector|embedding)/.test(detail);
-  const mentionsMissing = /(missing|unavailable|not[ _-]?found|does not exist)/.test(detail);
-  if (mentionsPersona && mentionsVector && mentionsMissing) return 'persona_unavailable';
+  // A dependency failure can mention user vectors without proving any point
+  // is missing. Only the explicit signal or the original detail-only response
+  // may trigger a profile write.
+  if (status === 503 && body && typeof body === 'object') {
+    const { code, detail } = body as Record<string, unknown>;
+    if (code === 'USER_VECTOR_UNAVAILABLE'
+      || (code === undefined && detail === 'User profile vector is unavailable')) return 'persona_unavailable';
+  }
   if (status === 401 || status === 403) return 'authentication';
   if (status === 408 || status === 425 || status === 429 || status >= 500) {
     return 'service_unavailable';

@@ -23,7 +23,13 @@ export interface FeedReconciliationPersistencePort {
   listServedRequests(requests: FeedServeRequest[]): Promise<FeedServeRequest[]>;
 }
 
-export interface FeedGenerationContext { feedVersion: bigint; profileVersion: bigint; delivered: boolean; modelPolicySha256?:string }
+export interface FeedGenerationContext {
+  feedVersion: bigint;
+  profileVersion: bigint;
+  feedbackVersion: bigint;
+  delivered: boolean;
+  modelPolicySha256?: string;
+}
 
 /** A different request committed one of these session candidates first. */
 export class FeedServeOverlapError extends Error {
@@ -69,6 +75,8 @@ export interface FeedPersistencePort {
   markGenerationPublished?(userId: string, feedVersion: bigint): Promise<void>;
   getMlOnboardingJob?(userId: string): Promise<MlOnboardingJob | null>;
   listExcludedRepositoryIds(userId: string, sessionId: string | undefined, limit: number): Promise<string[]>;
+  /** At most 500 candidates and one overflow row to distinguish a complete remainder. */
+  listUnseenRepositoryIds?(userId: string, sessionId: string | undefined, reserved: string[]): Promise<string[]>;
   /** Exact membership for a bounded candidate batch, without truncating session history. */
   listServedRepositoryIds?(userId: string, sessionId: string, repoIds: string[]): Promise<string[]>;
   listSocialRepositoryCandidates?(userId: string, limit: number, excludeRepoIds?: string[]): Promise<SocialCandidateProjection[]>;

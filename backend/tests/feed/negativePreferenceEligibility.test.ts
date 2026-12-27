@@ -58,6 +58,10 @@ test('real current preferences reject old dislikes beyond 500 history without af
       AS row(repo_id uuid,github_id bigint,full_name text,owner text,name text,url text,status text)`;
     await sql`INSERT INTO app.reactions(user_id,repo_id,reaction)
       SELECT ${viewer!}::uuid,repo,'dislike' FROM unnest(${repos.slice(0,501)}::uuid[]) AS row(repo)`;
+    const recentFree = await new PostgresFeedPersistence().listExcludedRepositoryIds(viewer!,undefined,500);
+    assert.equal(recentFree.length,500,'current dislikes also reach ML before or beyond recent telemetry');
+    const disliked = new Set<string>(repos.slice(0,501));
+    assert.ok(recentFree.every(id => disliked.has(id)));
     await sql`INSERT INTO telemetry.interaction_events(
       schema_version,event_id,user_id,session_id,repo_id,event_type,client_occurred_at,server_received_at)
       SELECT 2,gen_random_uuid(),${viewer!}::uuid,${randomUUID()}::uuid,repo,'impression',
