@@ -14,6 +14,7 @@ const RECORD_KEY_PREFIX = 'ghsocial.activity-outbox.v3';
 // Unscoped work remains untouched; its source must be recovered independently.
 const STORAGE_SCOPE = process.env.EXPO_PUBLIC_ACTIVITY_STORAGE_SCOPE?.trim();
 const ACCOUNT_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const retiredOwners = new Set<string>();
 const userStores = new Map<string, Promise<IncrementalActivityStorage>>();
 
 function legacyUserId(userId: string): string {
@@ -23,11 +24,15 @@ function legacyUserId(userId: string): string {
   return userId;
 }
 
-async function createStorage(userId: string): Promise<IncrementalActivityStorage> {
+function activityNamespace(userId: string): string {
   // Use an injective, path-safe encoding rather than replacing characters or interpolating URI separators.
   const encodedUser = userId.split('').map(character => character.charCodeAt(0).toString(16).padStart(4, '0')).join('');
   const encodedScope = STORAGE_SCOPE?.split('').map(character => character.charCodeAt(0).toString(16).padStart(4,'0')).join('');
-  const namespace = `${RECORD_KEY_PREFIX}${encodedScope ? `.scope.${encodedScope}` : ''}.${encodedUser}`;
+  return `${RECORD_KEY_PREFIX}${encodedScope ? `.scope.${encodedScope}` : ''}.${encodedUser}`;
+}
+
+async function createStorage(userId: string): Promise<IncrementalActivityStorage> {
+  const namespace = activityNamespace(userId);
   if (Platform.OS === 'web') {
     if (typeof localStorage === 'undefined') throw new Error('Activity outbox storage is unavailable.');
     const prefix = `${namespace}.`;
@@ -112,6 +117,7 @@ async function createStorage(userId: string): Promise<IncrementalActivityStorage
 }
 
 function getStorage(userId: string): Promise<IncrementalActivityStorage> {
+  if (retiredOwners.has(userId)) return Promise.reject(new Error('Activity storage has been retired.'));
   let store = userStores.get(userId);
   if (!store) {
     store = createStorage(userId);
@@ -133,4 +139,30 @@ export async function appendActivityOutboxEvent(userId: string, event: QueuedAct
 
 export async function acknowledgeActivityOutboxEvents(userId: string, eventIds: ReadonlySet<string>): Promise<void> {
   return (await getStorage(userId)).acknowledge(eventIds);
+}
+
+export async function removeDeletedAccountActivity(userId: string) {
+  const legacy = `${LEGACY_KEY_PREFIX}.${legacyUserId(userId)}`;
+  const namespace = activityNamespace(userId);
+  retiredOwners.add(userId);
+  const store = userStores.get(userId);
+  userStores.delete(userId);
+  await (await store?.catch(() => undefined))?.retire();
+  if (Platform.OS === 'web') {
+    for (let index = localStorage.length - 1; index >= 0; index--) {
+      const key = localStorage.key(index);
+      if (key?.startsWith(namespace + '.')) localStorage.removeItem(key);
+    }
+    if (!STORAGE_SCOPE) localStorage.removeItem(legacy);
+    return;
+  }
+  const { Directory, File, Paths } = await import('expo-file-system');
+  const directory = new Directory(Paths.document, namespace);
+  if (directory.exists) directory.delete();
+  if (!STORAGE_SCOPE) {
+    for (const suffix of ['.json', '.json.tmp']) {
+      const file = new File(Paths.document, legacy + suffix);
+      if (file.exists) file.delete();
+    }
+  }
 }

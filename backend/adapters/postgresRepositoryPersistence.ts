@@ -100,7 +100,7 @@ export class PostgresRepositoryPersistence implements RepositoryPersistencePort 
         occupiedNames.add(name);
         return true;
       })).filter(batch => batch.length > 0);
-      return this.upsertBatches(tx, missing);
+      return this.upsertBatches(tx, missing, 'discovery');
     };
     return transaction ? apply(transaction) : this.db.begin(apply);
   }
@@ -155,44 +155,67 @@ export class PostgresRepositoryPersistence implements RepositoryPersistencePort 
   private async upsertBatches(
     tx: TransactionSql,
     batches: RepositoryObservation[][],
+    source: 'canonical' | 'discovery' = 'canonical',
   ): Promise<RepositoryUpsertResult[]> {
-    // Reuse the collision/follow reconciliation, keeping conflicting owner-handle
-    // observations in their original sorted order rather than dropping history.
-    const ordered = batches.flat().sort((left, right) => left.order - right.order);
-    let previousOwner: { id: string; handle: string } | undefined;
-    for (const { repository: repo } of ordered) {
-      const ownerId = canonicalGithubProfileSubject(repo.owner_github_id);
-      // No identity write intervenes between adjacent equal observations. Do
-      // not cache across another owner: A/H, B/H, A/H must reconcile all three.
-      if (previousOwner?.id === ownerId && previousOwner.handle === repo.owner) continue;
-      const profileId = await reconcileGithubProfileForIngestion(tx, { githubId: ownerId, githubHandle: repo.owner });
-      // A raced insert may return null; let the next observation repair it.
-      previousOwner = profileId ? { id: ownerId, handle: repo.owner } : undefined;
-    }
-
+    let previousOwner: { id: string; handle: string; kind?: RepositoryUpsert['owner_kind'] } | undefined;
     const results: Array<RepositoryUpsertResult & { order: number }> = [];
     for (const batch of batches) {
-      const repositories = batch.map(({ repository }) => repository);
-      const source = JSON.stringify(repositories);
+      const observations = batch.map(({ repository: { github_id, observed_at } }) => ({ github_id, observed_at }));
       const previousRows = await tx`
-        SELECT repo.github_id::text,repo.repo_id,content.content_hash,content.content_version,
+        SELECT repo.github_id::text,repo.repo_id,content.content_hash,content.content_version,content.source_updated_at,
+          EXISTS (SELECT 1 FROM app.repo_stat_snapshots stats
+            WHERE stats.repo_id=repo.repo_id AND stats.observed_at>incoming.observed_at AND NOT stats.is_discovery) AS stale,
+          CASE WHEN latest.is_discovery THEN jsonb_build_object(
+            'owner_github_id',repo.owner_github_id::text,'owner',repo.owner,'name',repo.name,
+            'full_name',repo.full_name,'url',repo.url,'description',content.description,
+            'primary_language',content.primary_language,
+            'topics',ARRAY(SELECT slug::text FROM app.repo_topics link JOIN app.topics USING(topic_id)
+              WHERE link.repo_id=repo.repo_id ORDER BY slug)
+          ) END AS discovered,
+          latest.star_count,latest.fork_count,latest.open_issues_count,
           content.language_breakdown,content.language_total_size::float8 AS language_total_size,content.language_breakdown_complete,
           to_char(content.language_observed_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS language_observed_at,
           repo.is_fork,repo.fork_parent_github_id::text,repo.fork_family_github_id::text,repo.lineage_source,
           to_char(repo.lineage_observed_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS lineage_observed_at
         FROM app.repos repo LEFT JOIN app.repo_content content USING(repo_id)
-        WHERE repo.github_id IN (
-          SELECT github_id::bigint FROM jsonb_to_recordset(${source}::text::jsonb) AS incoming(github_id text)
-        )
+        JOIN jsonb_to_recordset(${JSON.stringify(observations)}::text::jsonb)
+          AS incoming(github_id text,observed_at timestamptz) ON repo.github_id=incoming.github_id::bigint
+        LEFT JOIN LATERAL (
+          SELECT is_discovery,star_count,fork_count,open_issues_count FROM app.repo_stat_snapshots
+          WHERE repo_id=repo.repo_id AND observed_at>incoming.observed_at ORDER BY observed_at DESC LIMIT 1
+        ) latest ON true
         ORDER BY repo.github_id FOR UPDATE OF repo
       `;
       const previous = new Map(previousRows.map((row) => [String(row.github_id), row]));
-      const prepared = batch.map(({ repository: repo, order }) => {
+      const discoveredKinds = new Map<string, NonNullable<RepositoryUpsert['owner_kind']>>();
+      const prepared = batch.flatMap(({ repository: repo, order }) => {
         const old = previous.get(BigInt(repo.github_id).toString());
-        // This orders ancestry observations only. Owner/name arrival ordering
-        // and profile reconciliation above retain their existing behavior.
-        const canonical = { ...repo, ...mergeRepositoryLineage(repo, (old ?? {}) as RepositoryLineage, repo.github_id),
-          ...mergeRepositoryLanguageObservation(repo, old ?? {}) };
+        const lineage = mergeRepositoryLineage(repo, (old ?? {}) as RepositoryLineage, repo.github_id);
+        const languages = mergeRepositoryLanguageObservation(repo, old ?? {});
+        // An activity observation knows the current identity and public metadata,
+        // but cannot supersede README, ancestry or language composition.
+        const canonical: RepositoryUpsert = { ...repo, ...lineage, ...languages, ...old?.discovered };
+        if (old?.discovered && repo.owner_kind && canonicalGithubProfileSubject(repo.owner_github_id) === canonical.owner_github_id) {
+          discoveredKinds.set(canonical.owner_github_id, repo.owner_kind);
+        }
+        const discoveryStats = old?.discovered ? { star_count: old.star_count, fork_count: old.fork_count,
+          open_issues_count: old.open_issues_count } : undefined;
+        if (old?.stale && old.content_version != null) {
+          // A late delivery may still advance an independent language or
+          // ancestry clock. Only allow that when the underlying source matches.
+          const prior = { ...canonical,
+            ...mergeRepositoryLineage({}, old as RepositoryLineage, repo.github_id),
+            ...mergeRepositoryLanguageObservation({ observed_at: repo.observed_at }, old),
+          };
+          if ((prior.lineage_observed_at === lineage.lineage_observed_at &&
+               prior.language_observed_at === languages.language_observed_at) ||
+              repositoryContentHash(prior) !== old.content_hash) {
+            results.push({ github_id: repo.github_id, repo_id: String(old.repo_id),
+              content_version: Number(old.content_version), changed: false, order });
+            return [];
+          }
+          canonical.pushed_at = old.source_updated_at ? new Date(old.source_updated_at).toISOString() : null;
+        }
         const hash = repositoryContentHash(canonical);
         const changed = !old || old.content_hash !== hash;
         const contentVersion = changed ? Number(old?.content_version ?? 0) + 1 : Number(old.content_version);
@@ -206,9 +229,34 @@ export class PostgresRepositoryPersistence implements RepositoryPersistencePort 
         }) : null;
         return { ...canonical, content_hash: hash,
           content_version: contentVersion, readme_media_manifest: readmeMediaManifest,
-          changed, order };
+          changed, order, discoveryStats };
       });
-      const preparedSource = JSON.stringify(prepared);
+      // A late scrape can identify the owner type even if its content is stale.
+      // Reconciliation would also rename or reactivate profiles using old data.
+      if (discoveredKinds.size) {
+        await tx`
+          UPDATE app.social_profiles profile SET profile_kind=kind.value, updated_at=now()
+          FROM jsonb_each_text(${JSON.stringify(Object.fromEntries(discoveredKinds))}::jsonb) kind
+          WHERE profile.provider='github' AND profile.provider_subject=kind.key
+            AND profile.status='active' AND profile.claimed_by_user_id IS NULL AND profile.profile_kind='unknown'
+        `;
+      }
+      if (!prepared.length) continue;
+      for (const repo of prepared) {
+        if (repo.discoveryStats) continue;
+        const ownerId = canonicalGithubProfileSubject(repo.owner_github_id);
+        // Only skip adjacent equal identities. A/H, B/H, A/H requires all three.
+        if (previousOwner?.id === ownerId && previousOwner.handle === repo.owner && previousOwner.kind === repo.owner_kind) continue;
+        const profileId = await reconcileGithubProfileForIngestion(tx, { githubId: ownerId, githubHandle: repo.owner, kind: repo.owner_kind });
+        previousOwner = profileId ? { id: ownerId, handle: repo.owner, kind: repo.owner_kind } : undefined;
+      }
+      const preparedSource = JSON.stringify(prepared.map(repo => ({
+        github_id: repo.github_id, github_node_id: repo.github_node_id, owner_github_id: repo.owner_github_id,
+        full_name: repo.full_name, owner: repo.owner, name: repo.name, url: repo.url, changed: repo.changed,
+        is_fork: repo.is_fork, fork_parent_github_id: repo.fork_parent_github_id,
+        fork_family_github_id: repo.fork_family_github_id, lineage_source: repo.lineage_source,
+        lineage_observed_at: repo.lineage_observed_at,
+      })));
       const repoRows = await tx`
         WITH upserted AS (
           INSERT INTO app.repos (github_id,github_node_id,owner_github_id,full_name,owner,name,url,
@@ -247,7 +295,13 @@ export class PostgresRepositoryPersistence implements RepositoryPersistencePort 
       const staged = prepared.map((repo) => ({ ...repo,
         repo_id: ids.get(BigInt(repo.github_id).toString())!,
       }));
-      const stagedSource = JSON.stringify(staged);
+      // Keep README and media bytes out of metadata-only SQL statements.
+      const stagedSource = JSON.stringify(staged.map(repo => ({
+        repo_id: repo.repo_id, changed: repo.changed, observed_at: repo.observed_at,
+        pushed_at: repo.pushed_at, language_observed_at: repo.language_observed_at,
+        star_count: repo.star_count, fork_count: repo.fork_count, open_issues_count: repo.open_issues_count,
+      })));
+      const changed = staged.filter(repo => repo.changed);
       await tx`
         INSERT INTO app.repo_content (
           repo_id,description,readme,readme_source_path,readme_default_branch,readme_base_url,
@@ -257,7 +311,7 @@ export class PostgresRepositoryPersistence implements RepositoryPersistencePort 
         SELECT repo_id::uuid,description,readme,readme_source_path,readme_default_branch,readme_base_url,
           readme_media_manifest,primary_language,COALESCE(languages,'[]'::jsonb),language_breakdown,language_total_size,
           language_breakdown_complete,language_observed_at,content_hash,content_version,pushed_at
-        FROM jsonb_to_recordset(${stagedSource}::text::jsonb) AS incoming(
+        FROM jsonb_to_recordset(${JSON.stringify(changed)}::text::jsonb) AS incoming(
           repo_id text,description text,readme text,readme_source_path text,readme_default_branch text,
           readme_base_url text,readme_media_manifest jsonb,primary_language text,languages jsonb,language_breakdown jsonb,language_total_size bigint,
           language_breakdown_complete boolean,language_observed_at timestamptz,content_hash text,
@@ -294,15 +348,16 @@ export class PostgresRepositoryPersistence implements RepositoryPersistencePort 
         ORDER BY repo_id ON CONFLICT DO NOTHING
       `;
       await tx`
-        INSERT INTO app.repo_stat_snapshots (repo_id,star_count,fork_count,open_issues_count,observed_at)
-        SELECT repo_id::uuid,COALESCE(star_count,0),COALESCE(fork_count,0),COALESCE(open_issues_count,0),observed_at
+        INSERT INTO app.repo_stat_snapshots (repo_id,star_count,fork_count,open_issues_count,observed_at,is_discovery)
+        SELECT repo_id::uuid,COALESCE(star_count,0),COALESCE(fork_count,0),COALESCE(open_issues_count,0),observed_at,${source === 'discovery'}
         FROM jsonb_to_recordset(${stagedSource}::text::jsonb) AS incoming(
           repo_id text,star_count integer,fork_count integer,open_issues_count integer,observed_at timestamptz
-        ) ORDER BY repo_id,observed_at ON CONFLICT (repo_id,observed_at) DO NOTHING
+        ) ORDER BY repo_id,observed_at ON CONFLICT (repo_id,observed_at) DO UPDATE SET is_discovery=false
+          WHERE app.repo_stat_snapshots.is_discovery AND NOT EXCLUDED.is_discovery
       `;
-      const changed = staged.filter((repo) => repo.changed);
-      if (changed.length > 0) {
-        const changedSource = JSON.stringify(changed.map((repo) => ({ repo_id: repo.repo_id, topics: repo.topics })));
+      const topicChanges = changed.filter(repo => !repo.discoveryStats);
+      if (topicChanges.length > 0) {
+        const changedSource = JSON.stringify(topicChanges.map((repo) => ({ repo_id: repo.repo_id, topics: repo.topics })));
         await tx`
           INSERT INTO app.topics (slug,display_name)
           SELECT DISTINCT topic AS slug,topic AS display_name
@@ -330,7 +385,7 @@ export class PostgresRepositoryPersistence implements RepositoryPersistencePort 
           job_type: 'repo_index', aggregate_id: repo.repo_id,
           idempotency_key: `repo_index:${repo.repo_id}:${repo.content_version}`,
           payload: { job_id: crypto.randomUUID(), repo_id: repo.repo_id, content_version: repo.content_version,
-            repository: buildMlRepositorySource(repo, repo.content_hash) },
+            repository: buildMlRepositorySource({ ...repo, ...repo.discoveryStats }, repo.content_hash) },
         });
         jobs.push(refreshInput(repo, repo.repo_id, Date.parse(repo.observed_at), repo.content_version));
         results.push({ github_id: repo.github_id, repo_id: repo.repo_id,
@@ -353,10 +408,24 @@ export class PostgresRepositoryPersistence implements RepositoryPersistencePort 
     return this.db.begin(async (tx) => {
       await this.lockIngestion(tx, batches, input);
       const existing = await tx`
-        SELECT period FROM app.trending_snapshots WHERE snapshot_id=${input.snapshot_id}::uuid FOR UPDATE
+        SELECT period,activated_at,complete,computed_at=${input.computed_at}::timestamptz AS same_time
+        FROM app.trending_snapshots WHERE snapshot_id=${input.snapshot_id}::uuid FOR UPDATE
       `;
       if (existing[0] && existing[0].period !== input.period) {
         throw new Error('A Trending snapshot cannot change its period on replay.');
+      }
+      // The period lock serializes activation. A late retry of a completed
+      // snapshot must not overwrite a newer ranking or re-publish old sources.
+      const [newer] = await tx`SELECT 1 FROM app.trending_snapshots WHERE period=${input.period}
+        AND active AND computed_at>${input.computed_at}::timestamptz`;
+      if (newer) {
+        if (!existing[0]?.complete || !existing[0].same_time) {
+          throw new Error('A newer Trending snapshot is already active.');
+        }
+        const [stored] = await tx`SELECT count(*) AS count FROM app.trending_snapshot_items
+          WHERE snapshot_id=${input.snapshot_id}::uuid`;
+        return { snapshot_id: input.snapshot_id, repository_count: Number(stored.count),
+          activated_at: new Date(existing[0].activated_at).toISOString() };
       }
       const mappings = await this.upsertBatches(tx, batches);
       const byGithubId = new Map(mappings.map((mapping) => [mapping.github_id, mapping]));

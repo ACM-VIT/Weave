@@ -1,3 +1,4 @@
+import { withRequestDeadline } from '../utils/abort-signal';
 import { apiV2, apiV2Raw } from './client';
 import type { FeedbackAction } from '../constants/feedbackActions';
 import { createUuid, getAppSessionId } from '../utils/uuid';
@@ -99,8 +100,9 @@ export async function sendBatchedActivity(events: ActivityInput[], token: string
   if (events.length === 0) return;
   if (events.length > 50) throw new RangeError('Activity batches cannot contain more than 50 events.');
   const payload = events.map(prepareQueuedActivity).map(toInteractionEventV2);
-  const { data } = await apiV2Raw<InteractionBatchResultV2>('/interactions/batch', {
-    method: 'POST', body: JSON.stringify({ events: payload }),
-  }, token);
+  const { data } = await withRequestDeadline(10_000, signal =>
+    apiV2Raw<InteractionBatchResultV2>('/interactions/batch', {
+      method: 'POST', body: JSON.stringify({ events: payload }), signal,
+    }, token));
   return data;
 }

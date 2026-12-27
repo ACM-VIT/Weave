@@ -1,3 +1,4 @@
+import { needsRevision } from '../services/communitySafety.js';
 import { enqueueProfileDelivery } from '../services/modelOperationService.js';
 import { getReadmeSummaryStatus, readmeSummaryProjection } from '../services/readmeSummaryService.js';
 import type { Response } from 'express';
@@ -125,7 +126,8 @@ export async function getUser(req: AuthRequest, res: Response): Promise<void> {
       COALESCE((SELECT json_agg(t.slug ORDER BY t.slug) FROM app.user_topics ut JOIN app.topics t USING(topic_id)
         WHERE ut.user_id=u.user_id),'[]'::json) AS topics
     FROM app.users u JOIN app.user_stats s USING(user_id)
-    WHERE u.user_id=${target}::uuid AND u.status='active'`;
+    WHERE u.user_id=${target}::uuid AND u.status='active'
+      AND u.user_id NOT IN (SELECT app.social_exclusions(${viewer}::uuid))`;
   if (!rows[0]) return sendError(res, 404, 'User not found.');
   sendSuccess(res, 200, rows[0]);
 }
@@ -144,6 +146,7 @@ export async function updateMe(req: AuthRequest, res: Response): Promise<void> {
     || (req.body.bio !== undefined && bio === undefined)) {
     return sendError(res, 400, 'Invalid profile value.');
   }
+  if (needsRevision(usernameValue, fullName, bio)) return sendError(res, 422, 'Please revise the language in your profile.');
   try {
     const updated = await sqlClient.begin(async (tx) => {
       const profiles = await tx`
@@ -237,6 +240,7 @@ async function completeOnboardingRequest(req: AuthRequest, res: Response, atomic
   let skills = structured ? slugArray(req.body?.skills ?? []) : [];
   const techStack = structured ? slugArray(req.body?.tech_stack ?? []) : [];
   if (bio === undefined) return sendError(res, 400, 'Bio can contain at most 2000 characters.');
+  if (needsRevision(username, fullName, bio)) return sendError(res, 422, 'Please revise the language in your profile.');
   if (interests === null || skills === null || techStack === null) {
     return sendError(res, 400, 'Each onboarding category can contain at most 50 valid selections.');
   }
@@ -387,6 +391,7 @@ export async function getSocialProfile(req: AuthRequest, res: Response): Promise
     LEFT JOIN app.users claimed_user ON claimed_user.user_id=profile.claimed_by_user_id
     LEFT JOIN app.user_stats claimed_stats ON claimed_stats.user_id=profile.claimed_by_user_id
     WHERE profile.profile_id=${profileId}::uuid AND profile.status='active'
+      AND (profile.claimed_by_user_id IS NULL OR (claimed_user.status='active' AND claimed_user.user_id NOT IN (SELECT app.social_exclusions(${viewer}::uuid))))
   `;
   if (!rows[0]) return sendError(res, 404, 'Profile not found.');
   const { items, ...metadata } = productPageResult(rows[0].repositories, page, 'repo_id');
@@ -420,9 +425,16 @@ export async function removeFollow(req: AuthRequest, res: Response): Promise<voi
   } catch (error) { sendControllerError(res, error); }
 }
 
+async function visibleUser(viewer: string, target: string): Promise<boolean> {
+  const [row] = await sqlClient`SELECT 1 FROM app.users WHERE user_id=${target}::uuid AND status='active'
+    AND user_id NOT IN (SELECT app.social_exclusions(${viewer}::uuid))`;
+  return Boolean(row);
+}
+
 async function followList(req: AuthRequest, res: Response, direction: 'followers' | 'following'): Promise<void> {
   const viewer = userId(req, res); if (!viewer) return;
   const target = idParam(req, res, 'userId'); if (!target) return;
+  if (!await visibleUser(viewer, target)) return sendError(res, 404, 'User not found.');
   const keyset = productPaging(req, res, { endpoint: direction, viewer, resource: target, selection: null,
     sort: direction === 'following' ? 'created-desc,kind-asc,id-asc' : 'created-desc,id-asc' });
   if (keyset === undefined) return;
@@ -439,6 +451,8 @@ async function followList(req: AuthRequest, res: Response, direction: 'followers
           false AS viewer_follows_profile
         FROM app.follows f JOIN app.users u ON u.user_id=f.follower_id
         WHERE f.following_id=${target}::uuid AND u.status='active'
+          AND u.user_id NOT IN (SELECT app.social_exclusions(${viewer}::uuid))
+          AND f.following_id NOT IN (SELECT app.social_exclusions(${viewer}::uuid))
           AND (${keyset?.after?.timestamp ?? null}::text IS NULL
             OR f.created_at < ${keyset?.after?.timestamp ?? null}::text::timestamptz
             OR (f.created_at = ${keyset?.after?.timestamp ?? null}::text::timestamptz
@@ -457,6 +471,8 @@ async function followList(req: AuthRequest, res: Response, direction: 'followers
           FROM app.follows follow
           JOIN app.users u ON u.user_id=follow.following_id
           WHERE follow.follower_id=${target}::uuid AND u.status='active'
+            AND u.user_id NOT IN (SELECT app.social_exclusions(${viewer}::uuid))
+            AND follow.follower_id NOT IN (SELECT app.social_exclusions(${viewer}::uuid))
           UNION ALL
           SELECT NULL::uuid AS user_id,profile.profile_id,profile.handle AS username,
             profile.display_name AS full_name,profile.avatar_url,follow.created_at,
@@ -469,6 +485,7 @@ async function followList(req: AuthRequest, res: Response, direction: 'followers
           JOIN app.social_profiles profile ON profile.profile_id=follow.profile_id
           WHERE follow.follower_id=${target}::uuid
             AND profile.status='active'
+            AND follow.follower_id NOT IN (SELECT app.social_exclusions(${viewer}::uuid))
             AND profile.claimed_by_user_id IS NULL
         )
         SELECT *,to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS __page_timestamp,
@@ -493,6 +510,7 @@ export const listFollowing = (req: AuthRequest, res: Response) => followList(req
 export async function listLikesGiven(req: AuthRequest, res: Response): Promise<void> {
   const viewer = userId(req, res); const target = idParam(req, res, 'userId');
   if (!viewer || !target) return;
+  if (!await visibleUser(viewer, target)) return sendError(res, 404, 'User not found.');
   const keyset = productPaging(req, res, { endpoint: 'likes', viewer, resource: target, selection: null,
     sort: 'updated-desc,id-asc' });
   if (keyset === undefined) return;
@@ -504,6 +522,7 @@ export async function listLikesGiven(req: AuthRequest, res: Response): Promise<v
       FROM app.reactions reaction JOIN app.repos r USING(repo_id)
       JOIN app.repo_content content USING(repo_id) JOIN app.repo_engagement engagement USING(repo_id)
       WHERE reaction.user_id=${target}::uuid AND reaction.reaction='like' AND r.status='active'
+      AND reaction.user_id NOT IN (SELECT app.social_exclusions(${viewer}::uuid))
         AND (${keyset?.after?.timestamp ?? null}::text IS NULL
           OR reaction.updated_at < ${keyset?.after?.timestamp ?? null}::text::timestamptz
           OR (reaction.updated_at = ${keyset?.after?.timestamp ?? null}::text::timestamptz
@@ -619,7 +638,11 @@ export async function listRepositories(req: AuthRequest, res: Response): Promise
         AND ((r.owner_github_id IS NOT NULL AND profile.provider_subject=r.owner_github_id::text)
           OR (r.owner_github_id IS NULL AND lower(profile.handle)=lower(r.owner)))
       ORDER BY (profile.claimed_by_user_id IS NOT NULL) DESC,profile.created_at ASC LIMIT 1
-    ) owner_profile ON true
+    ) owner_profile ON (owner_profile.claimed_by_user_id IS NULL OR (
+      owner_profile.claimed_by_user_id NOT IN (SELECT app.social_exclusions($4::uuid))
+      AND EXISTS (SELECT 1 FROM app.users account
+        WHERE account.user_id=owner_profile.claimed_by_user_id AND account.status='active')
+    ))
     LEFT JOIN app.users owner_user ON owner_user.user_id=owner_profile.claimed_by_user_id
     LEFT JOIN app.follows owner_follow ON owner_follow.follower_id=$4::uuid AND owner_follow.following_id=owner_profile.claimed_by_user_id
     LEFT JOIN app.social_profile_follows external_owner_follow ON external_owner_follow.follower_id=$4::uuid
@@ -761,6 +784,7 @@ export async function listComments(req: AuthRequest, res: Response): Promise<voi
     to_char(c.created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS __page_secondary,c.comment_id,c.repo_id,c.parent_comment_id,c.body,c.created_at,c.updated_at,
     u.user_id,u.username,u.full_name,u.avatar_url FROM app.comments c JOIN app.users u USING(user_id)
     WHERE c.repo_id=${repo}::uuid AND u.status='active'
+      AND c.user_id NOT IN (SELECT app.social_exclusions(${viewer}::uuid))
       AND (${keyset?.after?.timestamp ?? null}::text IS NULL
         OR c.created_at > ${keyset?.after?.timestamp ?? null}::text::timestamptz
         OR (c.created_at = ${keyset?.after?.timestamp ?? null}::text::timestamptz
@@ -774,10 +798,20 @@ export async function createComment(req: AuthRequest, res: Response): Promise<vo
   const id = userId(req, res); const repo = idParam(req, res, 'repoId'); if (!id || !repo) return;
   const body = text(req.body?.body, 5_000, true); const parent = req.body?.parent_comment_id ?? null;
   if (body === undefined || (parent !== null && !isValidUuid(parent))) return sendError(res, 400, 'Invalid comment.');
+  if (needsRevision(body)) return sendError(res, 422, 'Please revise the language in your comment.');
   try {
     const rows = await sqlClient.begin(async (tx) => {
+      const [allowed] = await tx`
+        SELECT 1 FROM app.users WHERE user_id=${id}::uuid AND status='active'
+          AND NOT EXISTS (SELECT 1 FROM app.safety_reports WHERE subject_id=${id}::uuid AND status='restricted')
+        FOR SHARE`;
+      if (!allowed) throw Object.assign(new Error('Commenting is restricted for this account.'), { statusCode: 403 });
       if (parent) {
-        const match = await tx`SELECT 1 FROM app.comments WHERE comment_id=${parent}::uuid AND repo_id=${repo}::uuid`;
+        // Serialize reply creation with a subtree deletion before locking its parent.
+        await tx`SELECT 1 FROM app.repo_engagement WHERE repo_id=${repo}::uuid FOR UPDATE`;
+        const match = await tx`SELECT 1 FROM app.comments c JOIN app.users u USING(user_id)
+          WHERE c.comment_id=${parent}::uuid AND c.repo_id=${repo}::uuid AND u.status='active'
+          AND c.user_id NOT IN (SELECT app.social_exclusions(${id}::uuid)) FOR SHARE OF c`;
         if (!match.length) throw Object.assign(new Error('Parent comment not found in this repository.'), { statusCode: 400 });
       }
       const created = await tx`INSERT INTO app.comments(user_id,repo_id,parent_comment_id,body)
@@ -792,24 +826,37 @@ export async function createComment(req: AuthRequest, res: Response): Promise<vo
 export async function updateComment(req: AuthRequest, res: Response): Promise<void> {
   const id = userId(req, res); const comment = idParam(req, res, 'commentId'); if (!id || !comment) return;
   const body = text(req.body?.body, 5_000, true); if (body === undefined) return sendError(res, 400, 'Invalid comment body.');
-  const rows = await sqlClient`UPDATE app.comments SET body=${body},updated_at=now() WHERE comment_id=${comment}::uuid AND user_id=${id}::uuid RETURNING *`;
+  if (needsRevision(body)) return sendError(res, 422, 'Please revise the language in your comment.');
+  const rows = await sqlClient`UPDATE app.comments SET body=${body},updated_at=now()
+    WHERE comment_id=${comment}::uuid AND user_id=${id}::uuid
+      AND NOT EXISTS (SELECT 1 FROM app.safety_reports WHERE subject_id=${id}::uuid AND status='restricted')
+    RETURNING *`;
   if (!rows[0]) return sendError(res, 404, 'Comment not found or not owned by user.');
   sendSuccess(res, 200, rows[0]);
 }
 
 export async function deleteComment(req: AuthRequest, res: Response): Promise<void> {
   const id = userId(req, res); const comment = idParam(req, res, 'commentId'); if (!id || !comment) return;
-  const rows = await sqlClient.begin(async (tx) => {
-    const tree = await tx`WITH RECURSIVE descendants AS (
-      SELECT comment_id,repo_id FROM app.comments WHERE comment_id=${comment}::uuid AND user_id=${id}::uuid
-      UNION ALL SELECT c.comment_id,c.repo_id FROM app.comments c JOIN descendants d ON c.parent_comment_id=d.comment_id
-    ) SELECT comment_id,repo_id FROM descendants`;
-    if (!tree[0]) return tree;
-    await tx`DELETE FROM app.comments WHERE comment_id=${comment}::uuid AND user_id=${id}::uuid`;
-    await tx`UPDATE app.repo_engagement SET comments_count=GREATEST(0,comments_count-${tree.length}),updated_at=now() WHERE repo_id=${tree[0].repo_id}`;
-    return tree;
+  const result = await sqlClient.begin(async tx => {
+    // Take the same lock as a reply before reading the tree. A concurrent delete
+    // that waited here must recheck ownership in a fresh statement snapshot.
+    const [target] = await tx`SELECT e.repo_id FROM app.comments c
+      JOIN app.repo_engagement e USING(repo_id)
+      WHERE c.comment_id=${comment}::uuid AND c.user_id=${id}::uuid FOR UPDATE OF e`;
+    if (!target) return null;
+    const [updated] = await tx`WITH RECURSIVE descendants AS (
+      SELECT comment_id FROM app.comments WHERE comment_id=${comment}::uuid AND user_id=${id}::uuid
+      UNION ALL SELECT c.comment_id FROM app.comments c JOIN descendants d ON c.parent_comment_id=d.comment_id
+    ), removed AS (
+      DELETE FROM app.comments WHERE comment_id=${comment}::uuid AND user_id=${id}::uuid RETURNING comment_id
+    ) UPDATE app.repo_engagement
+      SET comments_count=GREATEST(0,comments_count-(SELECT count(*) FROM descendants)),updated_at=now()
+      WHERE repo_id=${target.repo_id}::uuid AND EXISTS (SELECT 1 FROM removed)
+      RETURNING comments_count`;
+    return updated;
   });
-  if (!rows[0]) return sendError(res, 404, 'Comment not found or not owned by user.');
+  if (!result) return sendError(res, 404, 'Comment not found or not owned by user.');
+  if (req.query.return === 'count') return sendSuccess(res, 200, result);
   res.status(204).end();
 }
 
@@ -867,8 +914,7 @@ export async function listPublicUserBoards(req: AuthRequest, res: Response): Pro
       sort: 'created_at:desc,board_id:desc',
     })!;
   } catch (error) { sendControllerError(res, error); return; }
-  const [owner] = await sqlClient`SELECT user_id FROM app.users WHERE user_id=${target}::uuid AND status='active'`;
-  if (!owner) return sendError(res, 404, 'User not found.');
+  if (!await visibleUser(viewer, target)) return sendError(res, 404, 'User not found.');
   const rows = await sqlClient`
     SELECT b.board_id,b.name,b.description,b.created_at,
       to_char(b.created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS __page_timestamp,
@@ -877,6 +923,7 @@ export async function listPublicUserBoards(req: AuthRequest, res: Response): Pro
         WHERE br.board_id=b.board_id AND r.status='active') AS repo_count
     FROM app.boards b JOIN app.users owner ON owner.user_id=b.user_id AND owner.status='active'
     WHERE b.user_id=${target}::uuid AND b.visibility='public'
+      AND b.user_id NOT IN (SELECT app.social_exclusions(${viewer}::uuid))
       AND (${page.after?.timestamp ?? null}::text::timestamptz IS NULL
         OR (b.created_at,b.board_id) < (${page.after?.timestamp ?? null}::text::timestamptz,${page.after?.id ?? null}::uuid))
     ORDER BY b.created_at DESC,b.board_id DESC LIMIT ${page.limit + 1}
@@ -955,11 +1002,6 @@ export async function listCollectionRepos(req: AuthRequest, res: Response): Prom
   const page = productPaging(req, res, { endpoint: 'collection-repositories', viewer: id, resource: collection,
     selection: null, sort: 'added_at:desc,repo_id:desc' });
   if (page === undefined) return;
-  const owned = await sqlClient`
-    SELECT 1 FROM app.board_collections
-    WHERE collection_id=${collection}::uuid AND user_id=${id}::uuid
-  `;
-  if (!owned.length) return sendError(res, 404, 'Collection not found.');
   const rows = await sqlClient`
     SELECT
       to_char(cr.added_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS __page_timestamp,
@@ -1013,13 +1055,19 @@ export async function listCollectionRepos(req: AuthRequest, res: Response): Prom
     ORDER BY cr.added_at DESC,cr.repo_id DESC
     LIMIT ${page ? page.limit + 1 : null}
   `;
-  sendSuccess(res, 200, productPageResult(rows, page, 'repo_id'));
+  const owned = await sqlClient`
+    SELECT user_id,name,description,'private' AS visibility FROM app.board_collections
+    WHERE collection_id=${collection}::uuid AND user_id=${id}::uuid
+  `;
+  if (!owned.length) return sendError(res, 404, 'Collection not found.');
+  sendSuccess(res, 200, { ...productPageResult(rows, page, 'repo_id'), list: owned[0] });
 }
 
 export async function createBoard(req: AuthRequest, res: Response): Promise<void> {
   const id = userId(req, res); if (!id) return; const name = text(req.body?.name, 100, true); const description = text(req.body?.description ?? null, 1_000);
   const visibility = req.body?.visibility ?? 'private'; const collection = req.body?.collection_id ?? null;
   if (name === undefined || description === undefined || !['private','public','unlisted'].includes(visibility) || (collection && !isValidUuid(collection))) return sendError(res, 400, 'Invalid board.');
+  if (visibility !== 'private' && needsRevision(name, description)) return sendError(res, 422, 'Please revise the language in this List.');
   if (collection) { const owned = await sqlClient`SELECT 1 FROM app.board_collections WHERE collection_id=${collection}::uuid AND user_id=${id}::uuid`; if (!owned.length) return sendError(res, 400, 'Collection not found.'); }
   const rows = await sqlClient`INSERT INTO app.boards(user_id,collection_id,name,description,visibility) VALUES(${id}::uuid,${collection}::uuid,${name},${description},${visibility}) RETURNING *`;
   sendSuccess(res, 201, rows[0]);
@@ -1030,6 +1078,7 @@ export async function updateBoard(req: AuthRequest, res: Response): Promise<void
   const name = text(req.body?.name, 100, true); const description = text(req.body?.description ?? null, 1_000); const visibility = req.body?.visibility;
   const collection = req.body?.collection_id ?? null;
   if (name === undefined || description === undefined || !['private','public','unlisted'].includes(visibility) || (collection && !isValidUuid(collection))) return sendError(res, 400, 'Invalid board.');
+  if (visibility !== 'private' && needsRevision(name, description)) return sendError(res, 422, 'Please revise the language in this List.');
   if (collection) { const owned = await sqlClient`SELECT 1 FROM app.board_collections WHERE collection_id=${collection}::uuid AND user_id=${id}::uuid`; if (!owned.length) return sendError(res, 400, 'Collection not found.'); }
   const rows = await sqlClient`UPDATE app.boards SET name=${name},description=${description},visibility=${visibility},collection_id=${collection}::uuid WHERE board_id=${board}::uuid AND user_id=${id}::uuid RETURNING *`;
   if (!rows[0]) return sendError(res, 404, 'Board not found.'); sendSuccess(res, 200, rows[0]);
@@ -1049,8 +1098,6 @@ export async function listBoardRepos(req: AuthRequest, res: Response): Promise<v
   const page = productPaging(req, res, { endpoint: 'board-repositories', viewer: id, resource: board,
     selection: null, sort: 'added_at:desc,repo_id:desc' });
   if (page === undefined) return;
-  const allowed = await sqlClient`SELECT 1 FROM app.boards WHERE board_id=${board}::uuid AND (user_id=${id}::uuid OR visibility IN ('public','unlisted'))`;
-  if (!allowed.length) return sendError(res, 404, 'Board not found.');
   const rows = await sqlClient`
     SELECT
       to_char(br.added_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS __page_timestamp,
@@ -1098,13 +1145,20 @@ export async function listBoardRepos(req: AuthRequest, res: Response): Promise<v
     LEFT JOIN app.saves viewer_save
       ON viewer_save.repo_id=r.repo_id AND viewer_save.user_id=${id}::uuid
     WHERE br.board_id=${board}::uuid AND r.status='active'
-      AND EXISTS(SELECT 1 FROM app.boards visible WHERE visible.board_id=br.board_id AND (visible.user_id=${id}::uuid OR visible.visibility IN ('public','unlisted')))
+      AND EXISTS(SELECT 1 FROM app.boards visible JOIN app.users owner ON owner.user_id=visible.user_id
+        WHERE visible.board_id=br.board_id AND owner.status='active' AND (visible.user_id=${id}::uuid
+          OR (visible.visibility IN ('public','unlisted') AND visible.user_id NOT IN (SELECT app.social_exclusions(${id}::uuid)))))
       AND (${page?.after?.timestamp ?? null}::text::timestamptz IS NULL
         OR (br.added_at,br.repo_id) < (${page?.after?.timestamp ?? null}::text::timestamptz,${page?.after?.id ?? null}::uuid))
     ORDER BY br.added_at DESC,br.repo_id DESC
     LIMIT ${page ? page.limit + 1 : null}
   `;
-  sendSuccess(res, 200, productPageResult(rows, page, 'repo_id'));
+  const allowed = await sqlClient`
+    SELECT b.user_id,b.name,b.description,b.visibility,owner.username FROM app.boards b JOIN app.users owner ON owner.user_id=b.user_id AND owner.status='active'
+    WHERE b.board_id=${board}::uuid AND (b.user_id=${id}::uuid OR
+      (b.visibility IN ('public','unlisted') AND b.user_id NOT IN (SELECT app.social_exclusions(${id}::uuid))))`;
+  if (!allowed.length) return sendError(res, 404, 'Board not found.');
+  sendSuccess(res, 200, { ...productPageResult(rows, page, 'repo_id'), list: allowed[0] });
 }
 
 export async function addBoardRepo(req: AuthRequest, res: Response): Promise<void> {

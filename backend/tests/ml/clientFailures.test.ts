@@ -70,6 +70,27 @@ function repositoryResponse(overrides: Record<string, unknown> = {}): MlReposito
   } as MlRepositoryIndexResponse;
 }
 
+test('profile erasure requires the matching receipt and keeps its capability off ordinary deliveries', async () => {
+  const { snapshotHistograms } = await import('../../observability/metrics.js');
+  const key = JSON.stringify({ operation: 'profile_erasure', stage: 'ml_transport', outcome: 'success' });
+  const before = snapshotHistograms()[key]?.count ?? 0;
+  const owner = feedback.events[0].user_id, id = repositoryJob.job_id, capability = 'b'.repeat(64);
+  const observed: unknown[] = [];
+  let confirmed = false;
+  await withServer((req, res) => {
+    observed.push(req.headers['x-account-erasure-capability']);
+    res.end(JSON.stringify({ erased: true, user_id: confirmed ? owner : id, job_id: id }));
+  }, async baseUrl => {
+    const client = new MlV2Client({ baseUrl, internalSecret: 'test', timeoutMs: 1_000, maxResponseBytes: 10_000 });
+    await assert.rejects(client.eraseProfile(owner, id, capability), /did not confirm/);
+    confirmed = true;
+    await client.eraseProfile(owner, id, capability);
+    assert.ok((await client.deliverFeedback(feedback)).accepted);
+    assert.deepEqual(observed, [capability, capability, undefined]);
+    assert.equal(snapshotHistograms()[key]?.count - before, 2, 'record both HTTP deliveries without credential labels');
+  });
+});
+
 test('ML transport classifies 429 and 5xx as retryable and 4xx as terminal', async () => {
   for (const [status, retryable] of [[429, true], [503, true], [400, false]] as const) {
     await withServer((_req, response) => { response.writeHead(status, {
@@ -580,11 +601,15 @@ test('ML recommendation client accepts validated empty success', async () => {
 });
 
 test('missing user vectors are classified for persona repair and do not open the service circuit', async () => {
+  const failures = [
+    { detail: 'User profile vector is unavailable' },
+    { code: 'USER_VECTOR_UNAVAILABLE', detail: 'User profile vector is unavailable.' },
+    { code: 'DEPENDENCY_UNAVAILABLE', detail: 'User vector storage is unavailable.' },
+  ];
   let requests = 0;
   await withServer((_req, response) => {
-    requests++;
     response.writeHead(503, { 'content-type': 'application/json' });
-    response.end(JSON.stringify({ detail: 'User profile vector is unavailable' }));
+    response.end(JSON.stringify(failures[requests++]));
   }, async (url) => {
     const previousThreshold = process.env.ML_CIRCUIT_FAILURE_THRESHOLD;
     process.env.ML_CIRCUIT_FAILURE_THRESHOLD = '1';
@@ -592,7 +617,7 @@ test('missing user vectors are classified for persona repair and do not open the
       const client = new MlV2Client({
         baseUrl: url, internalSecret: 'test', timeoutMs: 500, maxResponseBytes: 10_000,
       });
-      for (let attempt = 0; attempt < 2; attempt++) {
+      for (let attempt = 0; attempt < failures.length; attempt++) {
         await assert.rejects(client.generate({
           schema_version: 2,
           generation_id: `00000000-0000-4000-8000-00000000000${attempt + 1}`,
@@ -602,14 +627,14 @@ test('missing user vectors are classified for persona repair and do not open the
           exclude_repo_ids: [],
           context: { cold_start: false },
         }), (error: unknown) => error instanceof MlRecommendationError
-          && error.kind === 'persona_unavailable');
+          && error.kind === (attempt < 2 ? 'persona_unavailable' : 'service_unavailable'));
       }
     } finally {
       if (previousThreshold === undefined) delete process.env.ML_CIRCUIT_FAILURE_THRESHOLD;
       else process.env.ML_CIRCUIT_FAILURE_THRESHOLD = previousThreshold;
     }
   });
-  assert.equal(requests, 2);
+  assert.equal(requests, failures.length);
 });
 
 test('ML recommendation client rejects non-canonical repository IDs', async () => {

@@ -1,14 +1,11 @@
-import test from "node:test";
-import { describe } from "node:test";
+import test, { describe } from "node:test";
 import assert from "node:assert/strict";
-import { resolve } from "node:path";
-import React from "react";
-import { act } from "react";
+import React, { act } from "react";
 import { QueryObserver } from "@tanstack/react-query";
 import { authSessionLifecycle } from "../src/api/session-lifecycle";
 import { listRepositoryQueryKey } from "../src/services/accountQueryCache";
 import { subscribeToHomeFeedInvalidations } from "../src/utils/home-feed";
-import { repository, feed, waitForReadmeState } from "./support/feed-harness";
+import { feed, waitForReadmeState } from "./support/feed-harness";
 import { SAVE_SWIPE_THRESHOLD, shouldOpenSavePicker } from "../src/components/home/save-swipe-gesture";
 
 describe("Membership and save sheet lifecycle", () => {
@@ -24,7 +21,7 @@ describe("Membership and save sheet lifecycle", () => {
       await app.open(0, 'onSavePress');
       assert.deepEqual(app.saveListOrder, ['a', 'b']);
       await app.press('B, 0 repositories'); await app.press('Save repository to selected Lists');
-      await waitForReadmeState(() => app.button('B, 1 repositories')?.props.accessibilityState.checked === true);
+      await waitForReadmeState(() => app.button('B, 1 repository')?.props.accessibilityState.checked === true);
       assert.deepEqual(app.saveListOrder, ['a', 'b'], 'the refreshed recently-saved order must not move cards in an open sheet');
       await app.requestClose(); await app.finishClose(); await app.open(0, 'onSavePress');
       assert.deepEqual(app.saveListOrder, ['b', 'a'], 'the next opening adopts the refreshed server order');
@@ -64,15 +61,15 @@ describe("Membership and save sheet lifecycle", () => {
       await app.press('Pin to profile');
       await waitForReadmeState(() => app.messages.includes('Could not update pin. Try again.'));
       assert.equal(app.button('Pin to profile').props.accessibilityState.checked, false);
-      assert.equal(app.button('Selected, 1 repositories').props.accessibilityState.checked, true);
+      assert.equal(app.button('Selected, 1 repository').props.accessibilityState.checked, true);
       assert.deepEqual(await app.pins(), []);
       app.setPinStorageFailure(false);
       await app.press('Pin to profile');
       await waitForReadmeState(() => app.button('Pin to profile').props.accessibilityState.checked === true);
-      assert.equal(app.button('Selected, 1 repositories').props.accessibilityState.checked, true);
+      assert.equal(app.button('Selected, 1 repository').props.accessibilityState.checked, true);
     } finally { await app.unmount(); }
   });
-  test('only a settled visible card warms Lists and its swipe reuses the complete memberships', async () => {
+  test('reading alone never fetches List memberships and an explicit Save touch warms the picker', async () => {
     const app = feed(['repo'], true);
     app.setListLoader(async () => [{id:'list',source:'collection',name:'Warmed List',selected:true,repositoryCount:1}]);
     await app.mount();
@@ -82,11 +79,13 @@ describe("Membership and save sheet lifecycle", () => {
       assert.deepEqual(app.requests, [], 'offscreen and quickly passed cards do not fetch Lists');
       await app.setViewable(true);
       await act(async () => {await new Promise(resolve => setTimeout(resolve, 450));});
-      assert.deepEqual(app.requests, ['save:repo'], 'membership loading starts before a swipe');
+      assert.deepEqual(app.requests, [], 'reading a project is not an intent to save');
+      await app.open(0, 'onSaveIntent');
+      assert.deepEqual(app.requests, ['save:repo'], 'membership loading starts on an intentional touch');
       assert.equal(app.mountedOverlays, 0);
       await app.open(0, 'onSavePress');
       assert.deepEqual(app.requests, ['save:repo']);
-      assert.equal(app.button('Warmed List, 1 repositories').props.accessibilityState.checked, true);
+      assert.equal(app.button('Warmed List, 1 repository').props.accessibilityState.checked, true);
       assert.equal(app.button('Save repository to selected Lists').props.disabled, false);
     } finally {await app.unmount();}
   });
@@ -99,14 +98,67 @@ describe("Membership and save sheet lifecycle", () => {
     await app.mount();
     try {
       await app.setViewable(true);
-      await act(async () => {await new Promise(resolve => setTimeout(resolve, 450));});
+      await app.open(0, 'onSaveIntent');
       assert.deepEqual(app.requests, ['save:repo']);
       await app.open(0, 'onSavePress'); await app.setViewable(false);
       assert.deepEqual(app.requests, ['save:repo']);
       assert.equal(requestSignal?.aborted, false);
       await act(async () => {finish([]); await new Promise(resolve => setTimeout(resolve, 0));});
-      await waitForReadmeState(() => !app.button('Save repository to selected Lists').props.disabled);
-      assert.equal(app.button('Save repository to selected Lists').props.disabled, false);
+      await waitForReadmeState(() => app.messages.includes('Create your first List'));
+      assert.equal(app.button('Save repository to selected Lists').props.disabled, true);
+      assert.equal(app.button('Create new List').props.disabled, false);
+    } finally {await app.unmount();}
+  });
+
+  test('a List selection cannot be saved with a different viewer’s token', async () => {
+    const app = feed([], true);
+    const sent: string[][] = [];
+    app.setListLoader(async () => [{
+      id: 'list', source: 'collection', name: 'List', repositoryCount: 0, selected: false,
+    }]);
+    app.setSave(async (_repo, ids) => {
+      sent.push(ids);
+      return {saved: true, selectedListIds: ids, saveStateChanged: true};
+    });
+    try {
+      await app.mountStandaloneSave('00000000-0000-4000-8000-000000000011');
+      await app.press('List, 0 repositories');
+      app.setTokenOwner('other');
+      await app.press('Save repository to selected Lists');
+      assert.deepEqual(sent, []);
+      assert.equal(app.button('List, 0 repositories').props['aria-checked'], true);
+    } finally { await app.unmount(); }
+  });
+
+  test('empty Save is inert until a List is selected and cancelling a removal sends no event', async () => {
+    const app = feed([], true);
+    const sent: string[][] = [];
+    app.setSave(async (_repo, ids) => {
+      sent.push(ids);
+      return {saved:true, selectedListIds:ids, saveStateChanged:true};
+    });
+    app.setListLoader(async () => [{
+      id: 'list', source: 'collection', name: 'List', repositoryCount: 0, selected: sent.length > 0,
+    }]);
+    try {
+      await app.mountStandaloneSave('00000000-0000-4000-8000-000000000011');
+      assert.equal(app.button('Save repository to selected Lists').props.disabled, true);
+      await app.press('Save repository to selected Lists');
+      assert.deepEqual(sent, []);
+      await app.press('List, 0 repositories');
+      await app.press('Create new List');
+      assert.equal(app.hasNewListForm, true);
+      await app.requestClose();
+      await app.finishClose();
+      assert.equal(app.hasNewListForm, false);
+      assert.equal(app.button('List, 0 repositories').props['aria-checked'], true, 'Back keeps the pending selection');
+      const save = app.button('Save repository to selected Lists').props.onPress;
+      await act(async () => { save(); save(); });
+      assert.deepEqual(sent, [['collection:list']], 'a rapid double press submits a single event');
+      await app.press('List, 0 repositories');
+      await app.press('Remove repository from Lists');
+      await app.press('Cancel removal');
+      assert.deepEqual(sent, [['collection:list']]);
     } finally {await app.unmount();}
   });
 
@@ -121,14 +173,14 @@ describe("Membership and save sheet lifecycle", () => {
     app.client.setQueryData(['repository-lists','viewer',repo],lists,{updatedAt:1});
     await app.mountStandaloneSave(repo);
     try {
-      assert.equal(app.button('C, 1 repositories').props.disabled,false);
+      assert.equal(app.button('C, 1 repository').props.disabled,false);
       assert.equal(app.button('Save repository to selected Lists').props.disabled,true,'saving waits for the complete current baseline');
-      await app.press('C, 1 repositories');
+      await app.press('C, 1 repository');
       await act(async()=>{finish(lists.map(list=>({...list,selected:list.id==='B'})));await new Promise(resolve=>setTimeout(resolve,0));});
-      await waitForReadmeState(() => app.button('B, 1 repositories').props.accessibilityState.checked);
-      assert.equal(app.button('A, 1 repositories').props.accessibilityState.checked,false);
-      assert.equal(app.button('B, 1 repositories').props.accessibilityState.checked,true);
-      assert.equal(app.button('C, 1 repositories').props.accessibilityState.checked,true);
+      await waitForReadmeState(() => app.button('B, 1 repository').props.accessibilityState.checked);
+      assert.equal(app.button('A, 1 repository').props.accessibilityState.checked,false);
+      assert.equal(app.button('B, 1 repository').props.accessibilityState.checked,true);
+      assert.equal(app.button('C, 1 repository').props.accessibilityState.checked,true);
       await app.press('Save repository to selected Lists');
       assert.deepEqual(submitted.sort(),['collection:B','collection:C']);
     } finally {await app.unmount();}
@@ -161,7 +213,7 @@ describe("Membership and save sheet lifecycle", () => {
     await app.mount();
     try {
       await app.setViewable(true);
-      await act(async()=>{await new Promise(resolve=>setTimeout(resolve,450));});
+      await app.open(0, 'onSaveIntent');
       assert.deepEqual(app.requests,['save:repo']);
       await app.setViewable(false);
       assert.equal(signal?.aborted,true);
@@ -233,6 +285,7 @@ describe("Membership and save sheet lifecycle", () => {
   test('collection creation also remains busy across save-popup close/reopen until it settles', async () => {
     const app = feed(['00000000-0000-4000-8000-000000000001']);
     let finish!: (collection: any) => void;
+    app.setListLoader(async () => [{ id: 'first', source: 'collection', name: 'Existing', selected: true, repositoryCount: 1 }]);
     app.setCreate(() => new Promise(resolve => { finish = resolve; }));
     await app.mount();
     try {
@@ -320,15 +373,27 @@ describe("Membership and save sheet lifecycle", () => {
    let reads=0;
    const observer=new QueryObserver(app.client,{queryKey:listRepositoryQueryKey('collection','viewer','list'),queryFn:async()=>{reads++;return [];},staleTime:Infinity});
    const stop=observer.subscribe(()=>{}); await observer.refetch(); const before=reads;
-   try {await app.mountStandaloneSave('00000000-0000-4000-8000-000000000011');await app.press('Save repository to selected Lists');assert.equal(reads,before+1);}
+   try {
+     await app.mountStandaloneSave('00000000-0000-4000-8000-000000000011', true);
+     await app.press('Remove repository from Lists');
+     assert.equal(reads,before);
+     await app.press('Confirm removal from all Lists');
+     assert.equal(reads,before+1);
+   }
    finally{stop();await app.unmount();}
   });
 
-  test('feed has no swipe-reveal panel and still reserves the loading footer', async()=>{
-    const app=feed(['repo'],true,{ownerId:'viewer',repository:{},boundary:React.createElement('View',{style:{height:56}})});
-    await app.mount();
-    try {assert.equal(app.saveRevealBottom,undefined,'the green panel is removed');assert.equal(app.screenHeight,744);}
-    finally {await app.unmount();}
+  test('page status keeps the same controls in reach and shares the footer unless Undo needs it', async()=>{
+    const boundary = React.createElement('View',{style:{height:56}});
+    for (const undo of [null, React.createElement('View')]) {
+      const app=feed(['repo'],true,{ownerId:'viewer',repository:{},boundary,undo});
+      await app.mount();
+      try {
+        assert.equal(app.saveRevealBottom,undefined,'the green panel is removed');
+        assert.equal(app.screenHeight,undo ? 744 : 800);
+        assert.equal(app.footerAccessory,undo ?? boundary);
+      } finally {await app.unmount();}
+    }
   });
 
   test('one web right-swipe opens the complete List picker without a reveal or saving', async () => {
@@ -382,8 +447,9 @@ describe("Membership and save sheet lifecycle", () => {
     app.setSave(async () => ({saved:true,selectedListIds:[],saveStateChanged:false}));
     app.clearSelectedLists();
     try {
-      await app.mountStandaloneSave('00000000-0000-4000-8000-000000000011');
-      await app.press('Save repository to selected Lists');
+      await app.mountStandaloneSave('00000000-0000-4000-8000-000000000011', true);
+      await app.press('Remove repository from Lists');
+      await app.press('Confirm removal from all Lists');
       assert.ok(app.messages.includes('Removed from Lists.'));
       assert.ok(!app.messages.includes('Saved to 0 Lists.'));
     } finally {await app.unmount();}
@@ -434,8 +500,8 @@ describe("Swipe admission", () => {
 });
 
 
-test('the windowed save grid retains offscreen memberships while filtering and creating a List', async()=>{
-  const app=feed([],true);const submitted:string[][]=[];
+test('the windowed List picker retains offscreen memberships while filtering and creating a List', async()=>{
+  const app=feed([], true, { platform: 'web' });const submitted:string[][]=[];
   app.setSave(async(_repo, selected)=>{
     submitted.push([...selected]);
     return {saved:true,selectedListIds:selected,saveStateChanged:false};
@@ -449,7 +515,8 @@ test('the windowed save grid retains offscreen memberships while filtering and c
     await waitForReadmeState(()=>app.messages.includes('List 00000'));
     assert.ok(!app.messages.includes('List 04999'),'the selected tail membership is outside the render window');
     await app.moveListWindow(2500);
-    await app.press('List 02500, 2500 repositories');
+    const row = app.button('List 02500, 2500 repositories');
+    await act(async () => row.props.onKeyDown({ key: ' ', preventDefault() {} }));
     await app.moveListWindow(0);
     assert.ok(!app.messages.includes('List 02500'));
     await app.moveListWindow(2500);

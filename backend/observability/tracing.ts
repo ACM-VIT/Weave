@@ -3,7 +3,7 @@ import crypto from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 import { observeStage, type StageOutcome } from './metrics.js';
 
-const operations = new Set(['http', 'recommendations', 'search', 'feedback', 'onboard', 'repo_index', 'repo_refresh', 'health', 'model_operation', 'model_withdrawal', 'model_status', 'model_authority', 'other']);
+const operations = new Set(['http', 'recommendations', 'search', 'feedback', 'onboard', 'profile_erasure', 'repo_index', 'repo_refresh', 'health', 'model_operation', 'model_withdrawal', 'model_status', 'model_authority', 'other']);
 const stages = new Set(['http_completion', 'ml_transport', 'outbox_delivery']);
 interface Context { traceId: string; spanId: string; sampled: boolean }
 interface SpanRecord {
@@ -83,7 +83,7 @@ export function httpOutcome(status: number): StageOutcome {
 export function mlOperation(path: string): string {
   const paths: Record<string, string> = {
     '/api/v2/recommendations/generate': 'recommendations', '/api/v2/search/repositories': 'search',
-    '/api/v2/feedback/batch': 'feedback', '/api/v2/users/onboard': 'onboard',
+    '/api/v2/feedback/batch': 'feedback', '/api/v2/users/onboard': 'onboard', '/api/v2/users/erase': 'profile_erasure',
     '/api/v2/repositories/embed': 'repo_index', '/api/v2/repositories/refresh': 'repo_refresh',
     '/api/v2/health': 'health',
     '/api/v2/model-operations': 'model_operation', '/api/v2/model-operation-withdrawals': 'model_withdrawal',

@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import {
   confirmPasswordReset,
+  deleteAccount,
   continueOAuth,
   exchangeAuthCode,
   getOAuthUrl,
@@ -11,10 +12,13 @@ import {
   requestPasswordReset,
   signUp,
 } from '../controllers/authController.js';
+import { requireAuth } from '../middlewares/authMiddleware.js';
 import { githubUnlinkRoutes } from '../runtime/githubUnlink.js';
 import { GITHUB_UNLINK_COOKIE } from './githubUnlinkRoutes.js';
 
 const router: Router = Router();
+
+router.post('/delete-account', requireAuth, deleteAccount);
 
 // Public routes
 router.post('/signup', signUp);

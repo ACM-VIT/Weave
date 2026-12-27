@@ -6,7 +6,7 @@ export default function SectionLabel({
   title: string;
 }) {
   return (
-    <Text className="font-nata text-white text-[14px] mt-7 mb-3">
+    <Text className="font-nataSemiBold text-white text-[15px] mt-4 mb-2">
       {title}
     </Text>
   );

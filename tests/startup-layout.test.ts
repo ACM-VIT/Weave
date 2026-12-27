@@ -4,6 +4,41 @@ import test from "node:test";
 import { act } from "react";
 import { deferred, type Viewer, startup } from "./support/startup-harness";
 
+test('native tabs defer unvisited screens and retain visited screen state across tab switches', async () => {
+  const React = await import('react');
+  const { create } = await import('react-test-renderer');
+  const { loadSource } = await import('./support/startup-harness');
+  let focused = false;
+  let mounts = 0;
+  const { TabScreen } = loadSource('src/components/navigation/TabScreen.native.tsx', {
+    'expo-router': { useFocusEffect(callback: () => void) {
+      React.useEffect(() => { if (focused) callback(); }, [callback, focused]);
+    } },
+    'react-native-screens/experimental': { SafeAreaView: 'SafeAreaView' },
+  });
+  function Screen() {
+    const [count, setCount] = React.useState(0);
+    React.useEffect(() => { mounts++; }, []);
+    return React.createElement('button', { onClick: () => setCount(n => n + 1) }, count);
+  }
+  const render = () => React.createElement(TabScreen, null, React.createElement(Screen));
+  let root!: ReturnType<typeof create>;
+  await act(async () => { root = create(render()); });
+  try {
+    assert.equal(mounts, 0, 'unvisited native tabs must not start screen work');
+    focused = true;
+    await act(async () => { root.update(render()); });
+    assert.equal(mounts, 1);
+    await act(async () => { root.root.findByType('button').props.onClick(); });
+    focused = false;
+    await act(async () => { root.update(render()); });
+    focused = true;
+    await act(async () => { root.update(render()); });
+    assert.equal(mounts, 1, 'returning to a tab must not remount it');
+    assert.deepEqual(root.root.findByType('button').children, ['1']);
+  } finally { await act(async () => { root.unmount(); }); }
+});
+
 test('session restoration starts while fonts are pending; fonts alone cannot reveal protected navigation', async () => {
   const app = startup({ segments: ['(tabs)'] });
   await app.mount();
@@ -63,16 +98,17 @@ test('font failure releases the splash only after anonymous restoration and keep
   }
 });
 
-test('anonymous public routes remain public once both startup tasks finish', async () => {
-  const app = startup({ segments: ['privacy'], viewer: null });
-  await app.mount();
-  try {
-    await act(async () => { app.session.resolve(null); app.fonts.resolve(); });
-    assert.ok(app.navigationMounts > 0);
-    assert.equal(app.splashHides, 1);
-    assert.deepEqual(app.redirects, []);
-  } finally {
-    await app.unmount();
+test('privacy, terms and account deletion stay reachable before login and during incomplete onboarding', async () => {
+  const starting = { user_id: 'new', username: 'new', onboarding_completed: false };
+  for (const [route, viewer] of [['privacy', null], ['terms', starting], ['delete-account', null], ['delete-account', starting]] as const) {
+    const app = startup({ segments: [route], viewer });
+    await app.mount();
+    try {
+      await act(async () => { app.session.resolve(viewer ? 'stored-token' : null); app.fonts.resolve(); });
+      assert.ok(app.navigationMounts > 0);
+      assert.equal(app.splashHides, 1);
+      assert.deepEqual(app.redirects, []);
+    } finally { await app.unmount(); }
   }
 });
 
@@ -252,7 +288,7 @@ test('leaving a public recovery route cannot reveal a protected route before sta
 
 
 test('restored auth prefetches Home before fonts and the mounted query joins the same pagination work', async () => {
-  const app=startup({segments:['(tabs)']});
+  const app=startup({segments:['(tabs)','home'],pathname:'/home'});
   const feed=deferred<any>();app.setFeedRequest(feed.promise);
   await app.mount();
   try {
@@ -266,4 +302,49 @@ test('restored auth prefetches Home before fonts and the mounted query joins the
     app.feedClient.clear();
     assert.equal(app.feedClient.getQueryData(['feed','alice']),undefined);
   } finally {await app.unmount();app.feedClient?.clear();}
+});
+
+test('a non-Home landing never consumes a personalized feed page', async () => {
+  for (const [segments, pathname] of [
+    [['(tabs)', 'profile'], '/profile'],
+    [['(tabs)', 'explore'], '/explore'],
+    [['repository', '[repoId]'], '/repository/test-repo'],
+    [['(auth)', 'callback'], '/callback'],
+  ] as const) {
+    const app = startup({segments: [...segments], pathname});
+    await app.mount();
+    try {
+      const token = `header.${Buffer.from(JSON.stringify({userId:'alice'})).toString('base64url')}.signature`;
+      await act(async () => { app.session.resolve(token); });
+      assert.equal(app.events.includes('feed:prefetch'), false, pathname);
+    } finally { await app.unmount(); app.feedClient?.clear(); }
+  }
+});
+
+test('client diagnostics keep stack locations and timing without account and callback data', async () => {
+  const { diagnosticError, diagnosticTransaction } = await import('../src/utils/diagnostics');
+  const secret = 'private-code-value';
+  const url = 'https://weave.example/callback?code=' + secret;
+  const common = {
+    user: { id: secret }, request: { url }, extra: { response: secret },
+    breadcrumbs: [{ category: 'console', message: secret }],
+    contexts: { trace: { op: 'navigation', trace_id: 'trace', span_id: 'id', data: { url } } },
+  };
+  const error = diagnosticError({
+    ...common, type: undefined,
+    exception: { values: [{
+      type: 'TypeError', value: secret,
+      stacktrace: { frames: [{ filename: 'app:///index.js?code=' + secret, lineno: 8, vars: { secret } }] },
+    }] },
+  });
+  const frame = error.exception?.values?.[0].stacktrace?.frames?.[0];
+  assert.equal(frame?.filename, 'app:///index.js');
+  assert.equal(frame?.lineno, 8);
+  const transaction = diagnosticTransaction({
+    ...common, type: 'transaction', transaction: url,
+    spans: [{ trace_id: 'trace', span_id: 'child', op: 'http.client', description: url,
+      data: { url }, start_timestamp: 1, timestamp: 2 }],
+  });
+  assert.equal(transaction.spans?.[0].timestamp, 2);
+  assert.equal(JSON.stringify([error, transaction]).includes(secret), false);
 });

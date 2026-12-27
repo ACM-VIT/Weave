@@ -1,5 +1,5 @@
 import { requestKeysetItems, type KeysetPage, type KeysetPageOptions } from './keyset-pagination';
-import { apiV2, apiV2Raw } from './client';
+import { apiV2ForOwner, changeForOwner } from './owner-request';
 
 export type ConnectionType = 'followers' | 'following';
 
@@ -14,56 +14,26 @@ export type ConnectionUser = {
   viewer_follows_profile: boolean;
 };
 
-export type ConnectionPage = {
-  items: ConnectionUser[];
-  limit: number;
-  offset: number;
-};
+const CONNECTION_PAGE_SIZE = 50;
 
-export const CONNECTION_PAGE_SIZE = 50;
-export const MAX_CONNECTION_OFFSET = 10_000;
-
-export async function getUserConnections(
-  userId: string,
-  type: ConnectionType,
-  token: string,
-  options: {
-    limit?: number;
-    offset?: number;
-    signal?: AbortSignal;
-  } = {},
-): Promise<ConnectionPage> {
-  const limit = options.limit ?? CONNECTION_PAGE_SIZE;
-  const offset = options.offset ?? 0;
-
-  return apiV2<ConnectionPage>(
-    `/users/${encodeURIComponent(userId)}/${type}?limit=${limit}&offset=${offset}`,
-    { signal: options.signal },
-    token,
-  );
-}
-
-export async function setUserFollowing(
-  targetUserId: string,
+export async function setFollowing(
+  viewer: string,
+  target: { userId?: string | null; profileId?: string | null },
   following: boolean,
-  token: string,
 ): Promise<void> {
-  // Follow mutations intentionally return HTTP 204 with no response envelope,
-  // so apiV2() cannot be used here.
-  await apiV2Raw<null>(
-    `/users/${encodeURIComponent(targetUserId)}/follow`,
-    { method: following ? 'PUT' : 'DELETE' },
-    token,
-  );
+  const id = target.profileId || target.userId;
+  if (!id) throw new Error('This profile is unavailable.');
+  const resource = target.profileId ? 'profiles' : 'users';
+  await changeForOwner(viewer, `/${resource}/${encodeURIComponent(id)}/follow`, following ? 'PUT' : 'DELETE');
 }
 
 export type ConnectionKeysetPage = KeysetPage<ConnectionUser>;
 
 export async function getUserConnectionsPage(
-  userId: string, type: ConnectionType, token: string,
+  userId: string, type: ConnectionType, viewer: string,
   options: KeysetPageOptions & { signal?: AbortSignal } = {},
 ): Promise<ConnectionKeysetPage> {
   return requestKeysetItems<ConnectionUser>(`/users/${encodeURIComponent(userId)}/${type}`,
     { ...options, limit: options.limit ?? CONNECTION_PAGE_SIZE },
-    path => apiV2<unknown>(path, { signal: options.signal }, token));
+    path => apiV2ForOwner<unknown>(viewer, path, { signal: options.signal }));
 }

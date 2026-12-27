@@ -9,7 +9,6 @@ import ts from 'typescript';
 import { QueryClient } from '@tanstack/react-query';
 import * as feedRepository from '../src/utils/feed-repository';
 import { startup, deferred, envelope, fixtureToken } from './support/startup-harness';
-import { ONBOARDING_INTERESTS } from '../backend/contracts/onboardingTaxonomy';
 
 function loadSource(path: string, mocks: Record<string, unknown>): Record<string, any> {
   const filename = resolve(path), nativeRequire = createRequire(filename);
@@ -42,8 +41,7 @@ test('one-page onboarding finishes with one discovery topic and optional technol
   './GitHubImportPanel':{GitHubImportPanel:()=>React.createElement('ImportPanel')},
   '@/components/keyboard/keyboard-layout':{KeyboardForm:'Form'},
   '@/components/onboarding/PrimaryButton':(props:any)=>React.createElement('PrimaryButton',props),
-  ...Object.fromEntries(['LogoPlaceholder','SkillCard','ProgressBar'].map(name=>[
-   `@/components/onboarding/${name}`,()=>null])),
+  '@/components/onboarding/ProgressBar':()=>null,
   '@/constants/onboarding':{SKILL_CATEGORIES:[]},
  });
  function Probe(){draft=onboarding.useOnboarding().data;return React.createElement(screen.default);}
@@ -85,9 +83,8 @@ test('mounted Finish uses one confirmed response and late profile reads cannot u
    '../../store/OnboardingContext':{useOnboarding:()=>({data:finishData,updateData:()=>{}})},
    '@/components/keyboard/keyboard-layout':{KeyboardForm:(props:any)=>React.createElement('Form',props)},
    '@/components/onboarding/PrimaryButton':(props:any)=>React.createElement('PrimaryButton',props),
-   '@/components/onboarding/ProgressBar':blank,'@/components/onboarding/TechChip':blank,
-   '@/components/onboarding/LogoPlaceholder':blank,'@/components/onboarding/StepHeader':blank,
-   '@/constants/onboarding':{SKILL_CATEGORIES:[],INTEREST_CATEGORIES:ONBOARDING_INTERESTS},
+   '@/components/onboarding/ProgressBar':blank,
+   '@/constants/onboarding':{SKILL_CATEGORIES:[]},
   });
   let screen!:ReturnType<typeof create>,submission!:Promise<void>,reading!:Promise<void>;
   try{
@@ -457,7 +454,6 @@ test(`mounted onboarding recovery preserves drafts and refreshes controls (manua
     'react-native': native, 'react-native-safe-area-context': safeArea,
     '@/components/keyboard/keyboard-layout': { KeyboardForm: 'Form' },
     '@/components/onboarding/PrimaryButton': (props: any) => React.createElement('PrimaryButton', props), '@/components/onboarding/ProgressBar': blank,
-    '@/components/onboarding/SkillCard': (props: any) => React.createElement('SkillCard', props), '@/components/onboarding/LogoPlaceholder': blank,
     '@/constants/onboarding': { SKILL_CATEGORIES: [{ id: 'data', title: 'Data' }, { id: 'systems', title: 'Systems' }] },
     '../../store/OnboardingContext': onboarding, '../../store/AuthContext': auth,
     './GitHubImportPanel': importPanel,

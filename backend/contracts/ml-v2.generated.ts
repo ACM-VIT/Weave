@@ -157,6 +157,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v2/users/erase": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Erase Profile
+         * @description Remove one retired account's profile and permanently fence its UUID.
+         */
+        post: operations["erase_profile_api_v2_users_erase_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v2/users/onboard": {
         parameters: {
             query?: never;
@@ -370,6 +390,8 @@ export interface components {
             event_type: "dwell" | "readme_open" | "github_open" | "like" | "unlike" | "dislike" | "undislike" | "save" | "unsave" | "share";
             /** Feedback Version */
             feedback_version: number | string;
+            /** First Occurrence */
+            first_occurrence?: boolean | null;
             /**
              * Occurred At
              * Format: date-time
@@ -660,6 +682,42 @@ export interface components {
              */
             user_id: string;
         };
+        /** ProfileErasureJob */
+        ProfileErasureJob: {
+            /**
+             * Job Id
+             * Format: uuid
+             */
+            job_id: string;
+            /**
+             * Schema Version
+             * @constant
+             */
+            schema_version: 2;
+            /**
+             * User Id
+             * Format: uuid
+             */
+            user_id: string;
+        };
+        /** ProfileErasureResponse */
+        ProfileErasureResponse: {
+            /**
+             * Erased
+             * @constant
+             */
+            erased: true;
+            /**
+             * Job Id
+             * Format: uuid
+             */
+            job_id: string;
+            /**
+             * User Id
+             * Format: uuid
+             */
+            user_id: string;
+        };
         /** ProfileWithdrawalAcknowledgement */
         ProfileWithdrawalAcknowledgement: {
             /** Model Operation Version */
@@ -742,6 +800,8 @@ export interface components {
         };
         /** RecommendationRequest */
         RecommendationRequest: {
+            /** Candidate Repo Ids */
+            candidate_repo_ids?: string[] | null;
             context: components["schemas"]["RecommendationContext"];
             /** Exclude Repo Ids */
             exclude_repo_ids?: string[];
@@ -1666,6 +1726,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RepositorySearchResponse"];
+                };
+            };
+            /** @description Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RequestValidationResponse"];
+                };
+            };
+        };
+    };
+    erase_profile_api_v2_users_erase_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProfileErasureJob"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProfileErasureResponse"];
                 };
             };
             /** @description Request validation failed */

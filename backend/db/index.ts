@@ -92,7 +92,12 @@ export function createSearchSqlClient() {
             // Keep the driver's TLS wrapper on a duplex transport rather than
             // transferring the raw fd. Cancellation then closes the owned TCP
             // stream without leaving TLS with an invalid native descriptor.
-            resolve(Object.assign(Duplex.from({ readable: socket, writable: socket }), {
+            const transport = Duplex.from({ readable: socket, writable: socket });
+            // postgres checks readyState before ending an idle connection.
+            // Duplex.from omits it, including when SSL negotiation falls back
+            // to plaintext. Forward the live socket state, never a snapshot.
+            Object.defineProperty(transport, 'readyState', { get: () => socket.readyState });
+            resolve(Object.assign(transport, {
               host: parsed.host[0], port: parsed.port[0], ssl: parsed.ssl,
             }));
           }

@@ -103,7 +103,7 @@ export default function ResetPasswordScreen() {
         <Text className="text-white text-[30px] font-nataBold">{isComplete ? 'Password updated' : 'Choose a new password'}</Text>
         {isComplete ? <>
           <Text accessibilityLiveRegion="polite" className="text-[#63E08A] text-[14px] leading-6 font-nata mt-3">{message}</Text>
-          <Text className="text-[#8A898F] text-[14px] leading-6 font-nata mt-3 mb-6">
+          <Text className="text-[#B8B8C0] text-[14px] leading-6 font-nata mt-3 mb-6">
             Return to Weave and sign in with your new password. If the app didn’t open automatically, tap below.
           </Text>
           <PrimaryButton label="Open Weave" onPress={() => void returnToApp()} />
@@ -117,14 +117,14 @@ export default function ResetPasswordScreen() {
             router.replace('/(auth)/forgot-password');
           }} />
         </> : <>
-          <Text className="text-[#8A898F] text-[14px] leading-6 font-nata mt-3 mb-8">
+          <Text className="text-[#B8B8C0] text-[14px] leading-6 font-nata mt-3 mb-8">
             {PASSWORD_REQUIREMENTS} Avoid reusing a password from another service.
           </Text>
           <Text className="text-white text-[15px] font-nata mb-3">New Password</Text>
           <LoginInput value={password} onChangeText={setPassword} placeholder="Enter a new password" autoComplete="new-password" secureTextEntry />
           {password && passwordError ? <Text className="text-[#FF6878] text-[13px] font-nata mt-4">{passwordError}</Text> : null}
           <Text className="text-white text-[15px] font-nata mt-6 mb-3">Confirm Password</Text>
-          <LoginInput value={confirmation} onChangeText={setConfirmation} placeholder="Repeat the new password" autoComplete="new-password" secureTextEntry />
+          <LoginInput value={confirmation} onChangeText={setConfirmation} placeholder="Repeat the new password" returnKeyType="done" onSubmitEditing={submit} autoComplete="new-password" secureTextEntry />
           {confirmation && password !== confirmation ? <Text className="text-[#FF6878] text-[13px] font-nata mt-4">Passwords do not match.</Text> : null}
           {error ? <Text className="text-[#FF6878] text-[13px] font-nata mt-4">{error}</Text> : null}
           <View className="mt-7">

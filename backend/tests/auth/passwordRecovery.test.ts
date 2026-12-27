@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
 import test from 'node:test';
 
 import { updatePasswordFromRecoverySession } from '../../services/passwordRecoveryService.js';
@@ -207,7 +208,17 @@ test('durable recovery fences old sessions and in-flight rotation without revoki
     await ensureIdentityProfile({userId:pending,username:'auth_'+pending});
     await assert.rejects(issueRefreshToken(pending,firstLoginStarted), /session changed/,
       'a first login admitted before reset cannot create renewable credentials after provisioning');
-    assert.ok(await issueRefreshToken(pending,await authAttemptStartedAt()), 'a fresh post-reset login remains valid');
+    const fresh = await issueRefreshToken(pending,await authAttemptStartedAt());
+    assert.ok(fresh, 'a fresh post-reset login remains valid');
+    await sql`INSERT INTO app.oauth_codes(user_id,expires_at) VALUES(${pending}::uuid,now()+interval '1 minute')`;
+    await sql`UPDATE app.users SET status='suspended' WHERE user_id=${pending}::uuid`;
+    await assert.rejects(issueRefreshToken(pending,await authAttemptStartedAt()), /session changed/);
+    await assert.rejects(rotateRefreshToken(pending,hash(fresh)), /InvalidToken/);
+    await revokeRefreshSessions(pending);
+    await sql`UPDATE app.users SET status='active' WHERE user_id=${pending}::uuid`;
+    await assert.rejects(rotateRefreshToken(pending,hash(fresh)), /InvalidToken/,
+      'reactivation must not revive credentials revoked during suspension');
+    assert.equal((await sql`SELECT 1 FROM app.oauth_codes WHERE user_id=${pending}::uuid`).length,0);
     // Two verified identities may have requested the same username while both
     // signups were pending. Exercise the real migration's unique constraint.
     await sql`INSERT INTO auth.users(id) VALUES(${claimant}::uuid)`;
@@ -345,12 +356,15 @@ test('auth HTTP admission refuses Redis failure and invalid counters without rea
   const filename=fileURLToPath(new URL('../../middlewares/securityMiddleware.ts',import.meta.url));
   const require=createRequire(filename);
   let outcome: number | string | Error = 1, admitted=0;
-  const redis={async eval(){if(outcome instanceof Error)throw outcome;return outcome;}};
-  const box={exports:{}};
+  const redis={duplicate(){return this;},once(){},on(){},async eval(){if(outcome instanceof Error)throw outcome;return outcome;}};
   const source=ts.transpileModule(readFileSync(filename,'utf8'),{fileName:filename,compilerOptions:{module:ts.ModuleKind.CommonJS,esModuleInterop:true}}).outputText;
-  new Function('require','module','exports',source)((name:string)=>name==='../config/redis.js'?redis:require(name),box,box.exports);
-  const {authRateLimit}=box.exports as typeof import('../../middlewares/securityMiddleware.js');
-  const app=express();app.use('/api/auth',authRateLimit);
+  function loadAdmission(client: unknown) {
+    const box={exports:{}};
+    new Function('require','module','exports',source)((name:string)=>name==='../config/redis.js'?client:require(name),box,box.exports);
+    return (box.exports as typeof import('../../middlewares/securityMiddleware.js')).authRateLimit;
+  }
+  let admission=loadAdmission(redis);
+  const app=express();app.use('/api/auth',(req,res,next)=>admission(req,res,next));
   app.post('/api/auth/login',(_req,res)=>{admitted++;res.status(204).end();});
   app.get('/api/v2/probe',(_req,res)=>res.status(204).end());
   const server=app.listen(0,'127.0.0.1');await new Promise<void>(resolve=>server.listening?resolve():server.once('listening',resolve));
@@ -373,4 +387,35 @@ test('auth HTTP admission refuses Redis failure and invalid counters without rea
   assert.equal((await fetch(base+'/api/v2/probe')).status,204,'the auth outage policy does not block unrelated product routes');
   outcome=1;
   assert.equal((await fetch(base+'/api/auth/login',{method:'POST'})).status,204,'admission recovers when Redis does');
+
+  // Delay a real EVAL reply until after the HTTP handler has timed out.
+  const {createServer}=await import('node:net');
+  const {Redis}=await import('ioredis');
+  let delayed: import('node:net').Socket | undefined;
+  const stalled=createServer(socket=>socket.on('data',data=>{
+    if (/\beval\b/i.test(data.toString())) delayed=socket;
+    else if (/\bping\b/i.test(data.toString())) socket.write('+PONG\r\n');
+  }));
+  await new Promise<void>(resolve=>stalled.listen(0,'127.0.0.1',resolve));
+  const endpoint=stalled.address();assert.ok(endpoint&&typeof endpoint==='object');
+  let connection!:InstanceType<typeof Redis>;
+  try {
+    admission=loadAdmission({
+      duplicate(options: import('ioredis').RedisOptions) {
+        connection=new Redis(endpoint.port,'127.0.0.1',{...options,enableReadyCheck:false,disableClientInfo:true});
+        return connection;
+      },
+      once(){},
+    });
+    await once(connection,'ready',{signal:AbortSignal.timeout(3000)});
+    const timeout=await fetch(base+'/api/auth/login',{method:'POST',signal:AbortSignal.timeout(3000)});
+    assert.equal(timeout.status,503);
+    assert.ok(delayed);
+    delayed.write(':1\r\n');
+    // The next response proves the late success was consumed in wire order.
+    assert.equal(await connection.ping(), 'PONG');
+    assert.equal(admitted,2);
+  } finally {
+    connection?.disconnect();stalled.close();
+  }
 });

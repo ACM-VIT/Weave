@@ -4,6 +4,7 @@ import { resolve } from 'node:path';
 import ts from 'typescript';
 import React from 'react';
 import { create } from 'react-test-renderer';
+import { fixtureToken } from './support/startup-harness';
 import type { fetchExploreRepos } from '../src/api/explore';
 import test, { describe } from "node:test";
 import assert from "node:assert/strict";
@@ -75,7 +76,6 @@ describe("search", () => {
       assert.deepEqual(searchResultHref({ type: 'list', id: 'list', data: {
         id: 'list', name: 'Vision', description: null, repositoryCount: 2, source, icon: null, color: null, nestedListCount: 0, selected: false, createdAt: null, updatedAt: null, lastUpdatedAt: null,
       } }), { pathname: '/board', params: {
-        boardName: 'Vision', boardDescription: '',
         ...(source === 'collection' ? { collectionId: 'list', collectionType: 'collection' } : { boardId: 'list' }),
       } });
     }
@@ -221,9 +221,9 @@ describe("search repository model", () => {
       assert.ok(typeof person==='object' && person.params && (user_id ? person.params.userId : person.params.profileId));
     }
     const collection = searchResultHref({type:'list',id:'list',data:mapCollectionList({collection_id:'c',name:'Vision'})});
-    assert.deepEqual(collection,{pathname:'/board',params:{boardName:'Vision',boardDescription:'',collectionId:'c',collectionType:'collection'}});
+    assert.deepEqual(collection,{pathname:'/board',params:{collectionId:'c',collectionType:'collection'}});
     const board = searchResultHref({type:'list',id:'list',data:mapLegacyBoardList({board_id:'b',name:'Vision'})});
-    assert.deepEqual(board,{pathname:'/board',params:{boardName:'Vision',boardDescription:'',boardId:'b'}});
+    assert.deepEqual(board,{pathname:'/board',params:{boardId:'b'}});
     assert.deepEqual(SEARCH_GROUPS.map(v=>v.id),['all','repositories','people','lists']);
   });
 
@@ -261,7 +261,7 @@ function exploreTransport(send: (path: string, options: RequestInit, token: stri
   }).outputText;
   new Function('require', 'module', 'exports', javascript)((name: string) => {
     if (name === './client') return { apiV2: send };
-    if (name === '../utils/storage') return { getStorageItem: async () => 'fixture-viewer-token' };
+    if (name === '../utils/storage') return { getStorageItem: async () => fixtureToken('viewer') };
     return nativeRequire(name);
   }, module, module.exports);
   return module.exports.fetchExploreRepos;
@@ -273,7 +273,7 @@ test('Latest continues from the raw page when a malformed repository cannot rend
   const fetchExplore = exploreTransport(async (path, options, token) => {
     paths.push(path);
     assert.equal(options.signal, signal);
-    assert.equal(token, 'fixture-viewer-token');
+    assert.equal(token, fixtureToken('viewer'));
     const offset = new URL(path, 'https://fixture.invalid').searchParams.get('offset');
     return { items: offset === '0'
       ? Array.from({ length: 24 }, (_, index) => index === 7 ? {} : {
@@ -281,11 +281,11 @@ test('Latest continues from the raw page when a malformed repository cannot rend
       })
       : [{ repo_id: 'repo-24', full_name: 'fixture/repo-24' }], limit: 24, offset: Number(offset) };
   });
-  const first = await fetchExplore('Latest', '  private & query  ', 0, signal);
+  const first = await fetchExplore('viewer', 'Latest', '  private & query  ', 0, signal);
   assert.equal(first.items.length, 23);
   assert.deepEqual(first.items.slice(6, 9).map(repo => repo.id), ['repo-6', 'repo-8', 'repo-9']);
   assert.equal(first.nextOffset, 24, 'normalization cannot shorten the raw offset page');
-  const second = await fetchExplore('Latest', '  private & query  ', first.nextOffset, signal);
+  const second = await fetchExplore('viewer', 'Latest', '  private & query  ', first.nextOffset, signal);
   assert.deepEqual(second.items.map(repo => repo.id), ['repo-24']);
   assert.equal(second.nextOffset, undefined, 'a short raw page is exhausted');
   assert.deepEqual(paths, [
@@ -303,10 +303,10 @@ test('Latest empty pages terminate and Trending keeps its ranked non-offset resp
       repo_id: `trend-${position}`, full_name: `fixture/trend-${position}`, position,
     })), period: 'weekly', available_periods: ['daily', 'weekly'], captured_at: '2026-10-24T00:00:00Z' };
   });
-  const empty = await fetchExplore('Latest', '', 24);
+  const empty = await fetchExplore('viewer', 'Latest', '', 24);
   assert.deepEqual(empty.items, []);
   assert.equal(empty.nextOffset, undefined);
-  const trending = await fetchExplore('Trending', '', 0, undefined, 'weekly');
+  const trending = await fetchExplore('viewer', 'Trending', '', 0, undefined, 'weekly');
   assert.equal(trending.items.length, 24);
   assert.deepEqual(trending.items.slice(0, 3).map(repo => repo.trend?.rank), [1, 2, 3]);
   assert.equal(trending.nextOffset, undefined);
@@ -322,46 +322,41 @@ test('canceling an Explore request preserves the transport AbortError', async ()
     assert.equal(options.signal, controller.signal);
     options.signal!.addEventListener('abort', () => reject(abort), { once: true });
   }));
-  const request = fetchExplore('Latest', '', 24, controller.signal);
+  const request = fetchExplore('viewer', 'Latest', '', 24, controller.signal);
   await Promise.resolve();
   controller.abort();
   await assert.rejects(request, error => error === abort);
 });
 
-test('idle browse warmup preserves populated stale infinite pages and fetches only the missing tab',async t=>{
+test('Explore tab intent keeps stale histories and coalesces work for the selected missing tab',async () => {
   const {loadSource}=await import('./support/startup-harness');
-  const {exploreBrowseQueryOptions}=loadSource('src/api/explore.ts',{
-    '../utils/storage':{},'./client':{},'@/utils/repository-mapper':{},
+  const requests: string[] = [];
+  const {exploreBrowseQueryOptions, prepareBrowseTab}=loadSource('src/api/explore.ts',{
+    '../utils/storage':{getStorageItem:async () => fixtureToken('alice')},
+    './client':{apiV2:async (path:string) => { requests.push(path); return {items:[]}; }},
+    '@/utils/repository-mapper':{mapRepositoryList:()=>[]},
   });
   const client=new QueryClient();
-  const latest=exploreBrowseQueryOptions('alice','Latest');
-  const key=latest.queryKey;
+  const key=exploreBrowseQueryOptions('alice','Latest').queryKey;
   const cached={pages:[{items:['one'],nextOffset:20},{items:['two'],nextOffset:40},{items:['three'],nextOffset:60}],pageParams:[0,20,40]};
   client.setQueryData(key,cached,{updatedAt:1});
-  let effect:()=>void|(()=>void)=()=>{};
-  const requests:string[]=[];
-  const source=loadSource('src/hooks/use-browse-prefetch.ts',{
-    react:{useCallback:(callback:unknown)=>callback},
-    'react-native':{AppState:{currentState:'active',addEventListener:()=>({remove(){}})}},
-    '@react-native-community/netinfo':{__esModule:true,default:{addEventListener:(callback:(state:unknown)=>void)=>{callback({isConnected:true});return()=>{};}}},
-    'expo-router':{useFocusEffect:(callback:()=>void)=>{effect=callback;}},
-    '@tanstack/react-query':{useQueryClient:()=>client},
-    '../api/explore':{exploreBrowseQueryOptions:(viewer:string,tab:string)=>({...exploreBrowseQueryOptions(viewer,tab),queryFn:async({pageParam}:{pageParam:number})=>{requests.push(`${tab}:${pageParam}`);return {items:[],nextOffset:tab==='Latest'?pageParam+20:undefined};}})},
-  });
-  t.mock.timers.enable({apis:['setTimeout']});
-  source.useBrowsePrefetch('alice',true);const cleanup=effect();
   try {
-    for(let stage=0;stage<3;stage++){t.mock.timers.tick(1000);await new Promise(resolve=>setImmediate(resolve));}
-    assert.deepEqual(requests,['Trending:0'],'Home must not refetch every stale page already loaded by Explore');
-    assert.deepEqual(client.getQueryData(key),cached,'Warmup retains every loaded page and pagination offset');
-  }finally{cleanup?.();client.clear();}
+    await prepareBrowseTab(client,'bob','Trending');
+    assert.deepEqual(requests, [], 'prefetch must not use a different account’s token');
+    assert.equal(client.getQueryData(exploreBrowseQueryOptions('bob','Trending').queryKey), undefined);
+    await prepareBrowseTab(client,'alice','Latest','weekly');
+    assert.deepEqual(requests,[]);
+    await Promise.all([prepareBrowseTab(client,'alice','Trending'),prepareBrowseTab(client,'alice','Trending')]);
+    assert.deepEqual(requests,['/repositories/trending']);
+    assert.deepEqual(client.getQueryData(key),cached,'Tab intent retains every loaded page and pagination offset');
+  } finally {client.clear();}
 });
 
 // Reproduce the real screen losing its native list offset while hidden.
 function exploreNavigation() {
   const filename = resolve('src/app/(tabs)/explore.tsx'), nativeRequire = createRequire(filename);
   let focused = true, viewer = 'viewer-a', physicalOffset = 0, sequence = 0, contentHeight = 6000;
-  let offline = false, paginationReads = 0, refreshReads = 0;
+  let expensive = false, offline = false, paginationReads = 0, refreshReads = 0;
   let currentSearchKey: unknown;
   const pagination: any = {hasNextPage:true,isFetching:false,isFetchingNextPage:false,isFetchNextPageError:false};
   let finishPage: (() => void) | undefined;
@@ -373,7 +368,7 @@ function exploreNavigation() {
   const List = React.forwardRef(function NavigationList(props: any, ref) {
     React.useImperativeHandle(ref, () => ({
       scrollToOffset: ({offset}: {offset:number}) => { physicalOffset = Math.min(offset,contentHeight-600); },
-      getScrollableNode: () => ({scrollHeight:contentHeight,clientHeight:600}),
+      getScrollableNode: () => ({scrollHeight:contentHeight,clientHeight:600,scrollTop:physicalOffset}),
     }));
     return React.createElement('ResultList', props, props.data.map((item: any) => React.createElement(React.Fragment,{key:item.id},props.renderItem({item}))),props.ListHeaderComponent,props.ListFooterComponent);
   });
@@ -382,14 +377,14 @@ function exploreNavigation() {
   const javascript = ts.transpileModule(readFileSync(filename,'utf8'), {fileName:filename,
     compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX,esModuleInterop:true}}).outputText;
   new Function('require','module','exports',javascript)((name:string) => {
-    if(name==='react-native')return {Platform:{OS:'web'},FlatList:List,View:'View',Text:'Text',Pressable:'Pressable',ScrollView:'ScrollView',StatusBar:'StatusBar',ActivityIndicator:'ActivityIndicator'};
+    if(name==='react-native')return {Platform:{OS:'web'},useWindowDimensions:()=>({width:820,fontScale:1}),FlatList:List,View:'View',Text:'Text',Pressable:'Pressable',ScrollView:'ScrollView',StatusBar:'StatusBar',ActivityIndicator:'ActivityIndicator'};
     if(name==='@shopify/flash-list')return {FlashList:List};
     if(name==='expo-router')return {router:{push(){}},useFocusEffect:(effect:()=>void|(()=>void))=>{
       const active=focused;
       React.useEffect(()=>active?effect():undefined,[active,effect]);
     }};
     if(name==='expo-crypto')return {randomUUID:()=>`search-${++sequence}`};
-    if(name==='@react-native-community/netinfo')return {useNetInfo:()=>({isConnected:!offline})};
+    if(name==='@react-native-community/netinfo')return {useNetInfo:()=>({isConnected:!offline,details:{isConnectionExpensive:expensive}})};
     if(name==='react-native-safe-area-context')return {useSafeAreaInsets:()=>({top:0,bottom:0})};
     if(name==='@/store/AuthContext')return {useAuth:()=>({user:{user_id:viewer}})};
     if(name==='@tanstack/react-query')return {useQueryClient:()=>({}),useInfiniteQuery:(options:any)=>{if(options.queryKey[0]==='explore-search')currentSearchKey=options.queryKey;return ({
@@ -410,16 +405,18 @@ function exploreNavigation() {
     async mount(){await render();},
     async end(){await React.act(()=>root.root.findByType('ResultList').props.onEndReached?.());},
     async pagination(state:Record<string,unknown>){Object.assign(pagination,state);await render();},
-    async network(value:boolean){offline=!value;await render();},
+    async network(value:boolean, metered = false){offline=!value;expensive=metered;await render();},
     async type(value:string){await React.act(()=>root.root.findByType('SearchBar').props.onChangeText(value));},
     async finishPage(){await React.act(async()=>{finishPage?.();await Promise.resolve();});},
     get paginationReads(){return paginationReads;},
     get refreshReads(){return refreshReads;},
     get searchKey(){return currentSearchKey;},
-    async retry(label:string){await React.act(()=>{const button=root.root.findAllByType('Pressable').find(node=>node.findAllByType('Text').some(text=>text.props.children===label));assert.ok(button,'retained results expose recovery');button.props.onPress();});},
+    get listProps(){return root.root.findByType('ResultList').props;},
+    async press(label:string){await React.act(()=>{const button=root.root.findAllByType('Pressable').find(node=>node.findAllByType('Text').some(text=>text.props.children===label));assert.ok(button,'retained results expose recovery');button.props.onPress();});},
     get bottomPadding(){return root.root.findByType('ResultList').props.contentContainerStyle.paddingBottom;},
     get footerLabels(){return root.root.findAllByType('Text').map(node=>node.props.children);},
     get footerSpinners(){return root.root.findAllByType('ActivityIndicator').length;},
+    scrollBeforeEvent(offset:number){physicalOffset=offset;},
     async scroll(offset:number){physicalOffset=offset;await React.act(()=>root.root.findByType('ResultList').props.onScroll?.({nativeEvent:{contentOffset:{y:offset}}}));},
     async interrupt(){await React.act(()=>root.root.findByType('ResultList').props.onScrollBeginDrag?.());},
     async open(){await React.act(()=>root.root.findByType('RepoCard').props.onPress());},
@@ -435,18 +432,70 @@ function exploreNavigation() {
   };
 }
 
-test('Explore automatically pages near the end without a Load more button or duplicate requests',async()=>{
+test('mixed search cards pack into either column without holes and remain visible through paging',async()=>{
+  const {loadSource}=await import('./support/startup-harness');
+  const base='node_modules/@shopify/flash-list/dist/recyclerview/';
+  const measurement=loadSource(base+'utils/measureLayout.js',{'react-native':{PixelRatio:{getPixelSizeForLayoutSize:(n:number)=>n,roundToNearestPixel:(n:number)=>n}}});
+  const layoutBase=loadSource(base+'layout-managers/LayoutManager.js',{'../utils/measureLayout':measurement});
+  const {RVMasonryLayoutManagerImpl}=loadSource(base+'layout-managers/MasonryLayoutManager.js',{'./LayoutManager':layoutBase});
+  const SourceMasonry=loadSource('node_modules/@shopify/flash-list/src/recyclerview/layout-managers/MasonryLayoutManager.ts',{
+    './LayoutManager':layoutBase,'../helpers/ConsecutiveNumbers':loadSource(base+'helpers/ConsecutiveNumbers.js',{}),
+  }).RVMasonryLayoutManagerImpl;
+  const {RVGridLayoutManagerImpl}=loadSource(base+'layout-managers/GridLayoutManager.js',{'./LayoutManager':layoutBase});
+  const app=exploreNavigation();await app.mount();
+  try{
+    await app.type('re');
+    const props=app.listProps;
+    for(const Masonry of [RVMasonryLayoutManagerImpl,SourceMasonry]){
+      const Manager=props.masonry?Masonry:RVGridLayoutManagerImpl;
+      const manager=new Manager({windowSize:{width:400,height:500},horizontal:false,
+        maxColumns:props.numColumns,optimizeItemArrangement:props.optimizeItemArrangement,
+        overrideItemLayout(){},getItemType:()=> 'card'});
+      const heights=[210,90,210,90,210,90,210,90,210,90,210,90];
+      for(const [count,resized] of [[6,false],[heights.length,false],[heights.length,true]] as const){
+        manager.modifyLayout([],count);
+        manager.modifyLayout(heights.slice(0,count).map((height,index)=>({index,dimensions:{width:200,height:height+(resized && index===0?100:0)}})),count);
+        manager.recomputeLayouts(0,count-1);
+        const columnBottoms=[0,0];
+        for(let index=0;index<count;index++){
+          const layout=manager.getLayout(index),column=Math.round(layout.x/200);
+          assert.equal(layout.y,Math.min(...columnBottoms),'each result must fill the shortest column, regardless of its type');
+          assert.equal(layout.y,columnBottoms[column],'cards stack without unused row height');
+          columnBottoms[column]=layout.y+layout.height;
+        }
+        assert.ok([0,2,4].some(index=>manager.getLayout(index).x!==0),'repository cards must not be assigned one dedicated column');
+        for(let offset=0;offset<manager.getLayoutSize().height;offset+=100){
+          const visible=manager.getVisibleLayouts(offset,offset+400);
+          for(let index=0;index<count;index++){
+            const layout=manager.getLayout(index);
+            if(layout.y+layout.height>offset && layout.y<offset+400)assert.ok(visible.includes(index),`visible card ${index} was dropped at scroll offset ${offset}`);
+          }
+        }
+      }
+    }
+  }finally{await app.close();}
+});
+
+test('Explore limits each scroll to one page and keeps explicit loading available on metered connections',async()=>{
   const app=exploreNavigation();await app.mount();
   try {
     assert.ok(app.bottomPadding<=24,'the navigator already reserves the tab bar');
-    assert.ok(!app.footerLabels.includes('Load more'));
-    await app.end();await app.end();
+    assert.ok(app.footerLabels.includes('Load more'));
+    await app.end();
+    assert.equal(app.paginationReads,0,'initial layout cannot consume another page');
+    await app.interrupt();await app.end();await app.end();
     assert.equal(app.paginationReads,1,'repeated end events before a rerender must share one flight');
     await app.pagination({isFetching:true,isFetchingNextPage:true});
     assert.equal(app.footerSpinners,1);
     await app.end();assert.equal(app.paginationReads,1);
     await app.finishPage();await app.pagination({isFetching:false,isFetchingNextPage:false});
-    await app.end();assert.equal(app.paginationReads,2);
+    await app.end();assert.equal(app.paginationReads,1,'an appended page cannot trigger another without user intent');
+    await app.interrupt();await app.end();assert.equal(app.paginationReads,2);
+    await app.finishPage();
+    await app.network(true,true);await app.interrupt();await app.end();
+    assert.equal(app.paginationReads,2,'metered connections wait for an explicit action');
+    await app.press('Load more');await app.press('Load more');
+    assert.equal(app.paginationReads,3,'rapid taps share a single page');
     await app.finishPage();
   } finally {await app.close();}
 });
@@ -454,15 +503,15 @@ test('Explore automatically pages near the end without a Load more button or dup
 test('Explore automatic pagination stops on errors, offline, exhaustion and inactive screens',async()=>{
   const app=exploreNavigation();await app.mount();
   try {
-    await app.pagination({isFetchNextPageError:true});await app.end();
+    await app.pagination({isFetchNextPageError:true});await app.interrupt();await app.end();
     assert.equal(app.paginationReads,0);assert.ok(app.footerLabels.includes('Try again'));
-    await app.pagination({isFetchNextPageError:false});await app.network(false);await app.end();
-    await app.network(true);await app.pagination({hasNextPage:false});await app.end();
-    await app.pagination({hasNextPage:true});await app.focus(false);await app.end();
+    await app.pagination({isFetchNextPageError:false});await app.network(false);await app.interrupt();await app.end();
+    await app.network(true);await app.pagination({hasNextPage:false});await app.interrupt();await app.end();
+    await app.pagination({hasNextPage:true});await app.focus(false);await app.interrupt();await app.end();
     assert.equal(app.paginationReads,0);
-    await app.focus(true);await app.type('x');await app.end();
+    await app.focus(true);await app.type('x');await app.interrupt();await app.end();
     assert.equal(app.paginationReads,0,'short queries cannot issue pages');
-    await app.type('repo');await app.end();
+    await app.type('repo');await app.interrupt();await app.end();
     assert.equal(app.paginationReads,1,'search results also auto-page');
     await app.finishPage();
   } finally {await app.close();}
@@ -472,11 +521,11 @@ test('Explore retained results recover from failed refreshes and expired searche
   const app=exploreNavigation();await app.mount();
   try {
     await app.pagination({isError:true,isFetchNextPageError:false});
-    await app.retry('Try again');assert.equal(app.refreshReads,1);
+    await app.press('Try again');assert.equal(app.refreshReads,1);
     await app.type('repo');
     await app.pagination({error:Object.assign(new Error('expired'),{status:410})});
     const previous=app.searchKey;
-    await app.retry('Restart search');
+    await app.press('Restart search');
     assert.notDeepEqual(app.searchKey,previous,'expired searches restart with a new session');
     assert.equal(app.refreshReads,1,'an expired snapshot cannot be refetched');
   }finally{await app.close();}
@@ -485,7 +534,8 @@ test('Explore retained results recover from failed refreshes and expired searche
 test('Explore restores the scrolled list after repository Back without retaining hidden zero offsets', async () => {
   const app=exploreNavigation();await app.mount();
   try {
-    await app.frame();await app.scroll(915);await app.open();
+    // On web a tap can precede dispatch of the most recent scroll event.
+    await app.frame();await app.scroll(200);app.scrollBeforeEvent(915);await app.open();
     await app.focus(false);await app.scroll(0);
     await app.focus(true);await app.frame();await app.frame();
     assert.equal(app.offset,0,'focus can precede the retained list content layout');
@@ -538,6 +588,7 @@ test('web search tabs announce the selected filter instead of only changing its 
   const Tabs = loadSource('src/components/explore/search-filter-tabs.tsx', {
     'react-native': nativeRequire('react-native-web'),
     '@/models/search': { SEARCH_GROUPS },
+    './TabBar': loadSource('src/components/explore/TabBar.tsx', { 'react-native': nativeRequire('react-native-web') }),
   }).default;
   for (const selected of ['all', 'repositories', 'people', 'lists']) {
     const html = renderToStaticMarkup(React.createElement(Tabs, { value: selected, onChange() {} }));

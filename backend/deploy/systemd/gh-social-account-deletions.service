@@ -1,0 +1,20 @@
+[Unit]
+Description=Weave account deletion worker
+Wants=network-online.target
+Requires=docker.service
+After=network-online.target docker.service
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=simple
+ExecStartPre=-/usr/bin/docker rm -f gh-social-account-deletions
+ExecStart=/usr/bin/docker run --rm --name gh-social-account-deletions --network host --env-file /etc/gh-social/account-deletions.env gh-social-backend:current node dist/scripts/process-account-deletions.js
+ExecStop=/usr/bin/docker stop --time 180 gh-social-account-deletions
+Restart=on-failure
+RestartSec=15
+TimeoutStopSec=210
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

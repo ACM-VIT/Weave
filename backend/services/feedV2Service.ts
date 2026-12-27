@@ -138,6 +138,17 @@ export class FeedV2Service {
     await Promise.allSettled([this.serveWaits.drain(), this.generationWaits.drain()]);
   }
 
+  // SQL already owns this page. Leave an unconfirmed reservation for the
+  // reconciler, which checks the durable serve before retiring the token.
+  private async commitServed(userId: string, version: bigint, requestId: string, token: string) {
+    try {
+      return await this.queue.commit(userId, version, requestId, token);
+    } catch {
+      incrementMetric('feed_v2_redis_failures_total');
+      return false;
+    }
+  }
+
   private requestKey(userId: string, requestId: string): string {
     return JSON.stringify([userId, requestId]);
   }
@@ -541,8 +552,8 @@ export class FeedV2Service {
         }),
       });
       this.serveWaits.notify(this.requestKey(userId, request.feed_request_id));
-      if (queueAvailable) await this.queue.commit(userId, version, request.feed_request_id, token);
-      if (queueAvailable && stored.source === 'personalized' && stored.items.length > 0
+      const committed = queueAvailable && await this.commitServed(userId, version, request.feed_request_id, token);
+      if (committed && stored.source === 'personalized' && stored.items.length > 0
         && this.refillScheduler && reservation.remainingDepth !== undefined
         && reservation.remainingDepth < this.refillScheduler.lowWatermark) {
         this.refillScheduler.schedule(userId, version, request.session_id);
@@ -552,7 +563,7 @@ export class FeedV2Service {
       const replayAfterFailure = await this.persistence.getServeByRequest(userId, request.feed_request_id);
       if (replayAfterFailure) {
         this.serveWaits.notify(this.requestKey(userId, request.feed_request_id));
-        if (queueAvailable) await this.queue.commit(userId, version, request.feed_request_id, token);
+        if (queueAvailable) await this.commitServed(userId, version, request.feed_request_id, token);
         return responseFromServe(replayAfterFailure);
       }
       if (error instanceof FeedExposureChangedError) {

@@ -2,24 +2,18 @@ import { useRepositoryReadmeSummary } from '@/hooks/use-repository-readme-summar
 import type { ReadmeDigest } from '@/models/readme-digest';
 import React, { useMemo } from 'react';
 import {
-  Animated,
-  Easing,
   Pressable,
   StyleSheet,
   Text,
   View,
-  useWindowDimensions,
 } from 'react-native';
-import { BookOpen, ChevronRight } from 'lucide-react-native';
-import { useReducedMotion } from 'react-native-reanimated';
+import { BookOpen, ChevronRight, Maximize2, RefreshCw } from 'lucide-react-native';
 
 import { REFERENCE_THEME } from '@/constants/theme';
-import { extractReadmePreviewImage } from '@/utils/readme-images';
 import {
   prepareReadmePreview,
   readmePreviewLineCount,
 } from '@/utils/readme';
-import { SafeReadmeImage } from './SafeReadmeImage';
 
 type RepositoryData = {
   id: string;
@@ -27,49 +21,54 @@ type RepositoryData = {
   description: string;
   readmeSummary: string | null;
   readmeDigest?: ReadmeDigest | null;
-  readmeMediaManifest?: { poster: { alt: string; url: string } | null } | null;
   summarySource?: 'generated' | 'description_fallback' | null;
   readmeFull: string | null;
-  fullName: string;
-  githubUrl: string;
-  readmeSourcePath: string | null;
-  readmeDefaultBranch: string | null;
-  readmeBaseUrl: string | null;
+  contentVersion?: number | null;
+  hasReadme?: boolean;
 };
 
 type ReadmeCardProps = {
   repository: RepositoryData;
   availableWidth: number;
+  fontScale?: number;
   isActive?: boolean;
   onReadFullPress: (digest?: ReadmeDigest | null) => void;
   onOpenReadme?: () => void;
   compact?: boolean;
 };
 
-const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
+// Show the delivered card immediately. Skip the optional digest request on quick swipes.
+const SUMMARY_DWELL_MS = 450;
+const ACTION_HEIGHT = 48;
 
 export default function ReadmeCard({
   repository,
   availableWidth,
+  fontScale = 1,
   isActive = true,
   onReadFullPress,
   onOpenReadme,
   compact = false,
 }: ReadmeCardProps) {
-  const reduceMotion = useReducedMotion();
-  const summaryQuery = useRepositoryReadmeSummary(repository, isActive);
-  const readMoreScale = useMemo(() => new Animated.Value(1), []);
-  const { fontScale } = useWindowDimensions();
-  const [previewHeight, setPreviewHeight] = React.useState(0);
-  const previewLines = readmePreviewLineCount(previewHeight, compact ? 17 : 21, fontScale);
+  const [settledId, setSettledId] = React.useState<string | null>(null);
+  if (!isActive && settledId !== null) setSettledId(null);
+  React.useEffect(() => {
+    if (!isActive) return;
+    const timer = setTimeout(() => setSettledId(repository.id), SUMMARY_DWELL_MS);
+    return () => clearTimeout(timer);
+  }, [isActive, repository.id]);
+  const settled = isActive && settledId === repository.id;
+  const summaryQuery = useRepositoryReadmeSummary(repository, settled);
+  const [slotHeight, setSlotHeight] = React.useState(0);
   const preview = useMemo(
-    () => prepareReadmePreview({
-      summary: repository.readmeSummary,
-      description: repository.description,
-      fullReadme: repository.readmeFull,
-      digest: summaryQuery.digest,
-      summarySource: repository.summarySource,
-    }),
+    () => summaryQuery.digest
+      ? { source: 'summary', markdown: summaryQuery.digest.overview }
+      : prepareReadmePreview({
+        summary: repository.readmeSummary,
+        description: repository.description,
+        fullReadme: repository.readmeFull,
+        summarySource: repository.summarySource,
+      }),
     [
       repository.summarySource,
       summaryQuery.digest,
@@ -78,253 +77,131 @@ export default function ReadmeCard({
       repository.readmeSummary,
     ],
   );
-  const statusText = summaryQuery.isError ? "Couldn’t load the README summary."
-    : summaryQuery.data?.status==='failed' ? 'README summary unavailable.'
-    : summaryQuery.data?.status==='pending' || summaryQuery.data?.status==='processing' ? 'Preparing README summary…'
-      : summaryQuery.isLoading ? 'Loading README summary…' : preview.markdown;
-  const previewImage = useMemo(
-    () => extractReadmePreviewImage(repository.readmeFull, {
-      fullName: repository.fullName,
-      githubUrl: repository.githubUrl,
-      readmeBaseUrl: repository.readmeBaseUrl,
-      readmeDefaultBranch: repository.readmeDefaultBranch,
-      readmeSourcePath: repository.readmeSourcePath,
-    }) ?? repository.readmeMediaManifest?.poster ?? null,
-    [
-      repository.fullName,
-      repository.githubUrl,
-      repository.readmeBaseUrl,
-      repository.readmeDefaultBranch,
-      repository.readmeFull,
-      repository.readmeMediaManifest,
-      repository.readmeSourcePath,
-    ],
-  );
-  const showPreviewImage = preview.source === 'summary' && !compact && availableWidth >= 320 && Boolean(previewImage);
-  const previewImageWidth = Math.min(112, Math.max(88, availableWidth * 0.3));
-  const animateReadMore = (toValue: number, duration: number) => {
-    readMoreScale.stopAnimation();
-    if (reduceMotion) {
-      readMoreScale.setValue(toValue);
-      return;
-    }
-    Animated.timing(readMoreScale, {
-      toValue,
-      duration,
-      easing: Easing.out(Easing.quad),
-      useNativeDriver: true,
-    }).start();
-  };
+  const noReadme = repository.hasReadme === false;
+  const summaryAvailable = preview.source === 'summary';
+  const excerpt = !summaryAvailable && !noReadme && repository.contentVersion != null
+    && summaryQuery.data?.content_version === repository.contentVersion ? summaryQuery.data.excerpt : null;
+  const hasText = summaryAvailable || !!excerpt;
+  const statusText = noReadme ? 'This project has no README.'
+    : summaryQuery.isError ? "Couldn’t load the README summary."
+    : summaryQuery.data?.status === 'failed' ? 'README summary unavailable.'
+    : summaryQuery.data?.status === 'pending' || summaryQuery.data?.status === 'processing' ? 'Summary in progress.'
+      : !settled || summaryQuery.isLoading ? 'Checking for a summary…' : 'README summary unavailable.';
+  const roomy = !compact && slotHeight >= 320;
+  const reader = summaryAvailable && !compact && !noReadme;
+  const lineHeight = compact ? 21 : roomy ? 27 : 24;
+  const padding = compact ? 12 : roomy ? 18 : 16;
+  const contentWidth = availableWidth - 2 * (padding + 1);
+  const shortHeading = contentWidth < 54 + 120 * fontScale;
+  const showLink = !noReadme && !!onOpenReadme;
+  const paddingBottom = !showLink ? 16 : reader ? 0 : 4;
+  const textSpace = slotHeight - 2 - paddingBottom - ACTION_HEIGHT * (showLink ? 2 : 1);
+  // Center short summaries in a steady reading area. Longer ones can use the entire slot.
+  const minHeight = reader ? Math.min(328, Math.max(0, slotHeight - 20)) : 0;
+  // Let the two control rows give back their extra space before clipping any text.
+  const expandRows = reader && showLink;
+  const previewLines = readmePreviewLineCount(textSpace, lineHeight, fontScale);
 
   return (
-    <View style={[styles.card, compact && styles.cardCompact]}>
-      <View style={[styles.header, compact && styles.headerCompact]}>
-        <View style={styles.headerLabel}>
-          <BookOpen size={12} color={REFERENCE_THEME.accentLight} strokeWidth={2} />
-          <Text style={styles.heading}>README SUMMARY</Text>
-        </View>
-      </View>
-
-      <View style={[
-        styles.body,
-        compact && styles.bodyCompact,
-        preview.source === 'pending' && styles.cardUnavailable,
-      ]}>
-        <View
-          onLayout={(event) => setPreviewHeight(event.nativeEvent.layout.height)}
-          style={[
-            styles.markdownViewport,
-          ]}
-        >
-          <View style={styles.summaryRow}>
-            <Text
-              ellipsizeMode="tail"
-              numberOfLines={preview.source === 'pending' ? Math.min(2, previewLines) : previewLines}
-              selectable
-              style={[
-                styles.summaryText,
-                compact && styles.summaryTextCompact,
-                showPreviewImage && styles.summaryTextWithImage,
-              ]}
-            >
-              {preview.source === 'summary' ? preview.markdown : statusText}
+    <View style={styles.slot} onLayout={event => setSlotHeight(event.nativeEvent.layout.height)}>
+      <View style={[styles.card, { minHeight, paddingHorizontal: padding, paddingBottom }]}>
+        <View style={[styles.header, expandRows && styles.spaciousRow]}>
+          <View style={styles.headerLabel}>
+            <BookOpen size={12} color={REFERENCE_THEME.accentLight} strokeWidth={2} />
+            <Text accessibilityLabel={excerpt ? 'README excerpt' : 'README summary'} style={styles.heading} numberOfLines={1}>
+              {excerpt ? (shortHeading ? 'EXCERPT' : 'README EXCERPT') : (shortHeading ? 'SUMMARY' : 'README SUMMARY')}
             </Text>
-            {showPreviewImage && previewImage ? (
-              <SafeReadmeImage
-                alt={previewImage.alt}
-                compact
-                key={previewImage.url}
-                loading={isActive ? 'eager' : 'lazy'}
-                maximumWidth={previewImageWidth}
-                priority={isActive ? 'high' : 'low'}
-                url={previewImage.url}
-              />
-            ) : null}
           </View>
+          {summaryAvailable ? (
+            <Pressable cssInterop={false}
+              accessibilityHint="Opens the full summary"
+              accessibilityLabel={`Read more about ${repository.name}`}
+              accessibilityRole="button"
+              onPress={() => onReadFullPress(summaryQuery.digest)}
+              style={({ pressed }) => [styles.headerAction, pressed && styles.pressed]}
+            >
+              <Maximize2 size={16} color={REFERENCE_THEME.textStrong} />
+            </Pressable>
+          ) : summaryQuery.canCheck ? (
+            <Pressable cssInterop={false} accessibilityRole="button" accessibilityLabel="Check README summary again"
+              accessibilityHint="Checks whether a summary is available" onPress={() => void summaryQuery.refetch()}
+              style={({ pressed }) => [styles.headerAction, pressed && styles.pressed]}>
+              <RefreshCw size={17} color={REFERENCE_THEME.textStrong} />
+            </Pressable>
+          ) : null}
         </View>
-        {preview.source === 'summary' ? <AnimatedPressable
-          accessibilityHint="Opens the complete README summary in a scrollable popup"
-          accessibilityLabel={`Read more about ${repository.name}`}
-          accessibilityRole="button"
-          hitSlop={6}
-          onPress={() => onReadFullPress(summaryQuery.digest)}
-          onPressIn={() => animateReadMore(0.97, 120)}
-          onPressOut={() => animateReadMore(1, 220)}
+
+        <Text
+          ellipsizeMode="tail"
+          numberOfLines={hasText ? previewLines : Math.min(3, previewLines)}
+          selectable
           style={[
-            styles.readFull,
-            compact && styles.readFullCompact,
-            {
-              opacity: readMoreScale.interpolate({
-                inputRange: [0.97, 1],
-                outputRange: [0.78, 1],
-              }),
-              transform: [{ scale: readMoreScale }],
-            },
+            styles.summaryText, reader && (roomy ? styles.largeText : styles.readerText), !hasText && styles.secondary,
+            { lineHeight },
+            expandRows && { flexShrink: 0, maxHeight: Math.max(0, textSpace) },
           ]}
         >
-          <Text style={[styles.readFullText, compact && styles.readFullTextCompact]}>
-            Read more
-          </Text>
-          <ChevronRight
-            size={compact ? 10 : 11}
-            color={REFERENCE_THEME.accentLight}
-            strokeWidth={2.4}
-          />
-        </AnimatedPressable> : summaryQuery.isError || summaryQuery.data?.status==='failed' ? (
-          <Pressable accessibilityRole="button" accessibilityLabel="Check README summary again"
-            accessibilityHint="Checks whether a summary is available" onPress={() => void summaryQuery.refetch()}
-            style={[styles.readFull,compact && styles.readFullCompact]}>
-            <Text style={[styles.readFullText,compact && styles.readFullTextCompact]}>Check again</Text>
-          </Pressable>
-        ) : null}
-        {preview.source === 'pending' && onOpenReadme ? (
-          <Pressable accessibilityRole="button" accessibilityLabel={`Open README for ${repository.name}`}
+          {summaryAvailable ? preview.markdown : excerpt ?? statusText}
+        </Text>
+        {!noReadme && onOpenReadme && (
+          <Pressable cssInterop={false}
+            accessibilityRole="button"
+            accessibilityLabel={`Open README for ${repository.name}`}
             accessibilityHint="Opens the original README in a scrollable viewer"
-            onPress={onOpenReadme} style={[styles.readFull, styles.readmeAction, compact && styles.readFullCompact]}>
-            <Text style={[styles.readFullText, compact && styles.readFullTextCompact]}>Open README</Text>
-            <ChevronRight size={compact ? 10 : 11} color={REFERENCE_THEME.accentLight} strokeWidth={2.4} />
+            onPress={onOpenReadme}
+            style={({ pressed }) => [styles.link, expandRows && styles.spaciousRow, pressed && styles.pressed]}
+          >
+            <Text style={styles.linkText}>Open README</Text>
+            <ChevronRight size={14} color={REFERENCE_THEME.accentLight} />
           </Pressable>
-        ) : null}
+        )}
       </View>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
+  slot: { flex: 1, minHeight: 0, justifyContent: 'center' },
   card: {
-    flex: 1,
-    minHeight: 0,
-    marginTop: 14,
+    flexShrink: 1,
+    backgroundColor: REFERENCE_THEME.surface,
+    borderColor: REFERENCE_THEME.border,
+    borderWidth: 1,
     borderRadius: 18,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(255,255,255,0.10)',
-    backgroundColor: 'rgba(28,28,30,0.78)',
+    justifyContent: 'space-between',
     overflow: 'hidden',
   },
-  cardUnavailable: {
-    paddingTop: 4,
-    paddingBottom: 4,
-  },
-  cardCompact: {
-    marginTop: 8,
-  },
+  readerText: { fontSize: 16 },
+  largeText: { fontSize: 18 },
+  headerAction: { minWidth: 48, minHeight: ACTION_HEIGHT, alignItems: 'center', justifyContent: 'center' },
+  pressed: { opacity: 0.62 },
   header: {
-    minHeight: 41,
-    paddingHorizontal: 18,
-    paddingVertical: 13,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: 'rgba(135,228,158,0.10)',
-    backgroundColor: 'rgba(48,209,88,0.035)',
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'flex-start',
+    minHeight: ACTION_HEIGHT, marginRight: -10,
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
   },
-  headerCompact: {
-    minHeight: 35,
-    paddingVertical: 10,
-    paddingHorizontal: 14,
-  },
-  headerLabel: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
+  spaciousRow: { height: ACTION_HEIGHT + 12, flexShrink: 1 },
+  headerLabel: { flexShrink: 1, flexDirection: 'row', alignItems: 'center', gap: 6 },
   heading: {
     color: REFERENCE_THEME.accentLight,
     fontFamily: 'NataSans-Bold',
-    fontSize: 10.5,
+    fontSize: 11,
     lineHeight: 15,
-    letterSpacing: 0.75,
-  },
-  body: {
-    flex: 1,
-    minHeight: 0,
-    paddingTop: 15,
-    paddingHorizontal: 18,
-    paddingBottom: 17,
-    gap: 0,
-  },
-  bodyCompact: {
-    paddingTop: 9,
-    paddingHorizontal: 14,
-    paddingBottom: 9,
-    gap: 0,
-  },
-  markdownViewport: {
-    flex: 1,
-    minHeight: 0,
-    overflow: 'hidden',
-  },
-  summaryRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: 10,
+    letterSpacing: 0.6,
   },
   summaryText: {
-    flexShrink: 1,
-    color: REFERENCE_THEME.textStrong,
+    color: REFERENCE_THEME.text,
     fontFamily: 'NataSans-Regular',
-    fontSize: 13.5,
-    lineHeight: 21,
+    fontSize: 15, flexShrink: 1,
   },
-  summaryTextCompact: {
-    fontSize: 11.5,
-    lineHeight: 17,
+  link: {
+    minHeight: ACTION_HEIGHT, minWidth: 48, alignSelf: 'flex-start',
+    flexDirection: 'row', alignItems: 'center', gap: 4,
   },
-  summaryTextWithImage: {
-    flex: 1,
-    minWidth: 0,
-  },
-  readFull: {
-    alignSelf: 'flex-start',
-    minHeight: 44,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 5,
-    paddingHorizontal: 11,
-    paddingVertical: 5,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(135,228,158,0.22)',
-    borderRadius: 999,
-    backgroundColor: 'rgba(48,209,88,0.09)',
-  },
-  readmeAction: {
-    marginTop: 8,
-  },
-  readFullCompact: {
-    minHeight: 44,
-    paddingHorizontal: 9,
-    paddingVertical: 3,
-  },
-  readFullText: {
+  linkText: {
     color: REFERENCE_THEME.accentLight,
     fontFamily: 'NataSans-SemiBold',
-    fontSize: 12,
-    lineHeight: 16,
+    fontSize: 13,
+    lineHeight: 18,
   },
-  readFullTextCompact: {
-    fontSize: 10.5,
-    lineHeight: 14,
-  },
+  secondary: { color: REFERENCE_THEME.textStrong },
 });

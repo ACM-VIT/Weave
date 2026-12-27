@@ -12,10 +12,10 @@ import { scheduleOnRN } from 'react-native-worklets';
 
 import type { RepositoryData } from '../../data/repositories';
 import type { ActivityInput } from '../../api/activity';
+import { usePrepareRepositoryLists } from '@/hooks/use-repository-lists';
 import {useQueryClient} from '@tanstack/react-query';
 import {useAuth} from '@/store/AuthContext';
 import {authSessionLifecycle} from '@/api/session-lifecycle';
-import { usePrefetchRepositoryLists } from '@/hooks/use-repository-lists';
 import {createUuid} from '@/utils/uuid';
 import {type OriginalFeedImpression,feedAttribution,parseOriginalFeedImpression,rememberOriginalFeedImpression,rememberFeedNavigation} from '@/services/feedImpressionAttribution';
 import { reconcileFeedItemSavedState } from '@/utils/feed-repository';
@@ -49,6 +49,7 @@ export function RepositoryFeedItem({
   pageHeight,
   isViewable = false,
   boundary,
+  undo,
   onOwnerPress,
   onRepositoryPress,
   onQueueActivity,
@@ -59,6 +60,7 @@ export function RepositoryFeedItem({
   pageHeight: number;
   isViewable?: boolean;
   boundary?: React.ReactNode;
+  undo?: React.ReactNode;
   onOwnerPress?: () => void;
   onRepositoryPress?: (navigationToken?:string) => void;
   onSavedChange?: (saved: boolean, saveStateChanged: boolean) => void;
@@ -104,12 +106,12 @@ export function RepositoryFeedItem({
   const generation=authSessionLifecycle.currentGeneration();
   const ownerId=user?.user_id;
   const {id:repoId,serveId,feedPosition,feedSessionId}=repository;
-  usePrefetchRepositoryLists(repoId, ownerId, isViewable && isAppActive);
   const attribution=React.useMemo(()=>({
     row:feedAttribution(ownerId,{id:repoId,serveId,feedPosition,feedSessionId} as RepositoryData),generation,
   }),[ownerId,repoId,serveId,feedPosition,feedSessionId,generation]);
   const overlaysOpen = isSaveVisible || isShareVisible || isReadmeVisible || isOriginalReadmeVisible || isCommentsVisible;
-  const measurementActive = isViewable && isAppActive && !overlaysOpen;
+  const prepareLists = usePrepareRepositoryLists(repoId, ownerId, isViewable && isAppActive);
+  const measurementActive = isViewable && isAppActive && !overlaysOpen && repository.viewerReaction !== 'dislike';
   const attributionState=useRef(new WeakMap<object,{original:OriginalFeedImpression|null;deliver:typeof onQueueActivity}>());
   // A row keeps its clock across optimistic callbacks; an old cleanup retains
   // its own owner/row lease and callback rather than reading a replacement row.
@@ -130,6 +132,8 @@ export function RepositoryFeedItem({
   const queueRepositoryActivity=React.useCallback((event:ActivityInput,flushNow?:boolean)=>{
     const state=attributionState.current.get(attribution);
     if(!state?.deliver||!authSessionLifecycle.isCurrent(attribution.generation))return;
+    // Dwell is positive feedback. Stop this interval before dismissal triggers row cleanup.
+    if (event.action === FEEDBACK_ACTIONS.dislike) visibleStartTime.current = null;
     const observed=event.action===FEEDBACK_ACTIONS.impression
       ?{eventId:createUuid(),occurredAt:new Date().toISOString()}:null;
     if(observed&&attribution.row&&!state.original) {
@@ -162,12 +166,12 @@ export function RepositoryFeedItem({
 
   React.useEffect(() => {
     const finishVisibility = () => {
-      if (visibleStartTime.current === null) return;
-      const dwellSeconds = (Date.now() - visibleStartTime.current) / 1000;
       if (impressionTimeoutRef.current) {
         clearTimeout(impressionTimeoutRef.current);
         impressionTimeoutRef.current = null;
       }
+      if (visibleStartTime.current === null) return;
+      const dwellSeconds = (Date.now() - visibleStartTime.current) / 1000;
       if (dwellSeconds * 1000 >= DWELL_VISIBILITY_THRESHOLD_MS) {
         queueRepositoryActivity({
           repo_id: repository.id,
@@ -234,10 +238,16 @@ export function RepositoryFeedItem({
       }
     }), [overlaysOpen, openSaveFromSwipe]);
 
-  const boundaryHeight = boundary ? 56 : 0;
+  // The normal footer already has space for page status. Keep both actions
+  // reachable if a pending undo needs that slot at the same time.
+  const separateBoundary = boundary && (undo || pageHeight < 450) ? boundary : null;
+  const boundaryHeight = separateBoundary ? 56 : 0;
 
   return (
     <View
+      importantForAccessibility={isViewable ? 'auto' : 'no-hide-descendants'}
+      accessibilityElementsHidden={!isViewable}
+      {...(Platform.OS === 'web' ? { inert: !isViewable } : {})}
       style={[styles.feedItem, { width: pageWidth, height: pageHeight }, WEB_FEED_ITEM_STYLE]}
     >
       <GestureDetector
@@ -251,6 +261,7 @@ export function RepositoryFeedItem({
               isActive={isViewable}
               reactionsEnabled={isAppActive && !overlaysOpen}
               isSaved={isSaved}
+              footerAccessory={undo ?? (separateBoundary ? null : boundary)}
               onCommentPress={() => setIsCommentsVisible(true)}
               onOwnerPress={onOwnerPress}
               onRepositoryPress={openRepository}
@@ -268,6 +279,7 @@ export function RepositoryFeedItem({
                 );
                 setIsReadmeVisible(true);
               }}
+              onSaveIntent={prepareLists}
               onSavePress={openSavePopup}
               onSharePress={() => setIsShareVisible(true)}
               pageHeight={Math.max(1, pageHeight - boundaryHeight)}
@@ -278,12 +290,13 @@ export function RepositoryFeedItem({
         </View>
       </GestureDetector>
 
-      {boundary}
+      {separateBoundary}
       {isSaveVisible ? <SavePopup
         mutations={{ state: saveMutations, onChange: setSaveMutations }}
         isVisible={isSaveVisible}
         onClose={() => setIsSaveVisible(false)}
         onSaved={handleSavedChange}
+        saved={isSaved}
         position={repository.feedPosition}
         repoId={repository.id}
         repoName={repository.name}
@@ -304,12 +317,7 @@ export function RepositoryFeedItem({
           true,
         )}
         repositoryId={repository.id}
-        repositoryDetails={{
-          id: repository.id,
-          fullName: repository.fullName,
-          githubUrl: repository.githubUrl,
-          description: repository.description,
-        }}
+        repositoryDetails={repository}
       /> : null}
       {isCommentsVisible ? <CommentSheet
         composer={{ state: commentComposer, onChange: setCommentComposer }}

@@ -113,7 +113,7 @@ async function run() {
           const start = performance.now();
           const rows = await Promise.all([
             group === 'all' || group === 'repositories' ? persistence.lexical(request) : [],
-            group === 'all' || group === 'people' ? persistence.people(request) : [],
+            group === 'all' || group === 'people' ? persistence.people(viewer, request) : [],
             group === 'all' || group === 'lists' ? persistence.lists(viewer, request) : [],
           ]);
           samples.push({ elapsed_ms: performance.now()-start, counts: rows.map(values => values.length),

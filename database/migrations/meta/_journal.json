@@ -448,6 +448,55 @@
       "when": 1795392000001,
       "tag": "0060_identity_session_fences",
       "breakpoints": true
+    },
+    {
+      "idx": 64,
+      "version": "7",
+      "when": 1795392000002,
+      "tag": "0061_community_safety",
+      "breakpoints": true
+    },
+    {
+      "idx": 65,
+      "version": "7",
+      "when": 1795392000003,
+      "tag": "0062_account_deletion",
+      "breakpoints": true
+    },
+    {
+      "idx": 66,
+      "version": "7",
+      "when": 1795392000004,
+      "tag": "0063_account_deletion_admission",
+      "breakpoints": true
+    },
+    {
+      "idx": 67,
+      "version": "7",
+      "when": 1795392000005,
+      "tag": "0064_account_function_lookup_paths",
+      "breakpoints": true
+    },
+    {
+      "idx": 68,
+      "version": "7",
+      "when": 1795392000006,
+      "tag": "0065_release_profile_claim",
+      "breakpoints": true
+    },
+    {
+      "idx": 69,
+      "version": "7",
+      "when": 1795392000007,
+      "tag": "0066_report_admission",
+      "breakpoints": true
+    },
+    {
+      "idx": 70,
+      "version": "7",
+      "when": 1795392000008,
+      "tag": "0067_repository_discovery_observations",
+      "breakpoints": true
     }
   ]
 }

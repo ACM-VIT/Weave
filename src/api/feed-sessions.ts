@@ -1,8 +1,9 @@
+import { withRequestDeadline } from '../utils/abort-signal';
 import { createUuid } from '../utils/uuid';
 import { apiV2 } from './client';
 import { accessTokenOwner } from './access-token-owner';
 import { authSessionLifecycle } from './session-lifecycle';
-import { getStorageItemStrict,setStorageItem } from '../utils/storage';
+import { getStorageItemStrict,removeStorageItem,setStorageItem } from '../utils/storage';
 import { FeedIntentLifecycle,parseFeedSessionResult } from '../services/feedIntentLifecycle';
 const storageWrites=new Map<string,Promise<void>>();
 let tabId:string|undefined;
@@ -25,10 +26,9 @@ export function feedSessions(token:string):FeedIntentLifecycle{
   });
   storageWrites.set(key,operation);void operation.finally(()=>{if(storageWrites.get(key)===operation)storageWrites.delete(key);}).catch(()=>{});return operation;
  };
- const call=async(path:string,options:RequestInit={})=>{
-  const controller=new AbortController();const timer=setTimeout(()=>controller.abort(),5000);
-  try{return parseFeedSessionResult(await apiV2<unknown>(path,{...options,signal:controller.signal},currentToken));}finally{clearTimeout(timer);}
- };
+ const call = (path: string, options: RequestInit = {}) =>
+  withRequestDeadline(5_000, async signal =>
+   parseFeedSessionResult(await apiV2<unknown>(path, { ...options, signal }, currentToken)));
  const client=new FeedIntentLifecycle(owner,{
   read:async()=>{await storageWrites.get(key)?.catch(()=>{});authSessionLifecycle.assertCurrent(generation);return getStorageItemStrict(key);},write,assertCurrent:()=>authSessionLifecycle.assertCurrent(generation),
   inspect:async sessionId=>{try{return await call(`/feed-sessions/${sessionId}`);}
@@ -36,4 +36,15 @@ export function feedSessions(token:string):FeedIntentLifecycle{
   send:control=>call('/feed-sessions',{method:'POST',body:JSON.stringify(control),keepalive:true}),
  });
  clients.clear();clients.set(owner,{generation,client,setToken:value=>{currentToken=value;}});return client;
+}
+
+export async function removeDeletedFeedSessions(owner: string) {
+  clients.delete(owner);
+  const prefix = `weave.feed-intent.v1.${owner}.`;
+  await Promise.allSettled([...storageWrites].filter(([key]) => key.startsWith(prefix)).map(([, write]) => write));
+  if (typeof localStorage === 'undefined') return removeStorageItem(prefix + 'native');
+  for (let index = localStorage.length - 1; index >= 0; index--) {
+    const key = localStorage.key(index);
+    if (key?.startsWith(prefix)) localStorage.removeItem(key);
+  }
 }

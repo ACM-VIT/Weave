@@ -11,6 +11,10 @@ module.exports = {
         glowColor: 'rgba(99,224,138,0.35)',
       },
       fontFamily: {
+        nata: ['NataSans-Regular'],
+        nataMedium: ['NataSans-Medium'],
+        nataSemiBold: ['NataSans-SemiBold'],
+        nataBold: ['NataSans-Bold'],
         sans: ['NataSans-Regular', 'System'],
         medium: ['NataSans-Medium', 'System'],
         semibold: ['NataSans-SemiBold', 'System'],

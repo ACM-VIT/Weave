@@ -2,18 +2,19 @@ import { homeFeedQueryOptions } from '@/services/homeFeedQuery';
 import { KeyboardProvider } from 'react-native-keyboard-controller';
 import '@/global.css';
 import { useEffect, useRef, useState } from 'react';
-import { Pressable, Text, View } from 'react-native';
+import { AppState, Platform, Pressable, Text, View } from 'react-native';
 import { type Href, usePathname, useRouter, useSegments, useGlobalSearchParams } from 'expo-router';
 import Head from 'expo-router/head';
 import { useFonts } from 'expo-font';
 import * as SplashScreen from 'expo-splash-screen';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/react-query';
-import * as Sentry from '@sentry/react-native';
+import { diagnosticError, diagnosticTransaction } from '../utils/diagnostics';
 
 import { AuthProvider, useAuth } from '../store/AuthContext';
 import {
   pendingProtectedRepositoryRoute,
+  takeDeletionReview,
   postAuthenticationRoute,
 } from '../utils/auth-routing';
 import type { RepositoryRouteHref } from '../utils/repository-links';
@@ -24,10 +25,17 @@ import { AppNavigationStack } from '../components/app-navigation-stack';
 SplashScreen.preventAutoHideAsync();
 
 const sentryDsn = process.env.EXPO_PUBLIC_SENTRY_DSN;
-Sentry.init({
+// Importing the native SDK alone starts a cleanup timer during static export.
+const Sentry = sentryDsn && !__DEV__ && typeof window !== 'undefined'
+  // eslint-disable-next-line @typescript-eslint/no-require-imports -- Install synchronously before rendering, on the client only.
+  ? require('@sentry/react-native') as typeof import('@sentry/react-native')
+  : null;
+Sentry?.init({
   dsn: sentryDsn,
-  enabled: Boolean(sentryDsn) && !__DEV__,
   sendDefaultPii: false,
+  beforeBreadcrumb: () => null,
+  beforeSend: diagnosticError,
+  beforeSendTransaction: diagnosticTransaction,
   tracesSampleRate: 0.1,
 });
 
@@ -44,16 +52,12 @@ function RootLayoutNav({ fontsReady }: { fontsReady: boolean }) {
   const router = useRouter();
   const inAuthGroup = segments[0] === '(auth)';
   const rootSegment = segments[0] as string | undefined;
-  const inPublicRoute = inAuthGroup || rootSegment === 'terms' || rootSegment === 'privacy';
+  const inPublicRoute = inAuthGroup || rootSegment === 'terms' || rootSegment === 'privacy' || rootSegment === 'delete-account';
   const publicRouteReady = fontsReady && inPublicRoute;
   const isReady = fontsReady && !isLoading && !startupError;
   const [startupComplete, setStartupComplete] = useState(false);
   if (isReady && !startupComplete) setStartupComplete(true);
   const splashHidden = useRef(false);
-
-  useEffect(() => {
-    Sentry.setUser(user?.user_id ? { id: user.user_id } : null);
-  }, [user?.user_id]);
 
   useEffect(() => {
     if (isLoading) return;
@@ -77,7 +81,10 @@ function RootLayoutNav({ fontsReady }: { fontsReady: boolean }) {
     if (!user && !inAuthGroup && !inPublicRoute) {
       router.replace('/(auth)/login');
     } else if (user) {
-      if (user.onboarding_completed === false && !inOnboardingGroup) {
+      if (inAuthGroup && takeDeletionReview()) {
+        pendingProtectedRouteRef.current = null;
+        router.replace('/delete-account');
+      } else if (user.onboarding_completed === false && !inOnboardingGroup && (inAuthGroup || !inPublicRoute)) {
         router.replace('/onboarding/create-profile');
       } else if (user.onboarding_completed === true && (inAuthGroup || inOnboardingGroup)) {
         const destination = postAuthenticationRoute(pendingProtectedRouteRef.current);
@@ -88,10 +95,12 @@ function RootLayoutNav({ fontsReady }: { fontsReady: boolean }) {
   }, [user, isReady, pathname, segments, router, inAuthGroup, inPublicRoute, unlinkCallback, emailConfirmationCallback]);
 
   useEffect(() => {
-    if (isLoading || startupError || !user?.user_id || user.onboarding_completed !== true || unlinkCallback) return;
-    // The mounted Home screen joins this exact query and pagination controller.
+    // A successful request excludes these projects for a week, even without an
+    // impression. Only overlap font loading for a confirmed Home landing.
+    if (fontsReady || pathname !== '/home' || AppState.currentState !== 'active'
+      || isLoading || startupError || !user?.user_id || user.onboarding_completed !== true) return;
     void queryClient.prefetchInfiniteQuery(homeFeedQueryOptions(queryClient, user.user_id));
-  }, [isLoading, startupError, queryClient, user?.user_id, user?.onboarding_completed, unlinkCallback]);
+  }, [fontsReady, pathname, isLoading, startupError, queryClient, user?.user_id, user?.onboarding_completed]);
 
   useEffect(() => {
     if (!splashHidden.current && fontsReady && (startupComplete || startupError || publicRouteReady)) {
@@ -162,4 +171,5 @@ function Layout() {
   );
 }
 
-export default Sentry.wrap(Layout);
+// The native touch wrapper adds a View absent from statically rendered HTML.
+export default Sentry && Platform.OS !== 'web' ? Sentry.wrap(Layout) : Layout;

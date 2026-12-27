@@ -10,6 +10,14 @@ import {
   type QueuedActivity,
 } from './activity';
 
+export type ListMetadata = {
+  name: string;
+  description: string | null;
+  visibility: 'private' | 'public' | 'unlisted';
+  user_id: string;
+  username?: string;
+};
+
 export type BoardRecord = {
   board_id: string;
   name: string;
@@ -74,8 +82,8 @@ export async function getBoardRepositoriesPage(
   token: string,
   options: KeysetPageOptions = {},
   signal?: AbortSignal,
-): Promise<KeysetPage<RepositoryDetail>> {
-  const data = await apiV2<KeysetPage<BoardRepositoryRecord>>(
+): Promise<KeysetPage<RepositoryDetail> & { list?: ListMetadata }> {
+  const data = await apiV2<KeysetPage<BoardRepositoryRecord> & { list?: ListMetadata }>(
     `/boards/${encodeURIComponent(boardId)}/repositories?${keysetPageQuery(options)}`,
     { signal },
     token,
@@ -90,8 +98,8 @@ export async function getCollectionRepositoriesPage(
   token: string,
   options: KeysetPageOptions = {},
   signal?: AbortSignal,
-): Promise<KeysetPage<RepositoryDetail>> {
-  const data = await apiV2<KeysetPage<BoardRepositoryRecord>>(
+): Promise<KeysetPage<RepositoryDetail> & { list?: ListMetadata }> {
+  const data = await apiV2<KeysetPage<BoardRepositoryRecord> & { list?: ListMetadata }>(
     `/collections/${encodeURIComponent(collectionId)}/repositories?${keysetPageQuery(options)}`,
     { signal },
     token,

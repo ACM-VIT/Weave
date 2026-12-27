@@ -1,7 +1,8 @@
+import { isValidEmail } from '@/utils/email';
 import { passwordPolicyError } from '@/utils/password-policy';
 import { KeyboardForm } from '@/components/keyboard/keyboard-layout';
 import { useRouter } from "expo-router";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import {
     Text,
     View,
@@ -10,9 +11,9 @@ import { register } from "../../api/auth";
 import { useOAuth } from "../../hooks/useOAuth";
 
 import AuthFooter from "@/components/Auth/AuthFooter";
-import AuthInput from "@/components/Auth/AuthInput";
+import LoginInput from "@/components/Auth/LoginInput";
 import BrandWord from "@/components/Auth/BrandWord";
-import EmailTab from "@/components/Auth/EmailTab";
+import TermsFooter from "@/components/Auth/TermsFooter";
 import { GithubIcon, GoogleIcon } from "@/components/Auth/icons";
 import LogoCircle from "@/components/Auth/LogoCircle";
 import OrDivider from "@/components/Auth/OrDivider";
@@ -41,8 +42,8 @@ export default function SignUpEmail() {
   const passwordError = passwordPolicyError(password);
   const isPasswordValid = passwordError === null;
 
-  const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-  const isEmailValid = emailRegex.test(email);
+  const isEmailValid = isValidEmail(email);
+  const pending = useRef(false);
   const normalizedUsername = normalizeUsername(username);
   const isUsernameValid = isValidUsername(username);
   const isDateOfBirthValid = isValidDateOfBirth(dateOfBirth);
@@ -64,20 +65,23 @@ export default function SignUpEmail() {
   };
 
   const handleRegister = async () => {
+    if (pending.current || oauthLoading) return;
     if (!isFormValid) {
       const validationMessage = getValidationMessage();
       setErrorMsg(validationMessage);
       return;
     }
+    pending.current = true;
     setIsLoading(true);
     setErrorMsg("");
     try {
-      await register(email, password, fullName, normalizedUsername, dateOfBirth);
+      await register(email.trim(), password, fullName.trim(), normalizedUsername, dateOfBirth);
       setConfirmationEmail(email.trim());
       setPassword('');
-    } catch (err: any) {
-      setErrorMsg(err.message || 'Registration failed');
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Couldn’t create your account. Try again.');
     } finally {
+      pending.current = false;
       setIsLoading(false);
     }
   };
@@ -107,34 +111,30 @@ export default function SignUpEmail() {
         contentContainerStyle={{ paddingBottom: 40, flexGrow: 1 }}
         keyboardShouldPersistTaps="handled"
       >
-        <View className="px-8 pt-6 w-full" style={{ maxWidth: 450, alignSelf: 'center' }}>
+        <View className="px-5 pt-6 w-full" style={{ maxWidth: 450, alignSelf: 'center' }}>
 
           <View className="flex-row items-center gap-4">
             <LogoCircle size={56} />
             <View className="flex-1 min-w-0">
-              <Text className="font-nata text-[13px] text-[#8A898F]">Join</Text>
+              <Text className="font-nata text-[14px] text-[#B8B8C0]">Sign up with email</Text>
               <BrandWord className="font-nataBold text-[28px]" />
             </View>
-          </View>
-
-          <View className="mt-6">
-            <EmailTab />
           </View>
 
           <View className="mt-2">
 
             <SectionLabel title="Name" />
-            <AuthInput
+            <LoginInput
               placeholder="Enter your name"
-              icon="user"
+              autoComplete="name"
               value={fullName}
               onChangeText={setFullName}
             />
 
             <SectionLabel title="Username" />
-            <AuthInput
+            <LoginInput
               placeholder="Choose your username"
-              icon="user"
+              autoComplete="username"
               value={username}
               onChangeText={setUsername}
               autoCapitalize="none"
@@ -154,9 +154,9 @@ export default function SignUpEmail() {
             ) : null}
 
             <SectionLabel title="Email Address" />
-            <AuthInput
+            <LoginInput
               placeholder="Enter your email"
-              icon="mail"
+              autoComplete="email"
               value={email}
               onChangeText={setEmail}
               autoCapitalize="none"
@@ -169,9 +169,11 @@ export default function SignUpEmail() {
             )}
 
             <SectionLabel title="Password" />
-            <AuthInput
+            <LoginInput
               placeholder="Create a password"
-              icon="eye"
+              autoComplete="new-password"
+              returnKeyType="done"
+              onSubmitEditing={handleRegister}
               secureTextEntry
               value={password}
               onChangeText={setPassword}
@@ -180,26 +182,27 @@ export default function SignUpEmail() {
             <PasswordRules password={password} />
 
             {errorMsg ? (
-              <Text className="text-[#FF453A] text-[13px] font-nata mt-2 text-center">
+              <Text accessibilityRole="alert" className="text-[#FF7068] text-[14px] font-nata mt-2 text-center">
                 {errorMsg}
               </Text>
             ) : null}
 
-            <View className="mt-10">
+            <View className="mt-5">
               <PrimaryButton
                 label={isLoading ? "Creating..." : "Create Account"}
                 onPress={handleRegister}
-                disabled={isLoading}
+                disabled={isLoading || oauthLoading}
               />
             </View>
 
           </View>
 
-          <View className="mt-7">
+          <TermsFooter agreement />
+          <View className="mt-4">
             <OrDivider />
           </View>
 
-          <View className="mt-6 gap-y-5">
+          <View className="mt-4 gap-y-3">
               <SocialButton
                   label={oauthLoading ? "Opening..." : "Continue with GitHub"}
                   icon={
@@ -208,7 +211,7 @@ export default function SignUpEmail() {
                     />
                   }
                   showChevron
-                  disabled={oauthLoading}
+                  disabled={isLoading || oauthLoading}
                   onPress={() => handleOAuth('github')}
               />
 
@@ -216,7 +219,7 @@ export default function SignUpEmail() {
                   label={oauthLoading ? "Opening..." : "Continue with Google"}
                   icon={<GoogleIcon />}
                   showChevron
-                  disabled={oauthLoading}
+                  disabled={isLoading || oauthLoading}
                   onPress={() => handleOAuth('google')}
               />
           </View>
@@ -229,8 +232,8 @@ export default function SignUpEmail() {
 
           <AuthFooter
               prompt="Already have an account?"
-              linkLabel="Log In"
-              onPress={() => router.push("/(auth)/login")}
+              linkLabel="Log in"
+              onPress={() => router.replace("/(auth)/login")}
           />
 
         </View>

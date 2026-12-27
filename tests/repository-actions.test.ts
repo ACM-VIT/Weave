@@ -310,15 +310,17 @@ test('all external-action surfaces expose blocked web popups without using nativ
   }
 });
 
-test('feed actions retain share, comments and swipe saving without redundant Save or GitHub buttons',async()=>{
+test('feed actions expose Save alongside share and comments without a duplicate GitHub action',async()=>{
   const {RepositoryScreen}=loadActionComponent('src/components/home/RepositoryScreen.tsx');
-  let shared=0;
+  let shared=0, saved=0;
   let root!:ReturnType<typeof create>;
   await act(async()=>{root=create(React.createElement(RepositoryScreen,{repository,pageWidth:390,pageHeight:800,
-    onReadFullPress(){},onSavePress(){},onSharePress(){shared++;},onCommentPress(){}}));});
+    onReadFullPress(){},onSavePress(){saved++;},onSharePress(){shared++;},onCommentPress(){}}));});
   try {
     const labels=root.root.findAllByType('Pressable').map(node=>node.props.accessibilityLabel);
-    assert.ok(!labels.includes('Save repository'));
+    assert.ok(labels.includes('Save repository'));
+    await act(async()=>root.root.findAllByType('Pressable').find(node=>node.props.accessibilityLabel==='Save repository')!.props.onPress());
+    assert.equal(saved,1);
     assert.ok(!labels.includes('Open repository on GitHub'));
     assert.ok(labels.includes('Open comments'));
     await act(async()=>root.root.findAllByType('Pressable').find(node=>node.props.accessibilityLabel==='Share repository')!.props.onPress());
@@ -354,10 +356,12 @@ test('Home heart toggles while double-tap only likes and Not interested retains 
     await act(async () => { tap().onEnd({}, true); await new Promise(resolve => setTimeout(resolve, 0)); });
     await act(async () => { tap().onEnd({}, true); await new Promise(resolve => setTimeout(resolve, 0)); });
     assert.ok(button('Unlike repository'), 'a second double tap never unlikes');
-    const labels = root.root.findAllByType('Pressable').map(node => node.props.accessibilityLabel);
-    assert.ok(labels.indexOf('Share repository') < labels.indexOf('Not interested in this repository'));
-    assert.equal(button('Not interested in this repository').findAllByType('Ban').length, 1);
-    await act(async () => button('Not interested in this repository').props.onPress());
+    const less = button('Not interested in this repository');
+    assert.equal(less.findByType('Text').props.children, 'Not interested');
+    assert.deepEqual(events.map(event => event.action), ['like', 'unlike', 'like']);
+    await act(async () => { less.props.onPress(); less.props.onPress(); });
+    assert.deepEqual(events.map(event => event.action), ['like', 'unlike', 'like', 'dislike']);
+    assert.ok(button('Save repository'), 'the card stays readable when scrolling back');
     await act(async () => button('Undo not interested').props.onPress());
     assert.deepEqual(events.map(event => event.action), ['like', 'unlike', 'like', 'dislike', 'undislike']);
     // A child's second press may be delivered after the parent recognizes a double tap.
@@ -384,7 +388,7 @@ function text(root: ReturnType<typeof create>) {
   return root.root.findAllByType('Text').map(node => node.children.join('')).join('\n');
 }
 
-async function shareFixture(platform: string, share: () => Promise<unknown>, clipboard = async () => true) {
+async function shareFixture(platform: string, share: () => Promise<unknown>, clipboard: (url: string) => Promise<boolean> = async () => true) {
   const { ShareRepositorySheet } = loadActionComponent('src/components/home/share-repository-sheet.tsx', {
     native: { Platform: { OS: platform }, Share: { share, sharedAction: 'sharedAction' } },
     'expo-clipboard': { setStringAsync: clipboard },
@@ -404,6 +408,23 @@ async function shareFixture(platform: string, share: () => Promise<unknown>, cli
     await act(async () => root.unmount());
   } };
 }
+
+test('the optional QR code encodes the copied destination without recording a share', async () => {
+  let copied = '';
+  const fixture = await shareFixture('ios', async () => ({}), async url => { copied = url; return true; });
+  try {
+    assert.equal(fixture.root.root.findAllByType('QRCode').length, 0);
+    await fixture.press('Show QR code');
+    const url = fixture.root.root.findByType('QRCode').props.value;
+    assert.equal(parseRepositoryIdFromLink(url, process.env.EXPO_PUBLIC_WEB_URL), 'repo');
+    assert.equal(fixture.shared(), 0);
+    await fixture.press('Copy Weave repository link');
+    assert.equal(copied, url);
+    assert.equal(fixture.shared(), 1);
+    await fixture.press('Show link');
+    assert.equal(fixture.root.root.findAllByType('QRCode').length, 0);
+  } finally { await fixture.close(); }
+});
 
 test('web share resolving without an action is not an error or confirmed share', async () => {
   const fixture = await shareFixture('web', async () => undefined);
@@ -640,11 +661,14 @@ test('cold detail renders metadata before one lazy canonical body and reuses it 
   const payload={repo_id:'repo',full_name:'owner/repo',name:'repo',url:'https://github.com/owner/repo',status:'active',description:'Metadata ready independently',
     content_version:7,content_hash:'canonical-hash',readme_available:true,readme:null,readme_md:null,primary_language:null,
     selected_list_ids:['confirmed-list'],viewer_saved:true,readme_source_path:'docs/README.md',readme_default_branch:'main',readme_base_url:'https://raw.githubusercontent.com/owner/repo/main/docs/'};
+  let tokenOwner = 'alice';
+  const storage = { getStorageItem: async () =>
+    'header.' + Buffer.from(JSON.stringify({ userId: tokenOwner })).toString('base64url') + '.signature' };
   const mocks:Record<string,any>={
     '@tanstack/react-query':query,'@/models/repository':models,'@/api/session-lifecycle':{authSessionLifecycle},
     '@/models/readme-digest':await import('../src/models/readme-digest'),'@/utils/repository-mapper':await import('../src/utils/repository-mapper'),
     '@/api/client':{apiV2:async(path:string)=>{requests.push(path);return path.includes('/readme?')?body:metadata;}},
-    '@/store/AuthContext':{useAuth:()=>({user:{user_id:'alice'},isLoading:false})},'@/utils/storage':{getStorageItem:async()=> 'token'},
+    '@/store/AuthContext':{useAuth:()=>({user:{user_id:'alice'},isLoading:false})},'@/utils/storage':storage,
     'react-native':{ActivityIndicator:'ActivityIndicator',Pressable:'Pressable',ScrollView:'ScrollView',Text:'Text',View:'View',
       StyleSheet:{create:(value:unknown)=>value},useWindowDimensions:()=>({width:360})},
     'expo-router':{router:{}},'react-native-safe-area-context':{useSafeAreaInsets:()=>({top:0,bottom:0})},
@@ -654,6 +678,9 @@ test('cold detail renders metadata before one lazy canonical body and reuses it 
     '@/hooks/use-repository-readme-summary':{useRepositoryReadmeSummary:()=>({})},'@/services/repositoryGithubOpen':{openRepositoryOnGitHub:async()=>false},
     '@/services/activityOutboxClient':{},
   };
+  mocks['./owner-request'] = loadSource('src/api/owner-request.ts', {
+    './client': mocks['@/api/client'], '../utils/storage': storage,
+  });
   mocks['@/api/repositories']=loadSource('src/api/repositories.ts',mocks);
   mocks['@/hooks/use-repository-readme']=loadSource('src/hooks/use-repository-readme.ts',mocks);
   const {RepositoryDetailScreen}=loadSource('src/components/repository-detail-screen.tsx',mocks);
@@ -665,7 +692,14 @@ test('cold detail renders metadata before one lazy canonical body and reuses it 
     await waitForReadmeState(()=>root.root.findAllByType('Text').some(node=>node.children.includes('Metadata ready independently')));
     assert.equal(requests.length,1,'Metadata never starts a full document transfer');
     const open=()=>root.root.findAllByType('Text').find(node=>node.children.includes('View README'))!.parent!.props.onPress();
-    await act(async()=>{open();});assert.equal(requests.length,2);assert.equal(root.root.findByType('ReadmePopup').props.loading,true);
+    tokenOwner = 'bob';
+    await act(async()=>{open();});
+    assert.equal(requests.length, 1, 'a stale sheet must not fetch with the next account token');
+    await waitForReadmeState(() => Boolean(root.root.findByType('ReadmePopup').props.errorMessage));
+    tokenOwner = 'alice';
+    await act(async()=>{root.root.findByType('ReadmePopup').props.onRetry();});
+    await waitForReadmeState(() => root.root.findByType('ReadmePopup').props.loading === true);
+    assert.equal(requests.length,2);assert.equal(root.root.findByType('ReadmePopup').props.loading,true);
     await act(async()=>{finishBody({...payload,readme_md:canonical});await body;await new Promise(resolve=>setTimeout(resolve,0));});
     await waitForReadmeState(()=>root.root.findByType('ReadmePopup').props.readmeText===canonical);
     assert.equal(root.root.findByType('ReadmePopup').props.readmeText,canonical,'No trim, truncation, or summary substitution');

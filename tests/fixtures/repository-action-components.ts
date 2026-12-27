@@ -46,14 +46,16 @@ export function loadActionComponent(path: string, overrides: Record<string, any>
     'react-native-reanimated': { useReducedMotion: () => true },
     'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) },
     'expo-blur': { BlurView: 'BlurView' },
+    'react-native-qrcode-svg': { __esModule: true, default: (props: any) => React.createElement('QRCode', props) },
     'expo-clipboard': { setStringAsync: async () => true },
     'expo-linking': { createURL: () => 'ghsocial://repository/repo' },
     'expo-haptics': { selectionAsync: async () => {}, notificationAsync: async () => {}, NotificationFeedbackType: { Success: 'success' } },
     'expo-router': { router: { canGoBack: () => true, back() {}, replace() {} } },
     '@tanstack/react-query': { useQuery: () => ({ data: repository }), useQueryClient: () => client },
     'lucide-react-native': new Proxy({}, { get: (_, key) => typeof key === 'string' ? key : undefined }),
-    '@/api/repositories': { repositoryDetailQueryKey: () => ['repository'], repositoryMetadataQueryKey:()=>['repository'], fetchRepositoryMetadata:async()=>repository, fetchRepositoryDetail: async () => repository },
+    '@/api/repositories': { repositoryDetailQueryKey: () => ['repository'], repositoryMetadataQueryKey:()=>['repository'], fetchRepositoryMetadata:async()=>repository },
     '@/constants/theme': { REFERENCE_THEME },
+    '@/components/keyboard/keyboard-layout': { KeyboardSurface: 'KeyboardSurface' },
     '@/hooks/use-modal-scroll-lock': { useModalScrollLock() {} },
     '@/hooks/use-repository-readme': {useRepositoryReadme:()=>({})},
     '@/hooks/use-repository-readme-summary': { useRepositoryReadmeSummary: () => ({ digest: null }) },
@@ -65,7 +67,7 @@ export function loadActionComponent(path: string, overrides: Record<string, any>
     '../../services/repositoryGithubOpen': githubOpen,
     '@/utils/avatar-color': { getAvatarColor: () => '#123456' },
     '@/utils/follow-state': { getProfileFollowIdentity: () => ({}) },
-    './DescriptionCard': { __esModule: true, default: () => null, SaveSwipeGestureContext: React.createContext(null) }, './ReadmeCard': { __esModule: true, default: () => null },
+    './DescriptionCard': { __esModule: true, default: () => null, stackHeight: () => 50, SaveSwipeGestureContext: React.createContext(null) }, './ReadmeCard': { __esModule: true, default: () => null },
     './RecommendationReason': { RecommendationReason: () => null }, '../follow-button': { FollowButton: () => null },
     '@/api/session-lifecycle': { authSessionLifecycle: { currentGeneration: () => 1, isCurrent: () => true } },
     '@/services/feedImpressionAttribution': { takeFeedNavigation: () => null },
@@ -84,7 +86,9 @@ export function loadActionComponent(path: string, overrides: Record<string, any>
   }).outputText;
   const loaded = { exports: {} as any };
   new Function('require', 'module', 'exports', source)(
-    (specifier: string) => mocks[specifier] ?? nativeRequire(specifier), loaded, loaded.exports,
+    (specifier: string) => specifier === '../action-sheet'
+      ? loadActionComponent('src/components/action-sheet.tsx', overrides)
+      : mocks[specifier] ?? nativeRequire(specifier), loaded, loaded.exports,
   );
   return loaded.exports;
 }

@@ -13,7 +13,7 @@ test('photo editor requires explicit Save, announces public links and cancels wi
     let uploads = 0;
     const lifecycle = { currentGeneration: () => 1, isCurrent: () => true, subscribe: () => () => { } };
     const api = { uploadProfileAvatar: async () => { uploads++; return { avatar_url: 'https://fixture.invalid/a.webp', profile_version: '2' }; } };
-    const boundaries: any = { 'react-native': { View: 'View', ScrollView: 'ScrollView', Text: 'Text', Image: 'Image', Pressable: 'Pressable', Modal: 'Modal', ActivityIndicator: 'ActivityIndicator', StyleSheet: { create: (s: any) => s } },
+    const boundaries: any = { 'react-native-reanimated': { useReducedMotion: () => true }, 'react-native': { View: 'View', ScrollView: 'ScrollView', Text: 'Text', Image: 'Image', Pressable: 'Pressable', Modal: 'Modal', ActivityIndicator: 'ActivityIndicator', StyleSheet: { create: (s: any) => s } },
         '@/api/session-lifecycle': { authSessionLifecycle: lifecycle }, '@/api/profile-avatar': api, '@/services/profilePhotoFlow': { createProfilePhotoFlow, profilePhotoRecovery },
         '@/services/profilePhotoPicker': { pickProfilePhoto: async () => ({ uri: 'file://fixture' }), readProfilePhoto: async () => new Uint8Array([255, 216, 255, 1]).buffer },
         '@/store/AuthContext': { useAuth: () => ({ applySavedAvatar() { }, checkOnboardingStatus: async () => { } }) } };

@@ -81,7 +81,7 @@ export const REFERENCE_THEME = {
   textStrong: 'rgba(235,235,245,0.85)',
   textPrimary: 'rgba(235,235,245,0.75)',
   textSecondary: 'rgba(235,235,245,0.60)',
-  textTertiary: 'rgba(235,235,245,0.45)',
+  textTertiary: 'rgba(235,235,245,0.56)',
   textDisabled: 'rgba(235,235,245,0.35)',
   control: 'rgba(118,118,128,0.18)',
   controlStrong: 'rgba(118,118,128,0.24)',
@@ -102,5 +102,6 @@ export const APP_THEME = {
   inactiveAccent: '#77767C',
   borderDark: '#242524',
   tabBarBackground: '#0A0C09',
+  tabBarIndicator: '#20331F',
   tabBarBorder: '#0A0C09',
 } as const;

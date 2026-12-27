@@ -11,6 +11,7 @@ import { getStorageItem, removeStorageItem, setStorageItem } from '@/utils/stora
 
 export type { PinnedRepository } from '@/services/pinnedRepositoryCodec';
 
+const deletedAccounts = new Set<string>();
 const writeQueues = new Map<string, Promise<void>>();
 const migrationReads = new Map<string, Promise<string | null>>();
 
@@ -28,6 +29,7 @@ function nativeFile(userId: string) {
 }
 
 function assertUserId(userId: string) {
+  if (deletedAccounts.has(userId)) throw new Error('This account has been retired.');
   if (!userId.trim()) throw new Error('A user id is required to store pinned repositories.');
 }
 
@@ -93,6 +95,7 @@ export async function setRepositoryPinned(
   repository: RepositoryData,
   pinned: boolean,
 ): Promise<void> {
+  assertUserId(userId);
   const key = pinnedRepositoryKey(repository);
   const previousWrite = writeQueues.get(userId) ?? Promise.resolve();
   const nextWrite = previousWrite.catch(() => undefined).then(async () => {
@@ -121,4 +124,16 @@ export async function setRepositoryPinned(
   } finally {
     if (writeQueues.get(userId) === nextWrite) writeQueues.delete(userId);
   }
+}
+
+export async function removeDeletedAccountPins(userId: string) {
+  deletedAccounts.add(userId);
+  await Promise.allSettled([writeQueues.get(userId), migrationReads.get(userId)]);
+  if (Platform.OS !== 'web') {
+    for (const suffix of ['', '.tmp']) {
+      const file = new File(Paths.document, nativeFileName(userId) + suffix);
+      if (file.exists) file.delete();
+    }
+  }
+  await removeStorageItem(storageKey(userId));
 }

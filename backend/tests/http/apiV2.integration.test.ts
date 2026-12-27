@@ -36,7 +36,7 @@ const deferredFixtureManifest = deriveReadmeMediaManifest({
 
 async function seed(): Promise<void> {
   await sqlClient`
-    TRUNCATE app.social_profiles,app.users,app.repos,app.trending_snapshots,
+    TRUNCATE app.account_deletions,app.social_profiles,app.users,app.repos,app.trending_snapshots,
       telemetry.ml_outbox,telemetry.generation_attempts CASCADE
   `;
   await sqlClient`
@@ -120,7 +120,7 @@ async function seed(): Promise<void> {
   `;
 }
 
-integration('registered v2 HTTP paths complete controlled integration flows', async () => {
+integration('registered v2 HTTP paths complete controlled integration flows', async t => {
   Object.assign(process.env, {
     DB_SCHEMA_V2_READS: 'true',
     DB_SCHEMA_V2_WRITES: 'true',
@@ -902,8 +902,10 @@ integration('registered v2 HTTP paths complete controlled integration flows', as
     );
     assert.equal(collectionRepos.status, 200);
     const collectionRepoItems = (await collectionRepos.json()) as {
-      data: { items: Array<ViewerAwareRepositoryListItem & { full_name: string }> };
+      data: { items: Array<ViewerAwareRepositoryListItem & { full_name: string }>; list: { name: string; visibility: string } };
     };
+    assert.equal(collectionRepoItems.data.list.name, 'Research');
+    assert.equal(collectionRepoItems.data.list.visibility, 'private');
     assert.equal(collectionRepoItems.data.items[0].repo_id, repoId);
     assert.equal(collectionRepoItems.data.items[0].full_name, 'owner/http-repo');
     assert.equal(collectionRepoItems.data.items[0].viewer_reaction, 'like');
@@ -1073,9 +1075,15 @@ integration('registered v2 HTTP paths complete controlled integration flows', as
     assert.equal(boardListItems[0].selected, true);
     const boardRepos = await fetch(`${base}/api/v2/boards/${boardId}/repositories`, { headers: authHeaders });
     assert.equal(boardRepos.status, 200);
-    const boardRepoItems = ((await boardRepos.json()) as {
-      data: { items: ViewerAwareRepositoryListItem[] };
-    }).data.items;
+    const { data: { items: boardRepoItems, list: boardDetails } } = await boardRepos.json() as {
+      data: { items: ViewerAwareRepositoryListItem[]; list: { name: string; user_id: string; visibility: string } };
+    };
+    assert.equal(boardDetails.name, 'Read later');
+    assert.equal(boardDetails.user_id, userId);
+    assert.equal(boardDetails.visibility, 'private');
+    const denied = await fetch(`${base}/api/v2/boards/${boardId}/repositories`, { headers: otherViewerHeaders });
+    assert.equal(denied.status, 404);
+    assert.ok(!(await denied.text()).includes('Read later'));
     assert.equal(boardRepoItems.length, 1);
     assert.equal(boardRepoItems[0].viewer_reaction, 'like');
     assert.equal(boardRepoItems[0].viewer_saved, true);
@@ -1475,6 +1483,167 @@ integration('registered v2 HTTP paths complete controlled integration flows', as
       'public List cursors remain bound to the subject');
     await sqlClient`UPDATE app.users SET status='suspended' WHERE user_id=${pageViewer}::uuid`;
     assert.equal((await fetch(publicListsUrl,{headers:authHeaders})).status,404,'inactive owners do not expose public Lists');
+
+    await t.test('only the author can change a comment and concurrent deletes count its replies once', async () => {
+      const url = `${base}/api/v2/comments/${commentId}`;
+      const patch = { method: 'PATCH', body: JSON.stringify({ body: 'Updated finding' }) };
+      assert.equal((await fetch(url, { ...patch, headers: { ...authHeaders, ...otherViewerHeaders } })).status, 404);
+      const edited = await fetch(url, { ...patch, headers: authHeaders });
+      assert.equal(edited.status, 200);
+      assert.equal(((await edited.json()) as {data: {body:string}}).data.body, 'Updated finding');
+      const reply = await fetch(`${base}/api/v2/repositories/${repoId}/comments`, {
+        method: 'POST', headers: authHeaders, body: JSON.stringify({ body: 'Reply', parent_comment_id: commentId }),
+      });
+      assert.equal(reply.status, 201);
+      const sibling = await fetch(`${base}/api/v2/repositories/${repoId}/comments`, {
+        method: 'POST', headers: authHeaders, body: JSON.stringify({ body: 'Separate discussion' }),
+      });
+      assert.equal(sibling.status, 201);
+      const remove = (headers: Record<string,string>) => fetch(url + '?return=count', { method: 'DELETE', headers });
+      assert.equal((await remove(otherViewerHeaders)).status, 404);
+      const results = await Promise.all([remove(authHeaders), remove(authHeaders)]);
+      assert.deepEqual(results.map(r => r.status).sort(), [200, 404]);
+      const { data } = await results.find(r => r.ok)!.json() as {data: {comments_count:number}};
+      const [stored] = await sqlClient`SELECT comments_count,
+        (SELECT count(*)::int FROM app.comments WHERE repo_id=${repoId}::uuid) AS actual
+        FROM app.repo_engagement WHERE repo_id=${repoId}::uuid`;
+      assert.equal(data.comments_count, 1);
+      assert.equal(stored.comments_count, stored.actual);
+    });
+
+    await t.test('block wins against a follow and removes direct, claimed and cached social access', async t => {
+      const { closeSearchSql } = await import('../../db/searchSqlLane.js');
+      t.after(closeSearchSql);
+      const asOwner = { ...otherViewerHeaders, 'content-type': 'application/json' };
+      const request = (path: string, method = 'GET', data?: object, headers = authHeaders) =>
+        fetch(`${base}/api/v2${path}`, { headers, method, body: data && JSON.stringify(data) });
+      const comments = `/repositories/${repoId}/comments`;
+      const target = `/users/${ownerUserId}`;
+      const block = `/safety/blocks/${ownerUserId}`;
+      const follow = `${target}/follow`;
+      const profile = `/profiles/${ownerProfileId}`;
+      const { PostgresSearchPersistence } = await import('../../adapters/postgresSearchPersistence.js');
+      const { parseSearchRequest } = await import('../../services/searchService.js');
+      const search = new PostgresSearchPersistence();
+      const query = parseSearchRequest({ schema_version: 2, search_id: crypto.randomUUID(), query: 'http_owner' });
+      const refs = await search.people(userId, query);
+      assert.ok(refs.some(row => row.id === `user:${ownerUserId}`));
+      assert.equal((await request(comments,'POST',{ body: 'fuck you' },asOwner)).status,422);
+      const posted = await request(comments,'POST',{ body: 'Try a class with a constructor.' },asOwner);
+      assert.equal(posted.status,201);
+      const { data: comment } = await posted.json() as { data: { comment_id: string } };
+      const report = { kind: 'comment', target_id: comment.comment_id, reason: 'spam' };
+      assert.equal((await request('/safety/reports','POST',report,asOwner)).status,404);
+      for (let i=0; i<2; i++) assert.equal((await request('/safety/reports','POST',report)).status,202);
+      const reports = await sqlClient`SELECT report_id,subject_id,evidence FROM app.safety_reports WHERE target_id=${comment.comment_id}::uuid`;
+      assert.equal(reports.length,1);
+      assert.equal(reports[0].subject_id,ownerUserId);
+      assert.equal(reports[0].evidence.body,'Try a class with a constructor.');
+
+      const before = await sqlClient`SELECT followers_count FROM app.user_stats WHERE user_id=${ownerUserId}::uuid`;
+      const [attempt,blocked] = await Promise.all([request(follow,'PUT'),request(block,'PUT')]);
+      assert.ok([204,404].includes(attempt.status));
+      assert.equal(blocked.status,204);
+      assert.equal((await request(block,'PUT')).status,204);
+      assert.equal((await request(follow,'PUT')).status,404);
+      assert.equal((await request(`${profile}/follow`,'PUT')).status,404);
+      assert.equal((await request(`/users/${userId}`,'GET',undefined,asOwner)).status,404);
+      for (const path of [target, profile, `${target}/followers`, `${target}/boards`]) {
+        assert.equal((await request(path)).status,404,path);
+      }
+      assert.deepEqual(await search.hydrate(userId,refs), [], 'old result references are rechecked');
+      assert.deepEqual(await search.people(userId,query), []);
+      const visible = await (await request(comments)).json() as { data: {items: {user_id: string}[]} };
+      assert.ok(!visible.data.items.some(row => row.user_id===ownerUserId));
+      assert.equal((await request(comments,'POST',{ body:'reply',parent_comment_id:comment.comment_id })).status,400);
+      assert.equal((await request(block,'DELETE')).status,204);
+      assert.equal((await request(target)).status,200);
+      const [after] = await sqlClient`SELECT followers_count FROM app.user_stats WHERE user_id=${ownerUserId}::uuid`;
+      assert.equal(after.followers_count,before[0].followers_count,'unblocking must not recreate a follow');
+
+      const id = reports[0].report_id;
+      await sqlClient`UPDATE app.safety_reports SET status='restricted',reviewed_by=session_user,reviewed_at=now()
+        WHERE report_id=${id}::uuid`;
+      assert.equal((await request(comments,'POST',{ body: 'New post' },asOwner)).status,403);
+      const appeal = `/safety/decisions/${id}/appeal`;
+      const feedback = { explanation:'Please check the context.' };
+      assert.equal((await request(appeal,'POST',feedback)).status,404,'only the subject can appeal');
+      assert.equal((await request(appeal,'POST',feedback,asOwner)).status,202);
+      const decisions = await (await request('/safety/decisions','GET',undefined,asOwner)).json() as {
+        data: { items: { report_id:string; appeal:string }[] }
+      };
+      assert.equal(decisions.data.items[0].appeal,'pending');
+      assert.ok(!JSON.stringify(decisions).includes(userId),'do not identify the reporter to the subject');
+    });
+
+    await t.test('deletion requires fresh sign-in, revokes every session and cannot target another account', async () => {
+      const owner = crypto.randomUUID();
+      const githubProfile = crypto.randomUUID();
+      const { authAttemptStartedAt, issueRefreshToken } = await import('../../services/authSessionService.js');
+      await sqlClient`INSERT INTO auth.users(id) VALUES (${owner}::uuid)`;
+      await sqlClient`INSERT INTO app.users(user_id,username) VALUES (${owner}::uuid,${owner})`;
+      await sqlClient`INSERT INTO app.social_profiles(profile_id,handle,profile_kind,claimed_by_user_id,display_name,avatar_url)
+        VALUES (${githubProfile}::uuid,'project-maintainer','user',${owner}::uuid,'Account name','https://example.test/photo')`;
+      const started = await authAttemptStartedAt();
+      await issueRefreshToken(owner, started);
+      const headersFor = (authTime?: string) => ({
+        authorization: 'Bearer ' + jwt.sign({ userId: owner, auth_time: authTime }, process.env.JWT_SECRET!, { expiresIn: '15m' }),
+        'content-type': 'application/json',
+      });
+      const remove = (headers: ReturnType<typeof headersFor>, target = owner) =>
+        fetch(base + '/api/auth/delete-account', { method: 'POST', headers,
+          body: JSON.stringify({ user_id: target, confirmation: 'delete' }) });
+      await assert.rejects(sqlClient`INSERT INTO app.account_deletions(user_id) VALUES(${owner}::uuid)`, /retirement is incomplete/);
+      const recent = headersFor(started);
+      assert.equal((await remove(headersFor())).status, 403, 'refresh alone cannot authorize deletion');
+      assert.equal((await remove(headersFor(new Date(Date.now() - 360_000).toISOString()))).status, 403);
+      assert.equal((await remove(recent, userId)).status, 400);
+      const [parent] = await sqlClient`INSERT INTO app.comments(user_id,repo_id,body)
+        VALUES (${owner}::uuid,${repoId}::uuid,'Parent') RETURNING comment_id`;
+      const [reply] = await sqlClient`INSERT INTO app.comments(user_id,repo_id,parent_comment_id,body)
+        VALUES (${userId}::uuid,${repoId}::uuid,${parent.comment_id}::uuid,'Keep this reply') RETURNING comment_id`;
+      await sqlClient`UPDATE app.repo_engagement SET comments_count=comments_count+2 WHERE repo_id=${repoId}::uuid`;
+      const accepted = await remove(recent);
+      assert.equal(accepted.status, 202);
+      assert.match(accepted.headers.get('set-cookie') ?? '', /refresh_token=;.*Path=\/api\/auth/);
+      const [row] = await sqlClient`SELECT u.status,d.request_id,EXISTS(SELECT FROM app.refresh_tokens WHERE user_id=u.user_id) AS refresh
+        FROM app.users u JOIN app.account_deletions d USING(user_id) WHERE u.user_id=${owner}::uuid`;
+      assert.equal(row.status, 'deleted');
+      assert.equal(row.refresh, false);
+      assert.equal(row.request_id, (await accepted.json() as {data:{request_id:string}}).data.request_id);
+      await assert.rejects(issueRefreshToken(owner, await authAttemptStartedAt()), /session changed/);
+      await assert.rejects(sqlClient`UPDATE app.users SET status='active' WHERE user_id=${owner}::uuid`, /retired/);
+      for (const path of ['users/me', 'feed', 'interactions/batch']) {
+        const response = await fetch(base + '/api/v2/' + path, { headers: recent, method: path === 'users/me' ? 'GET' : 'POST' });
+        assert.equal(response.status, 401, path);
+      }
+
+      const { processAccountDeletion } = await import('../../workers/accountDeletionWorker.js');
+      const run = () => processAccountDeletion(sqlClient, {
+        async eraseProfile() {}, async removePhotos() {}, async verifyIdentityGone() {},
+        async deleteIdentity(id) {
+          // First delivery loses the provider response after the real cascade.
+          const removed = await sqlClient`DELETE FROM auth.users WHERE id=${id}::uuid RETURNING id`;
+          if (removed.length) throw new Error('Lost response');
+        },
+      });
+      const ready = () => sqlClient`UPDATE app.account_deletions SET available_at=now() WHERE user_id=${owner}::uuid`;
+      await ready();
+      assert.deepEqual((await Promise.all([run(),run()])).sort(), ['auth','idle']);
+      await ready();
+      assert.equal(await run(), 'complete');
+      const external = await fetch(base + '/api/v2/profiles/' + githubProfile, { headers: authHeaders });
+      assert.equal(external.status, 200);
+      const { data } = await external.json() as { data: { handle: string; display_name: string | null; avatar_url: string | null } };
+      assert.equal(data.handle, 'project-maintainer');
+      assert.equal(data.display_name, null);
+      assert.equal(data.avatar_url, null);
+      const [survivor] = await sqlClient`SELECT c.parent_comment_id,e.comments_count,
+        (SELECT count(*)::int FROM app.comments WHERE repo_id=e.repo_id) AS actual
+        FROM app.comments c JOIN app.repo_engagement e USING(repo_id) WHERE c.comment_id=${reply.comment_id}::uuid`;
+      assert.equal(survivor.parent_comment_id, null);
+      assert.equal(survivor.comments_count, survivor.actual);
+    });
 
     const status = await fetch(`${base}/api/internal/v2/operations/status`, {
       headers: { 'x-internal-secret': process.env.INTERNAL_API_SECRET! },

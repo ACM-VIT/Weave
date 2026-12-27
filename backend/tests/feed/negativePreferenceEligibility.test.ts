@@ -44,8 +44,8 @@ test('real current preferences reject old dislikes beyond 500 history without af
   const {sqlClient:sql}=await import('../../db/index.js');
   const {PostgresFeedPersistence}=await import('../../adapters/postgresFeedPersistence.js');
   const users=[randomUUID(),randomUUID()];
-  const repos=Array.from({length:502},() => randomUUID());
-  const [viewer,other]=users; const oldest=repos[0]!; const allowed=repos[501]!;
+  const repos=Array.from({length:503},() => randomUUID());
+  const [viewer,other]=users; const oldest=repos[0]!; const allowed=repos[502]!;
   try {
     for (const id of users) {
       await sql`INSERT INTO auth.users(id) VALUES(${id}::uuid)`;
@@ -58,9 +58,15 @@ test('real current preferences reject old dislikes beyond 500 history without af
       AS row(repo_id uuid,github_id bigint,full_name text,owner text,name text,url text,status text)`;
     await sql`INSERT INTO app.reactions(user_id,repo_id,reaction)
       SELECT ${viewer!}::uuid,repo,'dislike' FROM unnest(${repos.slice(0,501)}::uuid[]) AS row(repo)`;
-    await sql`INSERT INTO telemetry.user_repo_engagement(user_id,repo_id,last_event_at)
-      SELECT ${viewer!}::uuid,repo,'2026-01-01T00:00:00Z'::timestamptz+position*interval '1 second'
-      FROM unnest(${repos.slice(0,501)}::uuid[]) WITH ORDINALITY AS row(repo,position)`;
+    const recentFree = await new PostgresFeedPersistence().listExcludedRepositoryIds(viewer!,undefined,500);
+    assert.equal(recentFree.length,500,'current dislikes also reach ML before or beyond recent telemetry');
+    const disliked = new Set<string>(repos.slice(0,501));
+    assert.ok(recentFree.every(id => disliked.has(id)));
+    await sql`INSERT INTO telemetry.interaction_events(
+      schema_version,event_id,user_id,session_id,repo_id,event_type,client_occurred_at,server_received_at)
+      SELECT 2,gen_random_uuid(),${viewer!}::uuid,${randomUUID()}::uuid,repo,'impression',
+        now()-(502-position)*interval '1 second',now()-(502-position)*interval '1 second'
+      FROM unnest(${repos.slice(1,502)}::uuid[]) WITH ORDINALITY AS row(repo,position)`;
     const bounded=await new PostgresFeedPersistence().listExcludedRepositoryIds(viewer!,undefined,500);
     assert.equal(bounded.length,500); assert.ok(!bounded.includes(oldest),'Fixture proves this dislike is outside the bounded history.');
     const reader={query:async (text:string,parameters:readonly unknown[]) => [...await sql.unsafe(text,parameters as never)]};
@@ -71,7 +77,7 @@ test('real current preferences reject old dislikes beyond 500 history without af
     const persistence=new PostgresFeedPersistence();
     assert.deepEqual(new Set(await persistence.listPreferenceEligibleRepositoryIds(viewer!,[oldest,allowed])),new Set([oldest,allowed]));
     const {processInteractionBatchV2InTransaction,processInteractionBatchV2}=await import('../../services/activityV2Service.js');
-    const {FeedPreferenceChangedError}=await import('../../ports/feedPersistencePort.js');
+    const {FeedPreferenceChangedError,FeedExposureChangedError}=await import('../../ports/feedPersistencePort.js');
     const [repository]=await persistence.listActiveRepositories([allowed],viewer!);
     const session=randomUUID();
     const input={feed_request_id:randomUUID(),user_id:viewer!,session_id:session,feed_version:1n,
@@ -99,9 +105,17 @@ test('real current preferences reject old dislikes beyond 500 history without af
     assert.deepEqual(await persistence.listPreferenceEligibleRepositoryIds(viewer!,[allowed]),[]);
     const duplicate=await processInteractionBatchV2(viewer!,[event]);assert.equal(duplicate.duplicates,1);
     const inverse={...event,event_id:randomUUID(),event_type:'undislike' as const};
-    assert.equal((await processInteractionBatchV2(viewer!,[inverse])).accepted,1);
+    const undo=await processInteractionBatchV2(viewer!,[inverse]);
+    assert.equal(undo.accepted,1);
     assert.deepEqual(await persistence.listPreferenceEligibleRepositoryIds(viewer!,[allowed]),[allowed]);
-    assert.equal((await persistence.createServe(fresh)).items[0]?.repo_id,allowed);
+    await assert.rejects(persistence.createServe(fresh), FeedPreferenceChangedError, 'old feed version stays stale');
+    await assert.rejects(persistence.createServe({...fresh,session_id:randomUUID(),feed_version:BigInt(undo.feed_version)}), FeedExposureChangedError,
+      'undoing a dislike must not erase the recent serve');
+    assert.equal(await persistence.getServeByRequest(viewer!,fresh.feed_request_id),null);
+    const [otherProjection]=await persistence.listActiveRepositories([allowed],other!);
+    const otherServe=await persistence.createServe({...fresh,user_id:other!,session_id:randomUUID(),
+      items:[{...input.items[0]!,repository:otherProjection!}]});
+    assert.equal(otherServe.items[0]?.repo_id,allowed);
     await sql`UPDATE app.repos SET status='blocked'  WHERE repo_id=${allowed}::uuid`;
     assert.deepEqual(await loadNegativePreferenceEligibleIds(reader,viewer!,[allowed]),[]);
     await sql`UPDATE app.users SET status='suspended' WHERE user_id=${viewer!}::uuid`;

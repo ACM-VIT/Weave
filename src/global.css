@@ -12,14 +12,23 @@
     overscroll-behavior-x: none;
     background-color: #050605;
   }
-  input:focus-visible, textarea:focus-visible {
+  :is(input, textarea, button, a, [tabindex]):focus-visible {
     outline: 2px solid #63E08A !important;
     outline-offset: 3px;
+  }
+  @supports selector(:has(*)) {
+    :is(#explore-search, #list-search):has(input:focus-visible) {
+      outline: 2px solid #63E08A;
+      outline-offset: 2px;
+    }
+    :is(#explore-search, #list-search) input:focus-visible {
+      outline: none !important;
+    }
   }
 }
 
 :root {
-  --font-display: 'Nata Sans', system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --font-display: 'NataSans-Regular', system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, Liberation Mono, Courier New, monospace;
 }
 

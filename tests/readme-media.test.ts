@@ -110,6 +110,8 @@ describe("readme images", () => {
     const markdown = [
       '![build status](https://img.shields.io/badge/build-passing-green)',
       '![logo](./images/logo.png)',
+      '![Diagram](./images/diagram.png)',
+      '![Structure](./images/structure.png)',
       '![App screenshot](./images/screenshot.png)',
       '<video src="./demo.mp4"></video>',
       '[Attachment](https://github.com/user-attachments/assets/1234-abcd)',
@@ -129,6 +131,8 @@ describe("readme images", () => {
     assert.equal(manifest.content_version, 7);
     assert.equal(manifest.content_hash, 'canonical-hash-7');
     assert.equal(manifest.readme_available, true);
+    assert.equal(manifest.images.length, 3);
+    assert.equal(manifest.poster?.alt, 'App screenshot', 'a later poster can be outside the image limit');
     assert.deepEqual(manifest.poster, extractReadmePreviewImage(markdown, context));
     const { extractReadmeSummaryImages } = await import('../src/utils/readme-images');
     assert.deepEqual(manifest.images, extractReadmeSummaryImages(markdown, context));
@@ -315,7 +319,7 @@ test('a recycled README image recovers after its failed URL changes', async () =
   (globalThis as any).IS_REACT_ACT_ENVIRONMENT=true;
   const {SafeReadmeImage}=loadSource('src/components/home/SafeReadmeImage.tsx',{
     'react-native':{ActivityIndicator:'ActivityIndicator',Text:'Text',View:'View',StyleSheet:{create:(v:unknown)=>v,absoluteFill:{}}},
-    'expo-image':{Image:'Image'},'react-native-render-html':{useContentWidth:()=>320},
+    'expo-image':{Image:'Image'},'@native-html/render':{useContentWidth:()=>320},
     '@/utils/readme-images':images,'@/constants/theme':{REFERENCE_THEME:{}},
   });
   let root!:ReturnType<typeof create>;

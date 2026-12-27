@@ -24,12 +24,14 @@ const listRows = (collectionPredicate = '', boardPredicate = '', candidateOnly =
   (SELECT count(*)::int FROM app.board_repos br JOIN app.repos r USING(repo_id) WHERE br.board_id=b.board_id AND r.status='active'),0,`}
   ${listText('b')}
   FROM app.boards b JOIN app.users owner ON owner.user_id=b.user_id AND owner.status='active'
-  WHERE (b.user_id=$1::uuid OR b.visibility='public') ${boardPredicate}`;
+  WHERE (b.user_id=$1::uuid OR (b.visibility='public'
+    AND b.user_id NOT IN (SELECT app.social_exclusions($1::uuid)))) ${boardPredicate}`;
 
 const peopleRows = (userPredicate = '', profilePredicate = '') => `SELECT 'user:'||u.user_id::text AS id,u.user_id,NULL::uuid AS profile_id,
   u.username::text AS username,u.full_name AS display_name,u.github_handle,u.bio,u.avatar_url,
   ${userText} AS search_text
   FROM app.users u WHERE u.status='active' ${userPredicate}
+    AND u.user_id NOT IN (SELECT app.social_exclusions($3::uuid))
   UNION ALL
   SELECT 'profile:'||p.profile_id::text,NULL::uuid,p.profile_id,p.handle,p.display_name,p.handle,NULL::text,p.avatar_url,
   ${profileText} FROM app.social_profiles p
@@ -71,7 +73,7 @@ export class PostgresSearchPersistence implements SearchPersistence {
       return rows.map(row => ({ id: String(row.id), exact: row.exact === true }));
     });
   }
-  async people(request: SearchRequest, work = createSearchWork()): Promise<SearchRef[]> {
+  async people(viewer: string, request: SearchRequest, work = createSearchWork()): Promise<SearchRef[]> {
     return searchSql(work, async sql => {
       const rows = await sql.unsafe(`WITH matching_users AS (
         SELECT u.user_id FROM app.users u WHERE u.status='active' AND ${userText} LIKE $1
@@ -81,7 +83,7 @@ export class PostgresSearchPersistence implements SearchPersistence {
       ), candidates AS (${peopleRows(
         'AND u.user_id IN (SELECT user_id FROM matching_users)', `AND ${profileText} LIKE $1`,
       )}) SELECT id FROM candidates
-        ORDER BY (lower(username)=lower($2)) DESC,app.explore_similarity(search_text,lower($2)) DESC,id LIMIT 100`, [searchPattern(request.query),request.query]);
+        ORDER BY (lower(username)=lower($2)) DESC,app.explore_similarity(search_text,lower($2)) DESC,id LIMIT 100`, [searchPattern(request.query),request.query,viewer]);
       return rows.map(row => ({ type: 'person', id: String(row.id) }));
     });
   }
@@ -127,7 +129,7 @@ export class PostgresSearchPersistence implements SearchPersistence {
       repoIds.length ? searchSql(work, sql => getRepositoryDetails(viewer, repoIds, false, request?.filters, sql)) : [],
       ids.user.length || ids.profile.length ? searchSql(work, sql => sql.unsafe(`WITH candidates AS (${peopleRows(
         'AND u.user_id=ANY($1::uuid[])', 'AND p.profile_id=ANY($2::uuid[])',
-      )}) SELECT id,user_id,profile_id,username,display_name,github_handle,bio,avatar_url FROM candidates`, [ids.user, ids.profile])) : [],
+      )}) SELECT id,user_id,profile_id,username,display_name,github_handle,bio,avatar_url FROM candidates`, [ids.user, ids.profile, viewer])) : [],
       ids.collection.length || ids['legacy-board'].length ? searchSql(work, sql => sql.unsafe(`WITH candidates AS (${listRows(
         'AND c.collection_id=ANY($2::uuid[])', 'AND b.board_id=ANY($3::uuid[])',
       )}) SELECT * FROM candidates`, [viewer, ids.collection, ids['legacy-board']])) : [],

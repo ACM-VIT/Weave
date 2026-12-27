@@ -34,6 +34,8 @@ export class FeedGenerationDeadlineError extends Error {
 }
 
 export class FeedGenerationService {
+  private readonly coldStartEnabled = process.env.FEED_COLD_START_ENABLED?.trim() === 'true';
+
   constructor(
     private readonly persistence: FeedPersistencePort,
     private readonly queue: FeedQueuePort,
@@ -75,6 +77,8 @@ export class FeedGenerationService {
     const context = await this.persistence.getGenerationContext?.(userId);
     if(context?.modelPolicySha256&&!this.intent)return {status:'stale',feedVersion:context.feedVersion};
     const feedVersion = context?.feedVersion ?? await this.persistence.getFeedVersion(userId);
+    const coldStart = this.coldStartEnabled && !this.intent && context?.feedbackVersion === 0n
+      && !context.modelPolicySha256;
     if (this.persistence.getGenerationContext && !context) return { status: 'stale', feedVersion };
     if (refill && (!this.indexedRefill || refill.expectedVersion !== feedVersion)) {
       return { status: 'stale', feedVersion };
@@ -83,9 +87,12 @@ export class FeedGenerationService {
     const token = crypto.randomUUID();
     let generationId = crypto.randomUUID();
     const started = Date.now();
-    const current = async () => {
+    const current = async (forMissingVector = false) => {
       if(this.intent&&!await this.intent.isCurrent())return false;
       const latest = await this.persistence.getGenerationContext?.(userId);
+      // Recreating a missing point starts at feedback version zero. A prior
+      // event, even one accepted during ranking, needs ordered recovery.
+      if ((forMissingVector || coldStart) && (latest?.feedbackVersion !== 0n || latest.modelPolicySha256)) return false;
       const unchanged = context
         ? latest?.feedVersion === feedVersion && latest.profileVersion === context.profileVersion && latest.delivered
         : await this.persistence.getFeedVersion(userId) === feedVersion;
@@ -183,92 +190,127 @@ export class FeedGenerationService {
       if (leaseLost || !await current()) return { status: 'stale', feedVersion };
       requireBudget();
       const capture = this.scoringCapture?.config.userIds.has(userId) ? this.scoringCapture : undefined;
-      const requestBase = {
-        schema_version: 2,
-        generation_id: generationId,
-        user_id: userId,
-        // A full hint window can omit older exposures. Fetch the existing
-        // contract's bounded ranked window so SQL can filter a rejected prefix
-        // without repeatedly asking ML for that same prefix on every retry.
-        limit: excluded.length === 500 ? 100 : generationLimit,
-        exclude_repo_ids: excluded,
-        social_repo_ids: socialRepoIds,
-        ...(socialCandidates === undefined ? {} : { social_candidates: socialCandidates }),
-        context: { cold_start: false },
-
-      } as const;
-      const request: MlRecommendationRequest = capture
-        ? { ...requestBase, feed_version: feedVersion.toString(), scoring_capture: {schema_version:1,encoding:'float32-le-v1'},...(this.intent?{model_context:this.intent.scope.context}:{}) }
-        : this.intent?{ ...requestBase,feed_version:feedVersion.toString(),model_context:this.intent.scope.context }
-        : { ...requestBase,feed_version:Number(feedVersion) };
-      let response: Awaited<ReturnType<RecommendationPort['generate']>>;
-      try {
-        response = await this.recommendations.generate(request, { deadline, ...(capture ? { scoringCaptureCapability: capture.config.capability } : {}) });
-      } catch (error) {
-        if (!this.personaRepair || !isMissingPersonaRecommendationError(error)) throw error;
-        requireBudget(this.budget.repairTimeoutMs + FEED_REPAIR_ACK_MARGIN_MS);
-        incrementMetric('feed_v2_persona_repairs_total');
-        const repaired = await this.personaRepair.repair(userId, {
-          deadline,
-          minimumRemainingMs: this.budget.repairTimeoutMs + FEED_REPAIR_ACK_MARGIN_MS,
-        });
-        if ((context && repaired !== context.profileVersion) || !await current()) return { status: 'stale', feedVersion };
-        generationId = crypto.randomUUID();
-        requireBudget();
-        response = await this.recommendations.generate({
-          ...request,
+      const rank = async (candidates?: string[], retry = false) => {
+        const requestBase = {
+          schema_version: 2,
           generation_id: generationId,
-        }, { deadline, ...(capture ? { scoringCaptureCapability: capture.config.capability } : {}) });
-      }
-      requireBudget();
-      if(this.intent)await this.intent.persist(generationId,parseAppliedModelContext('model_context' in response?response.model_context:undefined));
-      if (leaseLost || !await current()) {
-        await this.persistence.recordGenerationAttempt?.({
-          generation_id: generationId, user_id: userId, feed_version: feedVersion, mode,
-          status: 'stale', latency_ms: Date.now() - started, result_count: response.items.length,
-        });
-        return { status: 'stale', feedVersion };
-      }
-      // Store the complete validated provider candidate set before filtering or
-      // publishing references. No private material is ever handed to Redis.
-      let capturedReferences: Awaited<ReturnType<ScoringPersistencePort['persist']>>['references'] = [];
-      if (capture) {
-        const validated = validateCapturedRecommendation(response, { ...request, generation_id: generationId });
-        if (validated) {
-          if (!('scoring_context' in response) || (context && response.scoring_context.profile_version !== context.profileVersion.toString())) {
-            return { status: 'stale', feedVersion };
-          }
-          capturedReferences = (await capture.persistence.persist(validated, capture.config.policy)).references;
+          user_id: userId,
+          limit: candidates === undefined && excluded.length === 500 ? 100 : generationLimit,
+          ...(candidates === undefined ? {} : { candidate_repo_ids: candidates }),
+          exclude_repo_ids: excluded,
+          social_repo_ids: socialRepoIds,
+          ...(socialCandidates === undefined ? {} : { social_candidates: socialCandidates }),
+          context: { cold_start: coldStart },
+
+        } as const;
+        const request: MlRecommendationRequest = capture
+          ? { ...requestBase, feed_version: feedVersion.toString(), scoring_capture: {schema_version:1,encoding:'float32-le-v1'},...(this.intent?{model_context:this.intent.scope.context}:{}) }
+          : this.intent?{ ...requestBase,feed_version:feedVersion.toString(),model_context:this.intent.scope.context }
+          : { ...requestBase,feed_version:Number(feedVersion) };
+        let response: Awaited<ReturnType<RecommendationPort['generate']>>;
+        try {
+          response = await this.recommendations.generate(request, { deadline, ...(capture ? { scoringCaptureCapability: capture.config.capability } : {}) });
+        } catch (error) {
+          if (retry || !this.personaRepair || !isMissingPersonaRecommendationError(error)
+            || !await current(true) || leaseLost) throw error;
+          requireBudget(this.budget.repairTimeoutMs + FEED_REPAIR_ACK_MARGIN_MS);
+          incrementMetric('feed_v2_persona_repairs_total');
+          const repaired = await this.personaRepair.repair(userId, {
+            deadline,
+            minimumRemainingMs: this.budget.repairTimeoutMs + FEED_REPAIR_ACK_MARGIN_MS,
+          });
+          if ((context && repaired !== context.profileVersion) || !await current()) return { status: 'stale', feedVersion } as const;
+          generationId = crypto.randomUUID();
           requireBudget();
-          if (leaseLost || !await current()) {
-            await capture.persistence.recordWitness(userId,generationId,'stale');
-            return { status: 'stale', feedVersion };
+          response = await this.recommendations.generate({
+            ...request,
+            generation_id: generationId,
+          }, { deadline, ...(capture ? { scoringCaptureCapability: capture.config.capability } : {}) });
+        }
+        requireBudget();
+        if(this.intent)await this.intent.persist(generationId,parseAppliedModelContext('model_context' in response?response.model_context:undefined));
+        if (leaseLost || !await current()) {
+          await this.persistence.recordGenerationAttempt?.({
+            generation_id: generationId, user_id: userId, feed_version: feedVersion, mode,
+            status: 'stale', latency_ms: Date.now() - started, result_count: response.items.length,
+          });
+          return { status: 'stale', feedVersion } as const;
+        }
+        // Store the complete validated provider candidate set before filtering or
+        // publishing references. No private material is ever handed to Redis.
+        let capturedReferences: Awaited<ReturnType<ScoringPersistencePort['persist']>>['references'] = [];
+        if (capture) {
+          const validated = validateCapturedRecommendation(response, { ...request, generation_id: generationId });
+          if (validated) {
+            if (!('scoring_context' in response) || (context && response.scoring_context.profile_version !== context.profileVersion.toString())) {
+              return { status: 'stale', feedVersion } as const;
+            }
+            capturedReferences = (await capture.persistence.persist(validated, capture.config.policy)).references;
+            requireBudget();
+            if (leaseLost || !await current()) {
+              await capture.persistence.recordWitness(userId,generationId,'stale');
+              return { status: 'stale', feedVersion } as const;
+            }
           }
         }
+        const allowed = candidates && new Set(candidates);
+        if (allowed && (response.items.some(item => !allowed.has(item.repo_id))
+          || (allowed.size > 0 && !response.items.length))) {
+          throw new Error('ML response does not match the unseen repository window.');
+        }
+        const seen = new Set<string>();
+        const items = response.items.filter(item => {
+          if (excludedIds.has(item.repo_id) || seen.has(item.repo_id)) return false;
+          seen.add(item.repo_id); return true;
+        });
+        requireBudget();
+        // Canonical failures are provider diagnostics, distinct from current
+        // user preferences: the eligibility query intentionally rejects both.
+        const eligibility = await this.persistence.listCandidateEligibility?.(userId, items.map(item => item.repo_id));
+        const projections = eligibility?.identities ?? await this.persistence.listActiveRepositoryIdentities(items.map(item => item.repo_id));
+        const summaries = new Map(projections.map(repo => [repo.repo_id, repo.summary_id]));
+        const activeRepoIds = new Set(projections.map(repo => repo.repo_id));
+        const canonicalItems = items.filter(item => activeRepoIds.has(item.repo_id));
+        const invalidCount = items.length - canonicalItems.length;
+        for (let index = 0; index < invalidCount; index++) {
+          incrementMetric('feed_v2_invalid_repository_recommendations_total');
+        }
+        if (items.length > 0 && canonicalItems.length === 0) throw new Error('ML returned no active canonical repositories.');
+        const exposureEligible = eligibility ? new Set(eligibility.exposureIds) : this.persistence.listExposureEligibleRepositoryIds
+          ? new Set(await this.persistence.listExposureEligibleRepositoryIds(userId, canonicalItems.map(item => item.repo_id)))
+          : activeRepoIds;
+        const eligible = new Set(eligibility?.preferenceIds ?? await this.persistence.listPreferenceEligibleRepositoryIds(userId, canonicalItems.map(item => item.repo_id)));
+        const served = sessionId && excluded.length === 500 && this.persistence.listServedRepositoryIds
+          ? new Set(await this.persistence.listServedRepositoryIds(userId, sessionId, canonicalItems.map(item => item.repo_id)))
+          : undefined;
+        const usableItems = canonicalItems.filter(item => eligible.has(item.repo_id)
+          && exposureEligible.has(item.repo_id) && !served?.has(item.repo_id));
+        return { response, capturedReferences, canonicalItems, eligible, usableItems, summaries };
+      };
+      // A complete remainder can be ranked directly. If more than 500 remain,
+      // keep global ranking unless its entire first page was already served.
+      const unseen = excluded.length === 500
+        ? await this.persistence.listUnseenRepositoryIds?.(userId, sessionId,
+          [...(state?.excludedRepoIds ?? []), ...excludeRepoIds.slice(0, 500)])
+        : undefined;
+      if (unseen?.length === 0 && (state?.occupiedCount || excludeRepoIds.length)) {
+        return { status: 'capacity', feedVersion };
       }
-      const seen = new Set<string>();
-      const items = response.items.filter(item => {
-        if (excludedIds.has(item.repo_id) || seen.has(item.repo_id)) return false;
-        seen.add(item.repo_id); return true;
-      });
       requireBudget();
-      // Canonical failures are provider diagnostics, distinct from current
-      // user preferences: the eligibility query intentionally rejects both.
-      const eligibility = await this.persistence.listCandidateEligibility?.(userId, items.map(item => item.repo_id));
-      const projections = eligibility?.identities ?? await this.persistence.listActiveRepositoryIdentities(items.map(item => item.repo_id));
-      const summaries = new Map(projections.map(repo => [repo.repo_id, repo.summary_id]));
-      const activeRepoIds = new Set(projections.map(repo => repo.repo_id));
-      const canonicalItems = items.filter(item => activeRepoIds.has(item.repo_id));
-      const invalidCount = items.length - canonicalItems.length;
-      for (let index = 0; index < invalidCount; index++) {
-        incrementMetric('feed_v2_invalid_repository_recommendations_total');
+      const overflow = unseen && unseen.length > 500;
+      let ranked = await rank(overflow ? undefined : unseen);
+      if (ranked.status === 'stale') return ranked;
+      if (unseen && overflow && ranked.response.items.length && !ranked.usableItems.length) {
+        if (capture && ranked.capturedReferences.length) {
+          await capture.persistence.recordWitness(userId, generationId, 'stale');
+        }
+        if (leaseLost || !await current()) return { status: 'stale', feedVersion };
+        requireBudget();
+        generationId = crypto.randomUUID();
+        ranked = await rank(unseen.slice(0, 500), true);
+        if (ranked.status === 'stale') return ranked;
       }
-      if (items.length > 0 && canonicalItems.length === 0) throw new Error('ML returned no active canonical repositories.');
-      const exposureEligible = eligibility ? new Set(eligibility.exposureIds) : this.persistence.listExposureEligibleRepositoryIds
-        ? new Set(await this.persistence.listExposureEligibleRepositoryIds(userId, canonicalItems.map(item => item.repo_id)))
-        : activeRepoIds;
-      const eligible = new Set(eligibility?.preferenceIds ?? await this.persistence.listPreferenceEligibleRepositoryIds(userId, canonicalItems.map(item => item.repo_id)));
-      const usableItems = canonicalItems.filter(item => eligible.has(item.repo_id) && exposureEligible.has(item.repo_id));
+      const { response, capturedReferences, canonicalItems, eligible, usableItems, summaries } = ranked;
       if (canonicalItems.length > 0 && usableItems.length === 0) {
         await this.persistence.recordGenerationAttempt?.({
           generation_id: generationId, user_id: userId, feed_version: feedVersion, mode,

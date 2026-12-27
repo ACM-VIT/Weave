@@ -1,8 +1,8 @@
 import { useState } from 'react';
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import { Image, type ImageLoadEventData } from 'expo-image';
-import type { CustomBlockRenderer } from 'react-native-render-html';
-import { useContentWidth } from 'react-native-render-html';
+import type { CustomBlockRenderer } from '@native-html/render';
+import { useContentWidth } from '@native-html/render';
 
 import { normalizeGithubReadmeImageUrl } from '@/utils/readme-images';
 import { REFERENCE_THEME } from '@/constants/theme';
@@ -10,7 +10,11 @@ import { REFERENCE_THEME } from '@/constants/theme';
 const MAX_IMAGE_HEIGHT = 360;
 const DEFAULT_ASPECT_RATIO = 16 / 9;
 
-type SafeReadmeImageProps = {alt:string;compact?:boolean;maximumWidth:number;url:string;priority?:'low'|'normal'|'high';loading?:'lazy'|'eager'};
+type SafeReadmeImageProps = {
+  alt: string;
+  maximumWidth: number;
+  url: string;
+};
 
 export function SafeReadmeImage(props: SafeReadmeImageProps) {
   const url=normalizeGithubReadmeImageUrl(props.url);
@@ -19,18 +23,14 @@ export function SafeReadmeImage(props: SafeReadmeImageProps) {
 
 function ReadmeImageSource({
   alt,
-  compact = false,
   maximumWidth,
   url,
-  priority = 'high',
-  loading: loadingPolicy = 'lazy',
 }: SafeReadmeImageProps) {
   const [aspectRatio, setAspectRatio] = useState(DEFAULT_ASPECT_RATIO);
   const [failed, setFailed] = useState(false);
   const [loading, setLoading] = useState(true);
   const boundedWidth = Math.max(1, maximumWidth);
-  const maximumHeight = compact ? 96 : MAX_IMAGE_HEIGHT;
-  const height = Math.min(maximumHeight, Math.max(compact ? 64 : 120, boundedWidth / aspectRatio));
+  const height = Math.min(MAX_IMAGE_HEIGHT, Math.max(120, boundedWidth / aspectRatio));
 
   if (failed) {
     return (
@@ -53,12 +53,12 @@ function ReadmeImageSource({
       accessible
       accessibilityLabel={alt || 'README image'}
       accessibilityRole="image"
-      style={[styles.container, compact && styles.containerCompact, { height, width: boundedWidth }]}
+      style={[styles.container, { height, width: boundedWidth }]}
     >
       <Image
         cachePolicy="memory-disk"
-        priority={priority}
-        loading={loadingPolicy}
+        priority="high"
+        loading="lazy"
         contentFit="contain"
         onError={() => {
           setFailed(true);
@@ -103,11 +103,6 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: 'rgba(255,255,255,0.10)',
     backgroundColor: 'rgba(255,255,255,0.035)',
-  },
-  containerCompact: {
-    marginTop: 2,
-    marginBottom: 8,
-    borderRadius: 8,
   },
   loading: {
     position: 'absolute',

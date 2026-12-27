@@ -209,4 +209,22 @@ test('real PostgreSQL outbox and pinned Python HTTP/Redis retain partial, confli
     WHERE aggregate_id=${productUser}::uuid AND job_type='feedback'`)[0]!.count), 2,
     'rollback does not leave feedback jobs for uncommitted counter changes');
 
+  // The backend can identify first opens in client order from its durable
+  // per-user counts, including multiple opens within a single transaction.
+  const open = interaction('readme_open');
+  await assert.rejects(write([open], true, true), /fixture rollback/);
+  await write([open, interaction('share'), interaction('readme_open')], true);
+  await write([open, interaction('github_open'), interaction('share')], true);
+  const signals = await sqlClient`SELECT payload FROM telemetry.ml_outbox
+    WHERE aggregate_id=${productUser}::uuid AND job_type='feedback'
+    ORDER BY (payload->>'feedback_version')::bigint`;
+  assert.deepEqual(signals.map(({payload}) => [payload.event_type, payload.first_occurrence]), [
+    ['like', undefined], ['save', undefined], ['readme_open', true], ['share', true],
+    ['readme_open', false], ['github_open', true], ['share', false],
+  ]);
+  for (const {payload} of signals.slice(2)) {
+    assert.equal((await lanes.runOnce('feedback')).processed, 1);
+    assert.ok((await streamIds()).includes(payload.event_id));
+  }
+
 });

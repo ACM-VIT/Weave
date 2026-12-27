@@ -3,14 +3,15 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import type { ProfileAvatarStorage } from '../services/profileAvatarService.js';
 import { avatarError } from '../services/profileAvatarImage.js';
 import { isValidUuid } from '../utils/validators.js';
+export function ownsAvatar(owner: string, key: string): boolean {
+    return isValidUuid(owner) && key.startsWith(`${owner.toLowerCase()}/`)
+        && /^[a-f0-9-]{36}\.webp$/.test(key.slice(37)) && isValidUuid(key.slice(37, -5));
+}
+
 export function createProfileAvatarStorage(client: SupabaseClient, bucket: string, baseUrl: string): ProfileAvatarStorage {
     if (!/^[a-z0-9][a-z0-9_-]{0,62}$/.test(bucket))
         throw avatarError(503, 'Photo uploads are not configured yet.');
     const prefix = `${baseUrl.replace(/\/$/, '')}/storage/v1/object/public/${encodeURIComponent(bucket)}/`;
-    function owned(owner: string, key: string): boolean {
-        return isValidUuid(owner) && key.startsWith(`${owner.toLowerCase()}/`)
-            && /^[a-f0-9-]{36}\.webp$/.test(key.slice(37)) && isValidUuid(key.slice(37, -5));
-    }
     return {
         async put(owner, output) {
             if (!isValidUuid(owner))
@@ -23,10 +24,10 @@ export function createProfileAvatarStorage(client: SupabaseClient, bucket: strin
         },
         managedKey(owner, url) {
             const key = url.startsWith(prefix) ? url.slice(prefix.length) : '';
-            return owned(owner, key) ? key : null;
+            return ownsAvatar(owner, key) ? key : null;
         },
         async removeOwned(owner, key) {
-            if (!owned(owner, key))
+            if (!ownsAvatar(owner, key))
                 throw avatarError(400, 'Invalid photo object.');
             const { error } = await client.storage.from(bucket).remove([key]);
             if (error)

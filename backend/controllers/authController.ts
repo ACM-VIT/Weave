@@ -21,7 +21,8 @@ import {
 } from "../services/identityService.js";
 import { RefreshUserLookupTimeoutError, withRefreshUserLookupDeadline } from '../services/refreshUserLookup.js';
 import { updatePasswordFromRecoverySession } from "../services/passwordRecoveryService.js";
-import { authAttemptStartedAt, issueRefreshToken, revokeRefreshSessions, rotateRefreshToken, RefreshTokenRotatedError } from '../services/authSessionService.js';
+import type { AuthRequest } from '../middlewares/authMiddleware.js';
+import { requestAccountDeletion, authAttemptStartedAt, issueRefreshToken, revokeRefreshSessions, rotateRefreshToken, RefreshTokenRotatedError } from '../services/authSessionService.js';
 import {
   OAuthPkceCoordinator,
   RedisOAuthAttemptStore,
@@ -273,7 +274,7 @@ export async function login(req: Request, res: Response): Promise<void> {
       await ensureIdentityProfile({...profile,username:fallbackUsername(userId,data.user.user_metadata)});
     }
 
-    const accessToken = jwt.sign({ userId, email }, JWT_SECRET, {
+    const accessToken = jwt.sign({ userId, email, auth_time: startedAt }, JWT_SECRET, {
       expiresIn: "15m",
     });
 
@@ -289,6 +290,26 @@ export async function login(req: Request, res: Response): Promise<void> {
     });
   } catch (error) {
     sendControllerError(res, error as Error);
+  }
+}
+
+export async function deleteAccount(req: AuthRequest, res: Response): Promise<void> {
+  const owner = req.user?.userId;
+  if (!owner || req.body?.user_id !== owner || req.body?.confirmation !== 'delete') {
+    return sendError(res, 400, 'Confirm deletion of the signed-in account.');
+  }
+  // A refresh cookie never authorizes this action. Only a direct password
+  // sign-in or a new, one-time provider exchange carries auth_time.
+  const authTime = req.user?.auth_time;
+  try {
+    const receipt = typeof authTime === 'string' && Number.isFinite(Date.parse(authTime))
+      ? await requestAccountDeletion(owner, authTime) : null;
+    if (!receipt) return sendError(res, 403, 'Sign in again to confirm account deletion.');
+    res.clearCookie('refresh_token', clearRefreshCookieOptions());
+    res.setHeader('Cache-Control', 'no-store');
+    return sendSuccess(res, 202, receipt);
+  } catch (error) {
+    sendControllerError(res, error);
   }
 }
 
@@ -697,7 +718,7 @@ export async function exchangeAuthCode(
     const email = authData.user.email;
 
     // 5. Mint tokens
-    const token = jwt.sign({ userId, email }, JWT_SECRET, { expiresIn: "15m" });
+    const token = jwt.sign({ userId, email, auth_time: codeData.created_at }, JWT_SECRET, { expiresIn: "15m" });
 
     const refreshToken = await issueRefreshToken(userId, codeData.created_at);
 

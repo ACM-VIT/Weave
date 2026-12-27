@@ -1,3 +1,4 @@
+import { assertTokenOwner } from '@/api/access-token-owner';
 import { retryKeysetQuery } from '@/services/keysetQueryRecovery';
 import { useReducedMotion } from 'react-native-reanimated';
 import { KeyboardSurface } from '@/components/keyboard/keyboard-layout';
@@ -18,9 +19,10 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
-import { ArrowUp, MessageCircle, RotateCcw, X } from 'lucide-react-native';
+import { ArrowUp, Ellipsis, MessageCircle, RotateCcw, X } from 'lucide-react-native';
+import { router, type Href } from 'expo-router';
 import { BlurView } from 'expo-blur';
-import { useInfiniteQuery, useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
+import { type InfiniteData, useInfiniteQuery, useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 
@@ -31,6 +33,8 @@ import {
   type CommentAuthor,
   type CommentRecord,
 } from '../../api/comments';
+import { CommentActions, type CommentChange } from './CommentActions';
+import type { KeysetPage } from '../../api/keyset-pagination';
 import { authSessionLifecycle } from '../../api/session-lifecycle';
 import { commentAuthorKey, commentAuthorOptions, mergeCommentPages } from '../../api/comments-data';
 import { REFERENCE_THEME } from '../../constants/theme';
@@ -152,6 +156,7 @@ export function CommentSheet({
   const reducedMotion = useReducedMotion();
   const insets = useSafeAreaInsets();
   const { user } = useAuth();
+  const viewerId = user?.user_id;
   const queryClient = useQueryClient();
   const queryKey = useMemo(() => ['comments', user?.user_id, repoId, 'keyset-v1'] as const, [user?.user_id, repoId]);
   const localKey = useMemo(() => ['comments-local', user?.user_id, repoId] as const, [user?.user_id, repoId]);
@@ -182,9 +187,11 @@ export function CommentSheet({
   const setComposerError = useCallback((error: string | null) => {
     setComposer(current => ({ ...current, error }));
   }, [setComposer]);
+  const [optionsFor, setOptionsFor] = useState<string | null>(null);
   const [previousScope, setPreviousScope] = useState(scopeId);
   if (previousScope !== scopeId) {
     setPreviousScope(scopeId);
+    setOptionsFor(null);
     if (!composer) setLocalComposer({ draft: '', error: null, pending: false });
   }
   const [localCountFloorByRepo, setLocalCountFloorByRepo] = useState<Record<string, number>>({});
@@ -277,7 +284,7 @@ export function CommentSheet({
     ]).start();
   }, [height, isVisible, overlayOpacity, sheetTranslateY, reducedMotion]);
 
-  const closeAnimated = useCallback(() => {
+  const closeAnimated = useCallback((afterClose?: () => void) => {
     if (closingRef.current) return;
     closingRef.current = true;
     Keyboard.dismiss();
@@ -297,18 +304,38 @@ export function CommentSheet({
       }),
     ]).start(({ finished }) => {
       closingRef.current = false;
-      if (finished) onClose();
+      if (finished) {
+        onClose();
+        if (afterClose) requestAnimationFrame(() => afterClose());
+      }
     });
   }, [height, onClose, overlayOpacity, sheetTranslateY, reducedMotion]);
 
+  const openAuthorProfile = useCallback((comment: CommentRecord, author?: CommentAuthor) => {
+    const authorId = comment.user_id;
+    if (!viewerId || !authorId.trim() || authorId === viewerId) return;
+
+    const username = author?.username?.trim().replace(/^@/, '') || fallbackHandle(authorId).slice(1);
+    const href = {
+      pathname: '/user/[username]',
+      params: {
+        username,
+        userId: authorId,
+      },
+    } as unknown as Href;
+
+    closeAnimated(() => router.push(href));
+  }, [closeAnimated, viewerId]);
+
+  const submission = useRef<PendingCommentOwner | null>(null);
   const createMutation = useMutation<CommentRecord, Error, CommentSubmission, OptimisticContext>({
-    mutationFn: async ({ text, generation, repoId }) => {
+    mutationFn: async ({ text, generation, repoId, userId }) => {
       authSessionLifecycle.assertCurrent(generation);
       if (!user?.user_id) throw new Error('Sign in to leave a comment');
 
       const token = await SecureStore.getItemAsync('access_token');
       authSessionLifecycle.assertCurrent(generation);
-      if (!token) throw new Error('Your session has expired. Please sign in again.');
+      assertTokenOwner(token, userId);
 
       return createComment(
         {
@@ -382,6 +409,7 @@ export function CommentSheet({
       setComposerError(error.message);
     },
     onSettled: (_data, _error, variables) => {
+      if (submission.current === variables.pendingOwner) submission.current = null;
       // Clear only this submission on its original composer, even after sheet unmount.
       variables.setComposer(current => current.pendingOwner === variables.pendingOwner
         ? { ...current, pending: false, pendingOwner: undefined } : current);
@@ -393,11 +421,13 @@ export function CommentSheet({
     || (composerState.pending && (!composerState.pendingOwner || composerState.pendingOwner.scopeId === scopeId));
   const submitComment = useCallback(() => {
     const normalizedDraft = draft.trim();
-    if (!normalizedDraft || isPosting || !user?.user_id) return;
+    if (!normalizedDraft || isPosting || !user?.user_id || submission.current?.scopeId === scopeId) return;
+    // The keyboard and button can fire before React publishes the pending state.
+    submission.current = { scopeId };
     createMutation.mutate({
       text: normalizedDraft, generation: authSessionLifecycle.currentGeneration(),
       repoId, userId: user.user_id, queryKey, localKey, scopeId,
-      pendingOwner: { scopeId }, setComposer,
+      pendingOwner: submission.current, setComposer,
       previousCount: Math.max(initialCommentCount, comments.length, localCountFloorByRepo[scopeId] ?? 0),
     });
   }, [createMutation, draft, isPosting, user, repoId, queryKey, localKey, scopeId, initialCommentCount, comments.length, localCountFloorByRepo, setComposer]);
@@ -409,28 +439,74 @@ export function CommentSheet({
   );
   const composerDisabled = !draft.trim() || isPosting || !user?.user_id;
 
+  const selected = optionsFor ? comments.find(item => item.comment_id === optionsFor) : undefined;
+  const applyChange = (change: CommentChange) => {
+    if (!selected || !authSessionLifecycle.isCurrent(sessionGeneration)) return;
+    // Update both the server pages and additions that have yet to appear on a page.
+    const changed = (items: CommentRecord[]) => 'edited' in change
+      ? items.map(item => item.comment_id === selected.comment_id ? { ...item, comment: change.edited.comment } : item)
+      : items.filter(item => item.comment_id !== selected.comment_id);
+    void queryClient.cancelQueries({ queryKey, exact: true });
+    queryClient.setQueryData<CommentRecord[]>(localKey, current => current && changed(current));
+    queryClient.setQueryData<InfiniteData<KeysetPage<CommentRecord>>>(queryKey, current => current && ({
+      ...current, pages: current.pages.map(page => ({ ...page, items: changed(page.items) })),
+    }));
+    if ('remaining' in change) {
+      // Replies can span unloaded pages. Drop the old cursors and reload the first page.
+      void queryClient.resetQueries({ queryKey, exact: true });
+      if (activeScope.current === scopeId) {
+        setLocalCountFloorByRepo(current => ({ ...current, [scopeId]: change.remaining }));
+        onCommentCountChange?.(change.remaining);
+      }
+    }
+  };
+
   const renderComment = useCallback(
     ({ item }: { item: CommentRecord }) => {
       const author = authorById[item.user_id];
       const displayName = author?.full_name?.trim()
         || author?.username?.replace(/^@/, '')
         || 'Weave user';
+      const canOpenProfile = Boolean(viewerId && item.user_id.trim() && item.user_id !== viewerId);
       return (
         <View style={styles.commentRow}>
           <CommentAvatar author={author} userId={item.user_id} />
           <View style={styles.commentContent}>
             <View style={styles.commentMeta}>
-              <Text numberOfLines={1} style={styles.handle}>
-                {displayName}
-              </Text>
+              {canOpenProfile ? (
+                <Pressable
+                  cssInterop={false}
+                  accessibilityLabel={`Open ${displayName}'s profile`}
+                  accessibilityRole="button"
+                  hitSlop={6}
+                  onPress={() => openAuthorProfile(item, author)}
+                  style={({ pressed }) => [styles.commentAuthorButton, pressed && styles.pressed]}
+                >
+                  <Text numberOfLines={1} style={[styles.handle, { maxWidth: '100%' }]}>
+                    {displayName}
+                  </Text>
+                </Pressable>
+              ) : (
+                <Text numberOfLines={1} style={styles.handle}>
+                  {displayName}
+                </Text>
+              )}
               <Text style={styles.timestamp}>{formatRelativeTime(item.created_at)}</Text>
+              {viewerId && !item.comment_id.startsWith('optimistic-') && (
+                <Pressable accessibilityRole="button"
+                  accessibilityLabel={viewerId === item.user_id ? 'Options for your comment' : `Options for comment by ${displayName}`}
+                  onPress={() => setOptionsFor(item.comment_id)}
+                  style={({pressed}) => [styles.more, pressed && styles.pressed]}>
+                  <Ellipsis size={20} color={REFERENCE_THEME.textSecondary} />
+                </Pressable>
+              )}
             </View>
             <Text style={styles.commentBody}>{item.comment}</Text>
           </View>
         </View>
       );
     },
-    [authorById],
+    [authorById, openAuthorProfile, viewerId],
   );
 
   const emptyState = (() => {
@@ -473,7 +549,7 @@ export function CommentSheet({
     <Modal
       animationType="none"
       navigationBarTranslucent
-      onRequestClose={closeAnimated}
+      onRequestClose={() => closeAnimated()}
       statusBarTranslucent
       transparent
       visible={isVisible}
@@ -482,8 +558,9 @@ export function CommentSheet({
         <Animated.View style={[styles.overlay, { opacity: overlayOpacity }]}>
           <BlurView intensity={12} tint="dark" style={StyleSheet.absoluteFill} />
           <Pressable
-            accessibilityLabel="Close comments"
-            onPress={closeAnimated}
+            accessible={false}
+            focusable={false}
+            onPress={() => closeAnimated()}
             style={StyleSheet.absoluteFill}
           />
         </Animated.View>
@@ -516,10 +593,10 @@ export function CommentSheet({
                 accessibilityLabel="Close comments"
                 accessibilityRole="button"
                 hitSlop={14}
-                onPress={closeAnimated}
+                onPress={() => closeAnimated()}
                 style={({ pressed }) => [styles.closeButton, pressed && styles.pressed]}
               >
-                <X color="rgba(235,235,245,0.70)" size={12} strokeWidth={2.6} />
+                <X color={REFERENCE_THEME.text} size={18} strokeWidth={2.6} />
               </Pressable>
             </View>
 
@@ -609,6 +686,11 @@ export function CommentSheet({
             </View>
           </Animated.View>
         </KeyboardSurface>
+        {selected && viewerId && isVisible && (
+          <CommentActions key={selected.comment_id} viewer={viewerId} comment={selected}
+            name={authorById[selected.user_id]?.full_name?.trim() || authorById[selected.user_id]?.username || 'Weave user'}
+            onClose={() => setOptionsFor(null)} onChange={applyChange} />
+        )}
       </View>
     </Modal>
   );
@@ -704,7 +786,7 @@ const styles = StyleSheet.create({
     flexGrow: 1,
   },
   commentGap: {
-    height: 17,
+    height: 10,
   },
   commentRow: {
     marginHorizontal: 20,
@@ -730,6 +812,7 @@ const styles = StyleSheet.create({
     flex: 1,
     minWidth: 0,
     marginLeft: 11,
+    marginTop: -7,
   },
   commentMeta: {
     flexDirection: 'row',
@@ -737,7 +820,14 @@ const styles = StyleSheet.create({
     gap: 7,
     marginBottom: 3,
   },
+  more: { width: 48, height: 48, marginLeft: 'auto', alignItems: 'center', justifyContent: 'center' },
+  commentAuthorButton: {
+    minHeight: 48, justifyContent: 'center', flexShrink: 1,
+    minWidth: 0,
+    maxWidth: '74%',
+  },
   handle: {
+    flexShrink: 1,
     maxWidth: '74%',
     color: REFERENCE_THEME.textStrong,
     fontFamily: 'NataSans-SemiBold',
@@ -753,8 +843,8 @@ const styles = StyleSheet.create({
   commentBody: {
     color: REFERENCE_THEME.textPrimary,
     fontFamily: 'NataSans-Regular',
-    fontSize: 13.5,
-    lineHeight: 19.6,
+    fontSize: 15,
+    lineHeight: 21,
   },
   stateContainer: {
     flex: 1,
@@ -815,14 +905,14 @@ const styles = StyleSheet.create({
     paddingHorizontal: 3,
   },
   input: {
-    flex: 1,
-    height: 38,
+    flex: 1, minWidth: 0,
+    minHeight: 48,
     borderRadius: 19,
     backgroundColor: 'rgba(118,118,128,0.18)',
     color: REFERENCE_THEME.textStrong,
     fontFamily: 'NataSans-Regular',
-    fontSize: 13.5,
-    lineHeight: 18,
+    fontSize: 16,
+    lineHeight: 21,
     paddingHorizontal: 15,
     paddingVertical: 0,
   },

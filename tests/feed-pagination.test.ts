@@ -478,11 +478,13 @@ test('failed acknowledgement persistence retries changed state without reissuing
 });
 }
 
-test('page prefetch starts with six remaining cards and stops for background, offline, failure or outstanding work', async () => {
+test('page prefetch adapts to reading speed and network cost, and stops for background, offline, failure or outstanding work', async () => {
   const {shouldPrefetchFeedPage}=await import('../src/services/feedPagination');
-  const ready={remaining:6,hasNextPage:true,fetching:false,failed:false,active:true,online:true};
+  const ready={remaining:2,hasNextPage:true,fetching:false,failed:false,active:true,online:true};
   assert.equal(shouldPrefetchFeedPage(ready),true);
-  for(const changed of [{remaining:7},{remaining:-1},{hasNextPage:false},{fetching:true},{failed:true},{active:false},{online:false}]) {
+  assert.equal(shouldPrefetchFeedPage({...ready,remaining:3,fast:true}),true);
+  assert.equal(shouldPrefetchFeedPage({...ready,remaining:1,expensive:true}),true);
+  for(const changed of [{remaining:3},{remaining:4,fast:true},{expensive:true,fast:true},{remaining:-1},{hasNextPage:false},{fetching:true},{failed:true},{active:false},{online:false}]) {
     assert.equal(shouldPrefetchFeedPage({...ready,...changed}),false);
   }
 });
@@ -600,4 +602,71 @@ test('Home loads with React Native AbortSignal and cancels before sending after 
     await assert.rejects(source.homeFeedController(client, 'alice').load(null, signalController.signal as AbortSignal), {name:'AbortError'});
     assert.equal(sends, 1, 'cancelled storage completion must never send another request');
   } finally {source.releaseHomeFeedController(client); client.clear();}
+});
+
+test('returning to an invalidated Home keeps loaded pages and a slow append retains newer reactions and saves', async () => {
+  const { loadSource, deferred } = await import('./support/startup-harness');
+  const { subscribeToHomeFeedInvalidations } = await import('../src/utils/home-feed');
+  const { patchFeedReaction, patchFeedSaved } = await import('../src/utils/feed-repository');
+  const { SessionLifecycle } = await import('../src/api/session-lifecycle');
+  const token = `header.${Buffer.from(JSON.stringify({userId:feedKey[1]})).toString('base64url')}.signature`;
+  const pending = deferred<FeedPage>();
+  const calls: (string | null)[] = [];
+  const source = loadSource('src/services/homeFeedQuery.ts', {
+    '../utils/storage': { getStorageItem: async () => token },
+    '../api/session-lifecycle': { authSessionLifecycle: new SessionLifecycle() },
+    '../api/feed-sessions': { feedSessions: () => ({ prepare: async (session: string) => session }) },
+    '../api/home-feed': { fetchHomeFeed: async (_token: string, cursor: string | null) => {
+      calls.push(cursor);
+      return calls.length === 1 ? pending.promise : page(['d'], '2', null);
+    } },
+  });
+  const client = new QueryClient();
+  client.setQueryData(feedKey, cachedPages());
+  const options = source.homeFeedQueryOptions(client, feedKey[1]);
+  const observer = new InfiniteQueryObserver(client, options);
+  const unsubscribe = observer.subscribe(() => {});
+  const stop = subscribeToHomeFeedInvalidations(client, feedKey, () =>
+    source.homeFeedController(client, feedKey[1]).markStale());
+  try {
+    const append = observer.fetchNextPage();
+    client.setQueryData(feedKey, current => patchFeedReaction(current, {repoId:'a'}, 'like'));
+    client.setQueryData(feedKey, current => patchFeedSaved(current, {repoId:'b'}, true));
+    pending.resolve(page(['c'], '1', 'page-4'));
+    await append;
+    const data = client.getQueryData<InfiniteData<FeedPage>>(feedKey)!;
+    assert.equal(data.pages[0].items[0].viewer_reaction, 'like');
+    assert.equal(data.pages[1].items[0].viewer_saved, true);
+    observer.setOptions({ ...options, enabled:false });
+    await client.invalidateQueries({ queryKey:feedKey, refetchType:'none' });
+    observer.setOptions({ ...options, enabled:true });
+    assert.equal(observer.getCurrentResult().isFetching, false, 'no automatic replay of all cached pages');
+    assert.deepEqual(committedIds(client), ['a','b','c']);
+    await observer.fetchNextPage();
+    assert.deepEqual(committedIds(client), ['a','b','c','d']);
+    assert.deepEqual(calls, ['page-3', null], 'only the next deliberate continuation restarts');
+  } finally { stop(); unsubscribe(); source.releaseHomeFeedController(client); client.clear(); }
+});
+
+test('stalled feed and feedback requests release the caller and abort their transports', async t => {
+  const { loadSource } = await import('./support/startup-harness');
+  const signals: AbortSignal[] = [];
+  const client = { apiV2Raw: (_path: string, options: RequestInit) => {
+    if (options.signal) signals.push(options.signal);
+    return new Promise(() => {});
+  } };
+  const { fetchFeed } = loadSource('src/api/feed.ts', { './client': client });
+  const { sendBatchedActivity } = loadSource('src/api/activity.ts', { './client': client });
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const results = Promise.allSettled([
+    fetchFeed('token'),
+    sendBatchedActivity([{repo_id:crypto.randomUUID(), action:'like'}], 'token'),
+  ]);
+  t.mock.timers.tick(30_000);
+  assert.equal(signals.length, 2);
+  assert.ok(signals.every(signal => signal.aborted));
+  for (const result of await results) {
+    assert.equal(result.status, 'rejected');
+    assert.equal(result.reason.name, 'TimeoutError');
+  }
 });

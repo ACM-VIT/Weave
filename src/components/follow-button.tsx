@@ -4,20 +4,19 @@ import {
   Pressable,
   StyleSheet,
   Text,
+  View,
   type StyleProp,
   type TextStyle,
   type ViewStyle,
 } from 'react-native';
 import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
-import { setUserFollowing } from '@/api/connections';
-import { setSocialProfileFollowing } from '@/api/social-profiles';
+import { setFollowing } from '@/api/connections';
 import { REFERENCE_THEME } from '@/constants/theme';
 import { followStateQueryKey, getProfileFollowIdentity } from '@/utils/follow-state';
 import { useAuth } from '@/store/AuthContext';
 import { authSessionLifecycle } from '@/api/session-lifecycle';
 import { settleFollowCache } from '@/services/followMutationCache';
-import { getStorageItem } from '@/utils/storage';
 
 export type FollowButtonProps = {
   targetUserId?: string | null;
@@ -30,7 +29,6 @@ export type FollowButtonProps = {
   onFollowingChange?: (following: boolean) => void;
   /** Successful request observation; runs even if the initiating control unmounts. */
   onFollowingCommitted?: (following: boolean) => void;
-  onError?: (error: Error) => void;
   style?: StyleProp<ViewStyle>;
   followingStyle?: StyleProp<ViewStyle>;
   followingLabelStyle?: StyleProp<TextStyle>;
@@ -49,7 +47,6 @@ export function FollowButton({
   disabled = false,
   onFollowingChange,
   onFollowingCommitted,
-  onError,
   style,
   followingStyle,
   followingLabelStyle,
@@ -77,7 +74,6 @@ export function FollowButton({
     initialDataUpdatedAt: stateUpdatedAt,
     enabled: false,
     staleTime: Infinity,
-    gcTime: Infinity,
   });
   const [failureState, setFailureState] = useState({
     identity: followIdentity,
@@ -91,25 +87,19 @@ export function FollowButton({
   const pending = useIsMutating({ mutationKey, exact: true });
   type Change = { following: boolean; previous: boolean; generation: number; viewer: string;
     identity: string; userId?: string | null; profileId?: string | null;
-    changed?: (following: boolean) => void; committed?: (following: boolean) => void; failed?: (error: Error) => void };
+    changed?: (following: boolean) => void; committed?: (following: boolean) => void };
   const mutation = useMutation<void, Error, Change>({
     mutationKey,
-    mutationFn: async ({ following, generation, userId, profileId }) => {
+    mutationFn: async ({ viewer, following, generation, userId, profileId }) => {
       authSessionLifecycle.assertCurrent(generation);
-      if (!profileId && !userId) throw new Error('This profile is unavailable.');
-      const token = await getStorageItem('access_token');
-      authSessionLifecycle.assertCurrent(generation);
-      if (!token) throw new Error('Your session has expired. Please sign in again.');
-      if (profileId) await setSocialProfileFollowing(profileId, following, token);
-      else await setUserFollowing(userId!, following, token);
+      await setFollowing(viewer, { userId, profileId }, following);
     },
-    onError: (error, change) => {
+    onError: (_error, change) => {
       if (!authSessionLifecycle.isCurrent(change.generation)) return;
       const key = followStateQueryKey(change.identity, change.viewer);
       if (queryClient.getQueryData(key) === change.following) queryClient.setQueryData(key, change.previous);
       if (mounted.current) {
         setFailureState({ identity: JSON.stringify(key), failed: true });
-        change.failed?.(error);
       }
     },
     onSuccess: async (_result, change) => {
@@ -140,6 +130,7 @@ export function FollowButton({
 
   const targetAvailable = Boolean(targetId) && stateKnown;
   const buttonDisabled = disabled || !viewer || !targetAvailable || pending > 0;
+  const retryLabel = displayedFollowing ? 'Retry unfollow' : 'Retry follow';
   const accessibilityHint = !targetId
     ? 'This profile is unavailable.'
     : !stateKnown
@@ -158,16 +149,36 @@ export function FollowButton({
     setFailureState({ identity: controlIdentity, failed: false });
 
     mutation.mutate({ following: next, previous, generation, viewer, identity: followIdentity,
-      userId: targetUserId, profileId: targetProfileId, changed: onFollowingChange, committed: onFollowingCommitted, failed: onError });
+      userId: targetUserId, profileId: targetProfileId, changed: onFollowingChange, committed: onFollowingCommitted });
   };
+
+  const label = pending > 0 ? (
+    <ActivityIndicator
+      color={displayedFollowing || neutral ? REFERENCE_THEME.text : '#071009'}
+      size="small"
+    />
+  ) : (
+    <Text
+      numberOfLines={1}
+      style={[
+        styles.label,
+        compact && !neutral && styles.labelCompact,
+        displayedFollowing || neutral ? styles.followingLabel : styles.followLabel,
+        displayedFollowing && followingLabelStyle,
+      ]}
+    >
+      {failed ? (compact ? 'Retry' : retryLabel) : displayedFollowing ? 'Following' : 'Follow'}
+    </Text>
+  );
 
   return (
     <Pressable cssInterop={false}
       accessibilityHint={accessibilityHint}
+      accessibilityLiveRegion="polite"
       accessibilityLabel={
         !targetAvailable
           ? 'Follow unavailable'
-          : displayedFollowing
+          : failed ? retryLabel : displayedFollowing
             ? 'Unfollow user'
             : 'Follow user'
       }
@@ -180,38 +191,23 @@ export function FollowButton({
       disabled={buttonDisabled}
       onPress={toggleFollowing}
       style={({ pressed }) => [
-        styles.button,
-        compact && styles.buttonCompact,
-        displayedFollowing
-          ? styles.followingButton
-          : neutral
-            ? styles.neutralFollowButton
-            : [styles.followButton, { backgroundColor: accentColor, borderColor: accentColor }],
-        failed && styles.failedButton,
+        neutral ? styles.inlineTarget : [
+          styles.button,
+          compact && styles.buttonCompact,
+          displayedFollowing ? styles.followingButton : { backgroundColor: accentColor, borderColor: accentColor },
+          failed && styles.failedButton,
+        ],
         buttonDisabled && styles.disabledButton,
-        pressed && styles.pressedButton,
+        pressed && (neutral ? styles.inlinePressed : styles.pressedButton),
         displayedFollowing && followingStyle,
         style,
       ]}
     >
-      {pending > 0 ? (
-        <ActivityIndicator
-          color={displayedFollowing || neutral ? REFERENCE_THEME.text : '#071009'}
-          size="small"
-        />
-      ) : (
-        <Text
-          numberOfLines={1}
-          style={[
-            styles.label,
-            compact && styles.labelCompact,
-            displayedFollowing || neutral ? styles.followingLabel : styles.followLabel,
-            displayedFollowing && followingLabelStyle,
-          ]}
-        >
-          {displayedFollowing ? 'Following' : 'Follow'}
-        </Text>
-      )}
+      {neutral ? (
+        <View style={[styles.outline, displayedFollowing && styles.outlineFollowing, failed && styles.failedButton]}>
+          {label}
+        </View>
+      ) : label}
     </Pressable>
   );
 }
@@ -232,14 +228,14 @@ const styles = StyleSheet.create({
     height: 28,
     paddingHorizontal: 11,
   },
-  followButton: {
-    borderColor: REFERENCE_THEME.accent,
-    backgroundColor: REFERENCE_THEME.accent,
+  inlineTarget: { minHeight: 48, minWidth: 48, justifyContent: 'center', alignItems: 'center' },
+  inlinePressed: { opacity: 0.65 },
+  outline: {
+    borderRadius: 8, borderWidth: 1, borderColor: '#77777D',
+    alignSelf: 'stretch', minHeight: 30, paddingHorizontal: 4, paddingVertical: 4,
+    alignItems: 'center', justifyContent: 'center',
   },
-  neutralFollowButton: {
-    borderColor: '#444444',
-    backgroundColor: '#2B2B2B',
-  },
+  outlineFollowing: { backgroundColor: REFERENCE_THEME.controlStrong, borderColor: REFERENCE_THEME.border },
   followingButton: {
     borderColor: REFERENCE_THEME.border,
     backgroundColor: REFERENCE_THEME.controlStrong,
@@ -257,7 +253,7 @@ const styles = StyleSheet.create({
   label: {
     fontFamily: 'NataSans-SemiBold',
     fontSize: 13,
-    lineHeight: 17,
+    lineHeight: 18,
   },
   labelCompact: {
     fontSize: 11,

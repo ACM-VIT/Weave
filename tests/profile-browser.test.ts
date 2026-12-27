@@ -47,12 +47,12 @@ function profileLists() {
 }
 
 test('own profile repository and List sections render separately and pinned cards open their canonical repo',async()=>{
-  const Lists=profileLists();const opened:string[]=[];
+  const Lists=profileLists();const opened:string[]=[];let creates=0;
   const id='00000000-0000-4000-8000-000000000001';
   const props={viewer:'viewer',header:React.createElement('View'),compact:true,horizontalPadding:20,maxWidth:600,paddingTop:20,paddingBottom:20,
     collections:{data:[mapCollectionList({collection_id:'one',name:'My List',repo_count:2})],isPending:false,isError:false,refetch(){}},
     pinned:{data:[{key:'pinned',repositoryId:id,name:'repo',owner:'owner',description:'Pinned repo',primaryLanguage:null,url:'https://github.com/owner/repo',pinnedAt:'2026-10-29T00:00:00Z'}],isPending:false,isError:false,refetch(){}},
-    openList(){},openRepository:(repo:any)=>opened.push(repo.id)};
+    openList(){},openRepository:(repo:any)=>opened.push(repo.id),onCreateList:()=>{creates++;}};
   let root!:ReturnType<typeof create>;
   await act(async()=>{root=create(React.createElement(Lists,{...props,section:'Repositories'}));});
   try {
@@ -63,7 +63,52 @@ test('own profile repository and List sections render separately and pinned card
     assert.equal(root.root.findAllByType('RepoCard').length,0);
     assert.equal(root.root.findAllByProps({testID:'profile-list-collection:one'}).length,1);
     assert.equal(root.root.findAllByProps({testID:'profile-list-pinned'}).length,0,'Pinned is no longer mixed into Lists as a folder');
+    await act(async()=>root.root.findByProps({accessibilityLabel:'Create a list'}).props.onPress());
+    assert.equal(creates,1,'populated Lists retain a create action');
+    await act(async()=>root.update(React.createElement(Lists,{...props,section:'Lists',collections:{...props.collections,data:[]}})));
+    const createActions=root.root.findAllByProps({accessibilityLabel:'Create a list'});
+    assert.equal(createActions.length,1,'the empty folder icon creates a list without duplicating the header action');
+    await act(async()=>createActions[0].props.onPress());assert.equal(creates,2);
   }finally{await act(async()=>root.unmount());}
+});
+
+test('profile list creation handles failure, prevents duplicate submits and updates the owner cache', async t => {
+  const {loadSource, fixtureToken} = await import('./support/startup-harness');
+  const {SessionLifecycle} = await import('../src/api/session-lifecycle');
+  const lifecycle=new SessionLifecycle(),client=new QueryClient({defaultOptions:{queries:{retry:false,gcTime:Infinity}}});
+  const requests:any[]=[];let resolve!: (list:unknown)=>void,reject!: (error:Error)=>void,closed=0;
+  const {CreateListPopup}=loadSource('src/components/profile/CreateListPopup.tsx',{
+    'react-native':{ActivityIndicator:'ActivityIndicator',Modal:'Modal',Pressable:'Pressable',ScrollView:'ScrollView',Text:'Text',TextInput:'TextInput',View:'View'},
+    'lucide-react-native':{FolderPlus:'FolderPlus',X:'X'},
+    '@/api/lists':{createRepositoryList:(input:any,token:string)=>{requests.push({input,token});return new Promise((yes,no)=>{resolve=yes;reject=no;});}},
+    '@/api/session-lifecycle':{authSessionLifecycle:lifecycle},
+    '@/api/profile-section-queries':await import('../src/api/profile-section-queries'),
+    '@/utils/storage':{getStorageItem:async()=> fixtureToken('viewer')},
+    '@/components/keyboard/keyboard-layout':{KeyboardSurface:'KeyboardSurface'},
+    '@/hooks/use-modal-scroll-lock':{useModalScrollLock(){}},
+  });
+  let root!:ReturnType<typeof create>;
+  await act(async()=>{root=create(React.createElement(QueryClientProvider,{client},React.createElement(CreateListPopup,{owner:'viewer',onClose:()=>{closed++;}})));});
+  t.after(async()=>{await act(async()=>root.unmount());client.clear();});
+  const button=()=>root.root.findByProps({accessibilityLabel:'Create list'});
+  assert.equal(button().props.disabled,true);
+  await act(async()=>root.root.findByType('TextInput').props.onChangeText('  My projects  '));
+  await act(async()=>{button().props.onPress();button().props.onPress();});
+  assert.deepEqual(requests,[{input:{name:'My projects'},token:fixtureToken('viewer')}]);
+  await act(async()=>reject(new Error('Connection interrupted')));
+  assert.equal(root.root.findByProps({accessibilityRole:'alert'}).props.children,'Connection interrupted');
+  assert.equal(closed,0);
+  await act(async()=>button().props.onPress());
+  const list=mapCollectionList({collection_id:'created',name:'My projects',repo_count:0});
+  await act(async()=>resolve(list));
+  assert.equal(closed,1);
+  assert.deepEqual(client.getQueryData(['profile-content','viewer','collections']),[list]);
+  assert.equal(client.getQueryData(['profile-content','other','collections']),undefined);
+  await act(async()=>button().props.onPress());
+  await lifecycle.runTransition(async()=>{});
+  await act(async()=>resolve({...list,id:'late'}));
+  assert.equal(closed,1,'a previous account response cannot close the current UI');
+  assert.deepEqual(client.getQueryData(['profile-content','viewer','collections']),[list],'late results cannot repopulate retired caches');
 });
 
 test('rendered Lists keep ready content through pending, failed and retried independent sections', async () => {
@@ -158,8 +203,6 @@ test('rendered profile windows, lazy sheets, paging retry and scroll retention',
     bundle: true, platform: 'browser', format: 'iife', jsx: 'automatic', jsxImportSource: 'nativewind',
     alias: {
       'react-native': 'react-native-web',
-      // The package barrel exports an unavailable LucideProvider; use real icons directly.
-      'lucide-react-native': path.join(root, 'node_modules/lucide-react-native/dist/esm/icons/index.mjs'),
       'expo-router': path.join(fixture, 'router.ts'),
     },
     plugins: [{ name: 'fixture-transport', setup(builder) {
@@ -248,7 +291,7 @@ test('rendered profile windows, lazy sheets, paging retry and scroll retention',
 
 test('other profile pages repositories on demand and opens only fetched public Lists', async t => {
   const {loadSource} = await import('./support/startup-harness');
-  let viewer = 'viewer-a', failMore = false, legacyCalls = 0;
+  let viewer = 'viewer-a', failMore = false, denied = false, legacyCalls = 0;
   const requests: any[] = [], routes: any[] = [];
   const owner = 'profile-owner';
   const repo = (id:string) => ({repo_id:id,full_name:`owner/${id}`,owner:'owner',name:id,url:`https://github.com/owner/${id}`});
@@ -258,12 +301,15 @@ test('other profile pages repositories on demand and opens only fetched public L
   const api = {getSocialProfile:async()=>{legacyCalls++;return {...metadata,repositories:[repo('first')]};},
     getSocialProfilePage:async (_id:string,_token:string,options:any,signal:AbortSignal)=>{
       requests.push({kind:'repositories',viewer,...options,signal});
+      if(denied)throw Object.assign(new Error('Unavailable'),{status:404});
       if(options.cursor && failMore)throw new Error('Temporary page failure');
       return {...metadata,repositories:options.cursor?[repo('first'),repo('second')]:[repo('first')],has_more:!options.cursor,next_cursor:options.cursor?null:'repo-next'};
     }};
   const Route = loadSource('src/app/user/[username].tsx', {
-    'react-native':{Alert:{alert(){}}},
-    'expo-router':{useLocalSearchParams:()=>({profileId:'external',username:'owner'}),router:{push:(route:any)=>routes.push(route),canGoBack:()=>true,back(){}}},
+    'react-native':{Alert:{alert(){}}, StyleSheet:{create:(v:unknown)=>v}, ActivityIndicator:'ActivityIndicator', View:'View', Text:'Text', Pressable:'Pressable'},
+    '@/components/community-menu':{CommunityMenu:'CommunityMenu'},
+    '@/constants/theme':{REFERENCE_THEME:{}},
+    'expo-router':{useLocalSearchParams:()=>({profileId:'external',username:'owner',displayName:'Stale profile label'}),router:{push:(route:any)=>routes.push(route),canGoBack:()=>true,back(){}}},
     '@/api/social-profiles':api,
     '@/api/profile':{getPublicUserProfile:async()=>{throw new Error('Unexpected user fetch');},getPublicUserBoardsPage:async (id:string,_token:string,options:any)=>{
       requests.push({kind:'lists',subject:id,viewer,...options});return {items:[{id:'public-board',name:'Public List',description:'Shared projects',repositoryCount:2}],has_more:false,next_cursor:null};
@@ -272,7 +318,6 @@ test('other profile pages repositories on demand and opens only fetched public L
     '@/components/connection-sheet':{ConnectionSheet:()=>null},
     '@/store/AuthContext':{useAuth:()=>({user:{user_id:viewer}})},
     '@/utils/follow-state':{followStateQueryKey:()=>[],getProfileFollowIdentity:()=>({})},
-    '@/utils/storage':{getStorageItem:async()=> 'token'},
     '@/utils/repository-links':{repositoryHref:(id:string)=>({pathname:'/repository/[repoId]',params:{repoId:id}})},
     '@/utils/repository-mapper':await import('../src/utils/repository-mapper'),
   }).default;
@@ -283,20 +328,20 @@ test('other profile pages repositories on demand and opens only fetched public L
   t.after(async()=>{await act(async()=>root.unmount());client.clear();});
   const screen=()=>root.root.findByType('OtherUserProfile').props;
   assert.equal(legacyCalls,0,'the route must never fetch the complete external portfolio');
-  assert.deepEqual(screen().profile.pinnedRepositories.map((repo:any)=>repo.id),['first']);
+  assert.deepEqual(screen().profile.repositories.map((repo:any)=>repo.id),['first']);
   assert.equal(requests[0].limit,25);
   assert.equal(requests.some(request=>request.kind==='lists'),false,'Lists load when their tab is opened');
   failMore=true;await act(async()=>screen().repositoriesPage.onLoadMore());await settle();
-  assert.deepEqual(screen().profile.pinnedRepositories.map((repo:any)=>repo.id),['first'],'page errors preserve existing repos');
+  assert.deepEqual(screen().profile.repositories.map((repo:any)=>repo.id),['first'],'page errors preserve existing repos');
   assert.equal(screen().repositoriesPage.error,true);
   failMore=false;await act(async()=>screen().repositoriesPage.onRetry());await settle();
-  assert.deepEqual(screen().profile.pinnedRepositories.map((repo:any)=>repo.id),['first','second']);
+  assert.deepEqual(screen().profile.repositories.map((repo:any)=>repo.id),['first','second']);
   assert.equal(screen().repositoriesPage.hasMore,false);
   await act(async()=>screen().onListsOpen());await settle();
   assert.deepEqual(screen().profile.lists.map((list:any)=>list.id),['public-board']);
   assert.equal(requests.find(request=>request.kind==='lists').subject,owner,'claimed external identity resolves the registered owner');
   await act(async()=>screen().onListPress('public-board'));
-  assert.deepEqual(routes.at(-1),{pathname:'/board',params:{boardId:'public-board',boardName:'Public List',boardDescription:'Shared projects'}});
+  assert.deepEqual(routes.at(-1),{pathname:'/board',params:{boardId:'public-board'}});
   await act(async()=>screen().onListPress('unknown-board'));assert.equal(routes.length,1);
   const {settleFollowCache} = await import('../src/services/followMutationCache');
   const {authSessionLifecycle} = await import('../src/api/session-lifecycle');
@@ -305,4 +350,10 @@ test('other profile pages repositories on demand and opens only fetched public L
   assert.equal(screen().profile.stats.followers,1);
   viewer='viewer-b';await act(async()=>root.update(render()));await settle();
   assert.ok(requests.some(request=>request.kind==='repositories'&&request.viewer==='viewer-b'&&!request.cursor),'a new viewer gets its own first page');
+  await act(async()=>screen().onOptions());
+  denied=true;
+  await act(async()=>{await client.invalidateQueries({queryKey:['public-user-profile',viewer]});});await settle();
+  assert.equal(root.root.findAllByType('OtherUserProfile').length,0,'a visibility denial overrides cached data and route labels');
+  assert.equal(root.root.findAllByType('CommunityMenu').length,0,'do not expose a stale menu after a denial');
+  assert.ok(root.root.findAllByType('Text').some(n=>n.props.children==='This profile is unavailable.'));
 });

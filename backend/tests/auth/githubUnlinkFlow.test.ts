@@ -304,8 +304,8 @@ test('registered unlink routes use actual scoped Supabase OAuth/session HTTP wit
       await sqlClient`INSERT INTO app.users(user_id,username,full_name,status,github_id,github_handle,github_identity_verified_at,interests,onboarding_completed)
         VALUES(${userId}::uuid,${'unlink_'+userId.replaceAll('-', '')},'Tarun','active',${ownerGithubId},${ownerHandle},now(),'["databases"]'::jsonb,true)`;
       await sqlClient`INSERT INTO app.user_feed_state(user_id) VALUES(${userId}::uuid)`;
-      await sqlClient`INSERT INTO app.social_profiles(provider,provider_subject,handle,profile_kind,claimed_by_user_id)
-        VALUES('github',${ownerGithubId},${'unlink-'+ownerGithubId},'user',${userId}::uuid)`;
+      await sqlClient`INSERT INTO app.social_profiles(provider,provider_subject,handle,profile_kind,claimed_by_user_id,display_name,avatar_url)
+        VALUES('github',${ownerGithubId},${'unlink-'+ownerGithubId},'user',${userId}::uuid,'Account name','https://example.test/photo')`;
       await sqlClient`INSERT INTO app.user_github_imports(user_id,github_id,consented_at,accepted_at,baseline,applied) VALUES(${userId}::uuid,${ownerGithubId},now(),now(),'{"interests":["databases"],"skills":[],"tech_stack":[]}'::jsonb,'{"interests":["databases"],"skills":[],"tech_stack":[]}'::jsonb)`;
       activeFlow = new GithubUnlinkFlow({ ...clients, redis: actualRedis, persistence: actual, secret: process.env.JWT_SECRET!, now: () => now,
         revokeImport: async (id, operationId) => { revocations.push(id); await imports.revoke(id, operationId); } });
@@ -357,8 +357,10 @@ test('registered unlink routes use actual scoped Supabase OAuth/session HTTP wit
       assert.equal(Number(profile.profile_version), 3);
       const [job] = await sqlClient`SELECT payload,status FROM telemetry.ml_outbox WHERE aggregate_id=${userId}::uuid AND job_type='onboard' ORDER BY created_at DESC`;
       assert.equal(job.status, 'pending'); assert.equal(job.payload.profile.github_username, null);
-      assert.equal((await sqlClient`SELECT claimed_by_user_id FROM app.social_profiles WHERE provider='github' AND provider_subject=${ownerGithubId}`)[0].claimed_by_user_id, null);
-      assert.equal((await sqlClient`SELECT profile_kind FROM app.social_profiles WHERE provider='github' AND provider_subject=${ownerGithubId}`)[0].profile_kind, 'user');
+      const [external] = await sqlClient`SELECT claimed_by_user_id,profile_kind,display_name,avatar_url
+        FROM app.social_profiles WHERE provider='github' AND provider_subject=${ownerGithubId}`;
+      assert.equal(external.profile_kind, 'user');
+      assert.deepEqual([external.claimed_by_user_id,external.display_name,external.avatar_url], [null,null,null]);
       await send('status');
       assert.equal(Number((await sqlClient`SELECT profile_version FROM app.users WHERE user_id=${userId}::uuid`)[0].profile_version), 3);
       const { ensureIdentityProfile, githubIdentityForProvisioning } = await import('../../services/identityService.js');

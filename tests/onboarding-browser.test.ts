@@ -26,7 +26,7 @@ test('concise onboarding retains selected topics and supports keyboard input', {
         <button aria-label='Reopen preferences' onClick={()=>setRevision(value=>value+1)}>Reopen</button></>;}
     createRoot(document.getElementById('root')).render(<OnboardingProvider><Flow/></OnboardingProvider>);
   ` }, outfile: path.join(directory, 'bundle.js'), bundle: true, platform: 'browser', format: 'iife', jsx: 'automatic',
-    alias: { 'react-native': 'react-native-web', 'lucide-react-native': path.resolve('node_modules/lucide-react-native/dist/esm/icons/index.mjs') },
+    alias: { 'react-native': 'react-native-web' },
     plugins: [{ name: 'native-and-transport-boundaries', setup(builder) {
       builder.onResolve({ filter: /^@\/assets\// }, args => ({ path: args.path, namespace: 'image' }));
       builder.onLoad({ filter: /.*/, namespace: 'image' }, () => ({ contents: 'export default function Image(){return null;}' }));
@@ -93,7 +93,7 @@ test('concise onboarding retains selected topics and supports keyboard input', {
   };
   await send('Page.enable');
   await send('Page.navigate', { url: `http://127.0.0.1:${address.port}` });
-  await until('document.body.innerText.includes("What are your")');
+  await until(`document.querySelector('[aria-label="Frontend"]') !== null`);
   await t.test('broad topics expose checked state and respond to Enter/Space', async () => {
     assert.equal(await evaluate(`document.querySelectorAll('[role="checkbox"]').length`), 7);
     for (const label of ['Frontend', 'AI & ML']) {

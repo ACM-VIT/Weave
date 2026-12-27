@@ -30,6 +30,7 @@ type Props = {
   section?: 'Repositories' | 'Lists';
   openList: (params: Record<string, string>) => void;
   openRepository?: (repository: RepositoryDetail) => void;
+  onCreateList?: () => void;
 };
 
 type ListRow =
@@ -80,10 +81,10 @@ export function ProfileContentLists(props: Props) {
     if (row.kind === 'list') {
       const { item } = row;
       const params: Record<string, string> = item.source === 'legacy-board'
-        ? { boardId: item.id, boardName: item.name }
-        : { collectionId: item.id, collectionType: 'collection', boardName: item.name };
+        ? { boardId: item.id }
+        : { collectionId: item.id, collectionType: 'collection' };
       content = <BoardListCard compact={compact} description={item.description} name={item.name} repositoryCount={item.repositoryCount}
-        onPress={() => openList({ ...params, ...(item.description ? { boardDescription: item.description } : {}) })} />;
+        onPress={() => openList(params)} />;
     } else if (row.kind === 'repository') {
       content = <RepoCard compact={compact} variant="profile" showMetrics={false} repo={row.item}
         onPress={() => props.openRepository?.(row.item)} />;
@@ -118,11 +119,15 @@ export function ProfileContentLists(props: Props) {
       </View>;
     } else {
       content = <View className="items-center justify-center py-9 px-6 gap-4">
-        <View className="w-[68px] h-[68px] rounded-[22px] bg-[#151515] border border-[#252525] items-center justify-center">
-          {section === 'Repositories' ? <Pin size={29} color="#63E08A" strokeWidth={1.7} /> : <FolderPlus size={29} color="#63E08A" strokeWidth={1.7} />}
-        </View>
+        {section === 'Lists' ? <Pressable accessibilityRole="button" accessibilityLabel="Create a list"
+          disabled={!props.onCreateList} onPress={props.onCreateList}
+          className="w-[68px] h-[68px] rounded-[22px] bg-[#151515] border border-[#252525] items-center justify-center">
+          <FolderPlus size={29} color="#63E08A" strokeWidth={1.7} />
+        </Pressable> : <View className="w-[68px] h-[68px] rounded-[22px] bg-[#151515] border border-[#252525] items-center justify-center">
+          <Pin size={29} color="#63E08A" strokeWidth={1.7} />
+        </View>}
         <Text className="text-[#F7F7F8] font-nataSemiBold text-center">{section === 'Repositories' ? 'No pinned repositories' : 'Create your first list'}</Text>
-        <Text className="text-[#77767C] font-nata text-center">{section === 'Repositories' ? 'Repositories you pin will appear here.' : 'Lists you create while saving repositories will appear here.'}</Text>
+        <Text className="text-[#77767C] font-nata text-center">{section === 'Repositories' ? 'Repositories you pin will appear here.' : 'Tap the folder to create a list.'}</Text>
       </View>;
     }
     return <View testID={`profile-list-${row.key}`} style={{ paddingBottom: gap }}>{content}</View>;
@@ -135,6 +140,12 @@ export function ProfileContentLists(props: Props) {
     ListHeaderComponent={<View style={{ paddingBottom: gap }}>{props.header}
       {section === 'Repositories' ? <View style={{ flexDirection:'row',alignItems:'center',gap:8,paddingTop:18,paddingBottom:8 }}>
         <Pin size={17} color="#63E08A" /><Text style={{color:'#F7F7F8',fontFamily:'NataSans-Bold',fontSize:17}}>Pinned repositories</Text>
+      </View> : props.onCreateList && !rows.some(row => row.kind === 'empty') ? <View style={{ flexDirection:'row',alignItems:'center',justifyContent:'space-between',paddingTop:14,paddingBottom:4 }}>
+        <Text style={{color:'#F7F7F8',fontFamily:'NataSans-Bold',fontSize:17}}>Your lists</Text>
+        <Pressable accessibilityRole="button" accessibilityLabel="Create a list" onPress={props.onCreateList}
+          style={{width:44,height:44,alignItems:'center',justifyContent:'center',borderRadius:12,backgroundColor:'#151515',borderWidth:1,borderColor:'#252525'}}>
+          <FolderPlus size={21} color="#63E08A" />
+        </Pressable>
       </View> : null}
     </View>}
     showsVerticalScrollIndicator={false} contentInsetAdjustmentBehavior="automatic"

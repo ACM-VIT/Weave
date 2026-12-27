@@ -104,7 +104,7 @@ function GitHubImportPanelBody({ userId, identityDraft, onSaved, onManual, onLin
   return <View style={{ gap: Spacing.two, paddingVertical: Spacing.three, width: '100%' }}>
     <Text accessibilityRole="header" style={{ fontFamily: Fonts.sans, color: REFERENCE_THEME.text, fontSize: 18, fontWeight: '700' }}>GitHub activity</Text>
     <Text style={{ fontFamily: Fonts.sans, color: REFERENCE_THEME.textStrong, fontSize: 14, lineHeight: 21 }}>
-      Optionally use public owned, starred and contributed repositories to suggest preferences. Private content stays excluded. Your manual choices are kept.
+      Preview suggestions from public repositories you own, star or contribute to. Previewing won’t change your preferences.
     </Text>
     {current.busy ? <View accessibilityLiveRegion="polite" style={{ flexDirection: 'row', gap: Spacing.two, alignItems: 'center' }}>
       <ActivityIndicator color={APP_THEME.primary} /><Text style={{ fontFamily: Fonts.sans, color: REFERENCE_THEME.textStrong }}>{current.busy}…</Text>
@@ -127,6 +127,10 @@ function GitHubImportPanelBody({ userId, identityDraft, onSaved, onManual, onLin
         {field === 'tech_stack' ? 'Technologies' : field === 'skills' ? 'Skills' : 'Interests'}: {current.preview!.suggestions[field].join(', ') || 'None found'}
       </Text>)}
       {!hasSuggestions ? <Text style={{ fontFamily: Fonts.sans, color: REFERENCE_THEME.textStrong, lineHeight: 21 }}>No usable public preferences were found. Choose your preferences below.</Text> : null}
+      {hasSuggestions ? <Text style={{ fontFamily: Fonts.sans, color: REFERENCE_THEME.textStrong, lineHeight: 21 }}>
+        {identityDraft ? 'Accepting finishes setup with these suggestions instead of your unsaved picks. ' : 'These suggestions will be added to your saved preferences. '}
+        Home will skip familiar projects from this import. You can revoke access to this activity in your profile.
+      </Text> : null}
       <ImportButton label={identityDraft ? 'Use preferences and finish setup' : 'Add these preferences'} onPress={() => void accept()} primary disabled={Boolean(current.busy) || !hasSuggestions} />
       <ImportButton label="Read public activity again" onPress={() => void preview()} disabled={Boolean(current.busy)} />
     </> : current.status?.linked && !current.declined ? <ImportButton label="Preview public activity" onPress={() => void preview()} primary disabled={Boolean(current.busy)} />
@@ -134,7 +138,8 @@ function GitHubImportPanelBody({ userId, identityDraft, onSaved, onManual, onLin
     {!current.status && !current.busy ? <ImportButton label="Retry preferences status" onPress={() => void run('Loading preferences', async (signal, isCurrent) => {
       const status = await api.status(signal, userId); if (isCurrent()) update(userId, { status });
     })} /> : null}
-    {!current.status?.active ? <ImportButton label={current.declined ? 'Show import option' : 'Choose preferences myself'} onPress={() => {
+    {!current.status?.active ? <ImportButton disabled={current.cleanupNeeded || current.refreshNeeded ||
+      (current.busy !== null && !['Loading preferences', 'Reading public activity'].includes(current.busy))} label={current.declined ? 'Show import option' : 'Choose preferences myself'} onPress={() => {
       if (current.declined) { manualAfterCleanup.current = false; update(userId, { declined: false }); } else decline();
     }} /> : null}
   </View>;

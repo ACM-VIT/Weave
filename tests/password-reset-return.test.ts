@@ -168,8 +168,9 @@ test('signup blocks the former eight-character rule and accepts the same policy 
     '../../hooks/useOAuth':{useOAuth:()=>({})},
     '@/components/keyboard/keyboard-layout':{KeyboardForm:'KeyboardForm'},
     '@/utils/password-policy':{passwordPolicyError},
+    '@/utils/email':await import('../src/utils/email'),
   };
-  for(const component of ['AuthFooter','AuthInput','BrandWord','EmailTab','LogoCircle','OrDivider','PasswordRules','PrimaryButton','SectionLabel','SocialButton','date-of-birth-field']) {
+  for(const component of ['AuthFooter','LoginInput','BrandWord','TermsFooter','LogoCircle','OrDivider','PasswordRules','PrimaryButton','SectionLabel','SocialButton','date-of-birth-field']) {
     mocks[`@/components/Auth/${component}`]={__esModule:true,default:component};
   }
   mocks['@/components/Auth/icons']={GithubIcon:'GithubIcon',GoogleIcon:'GoogleIcon'};
@@ -177,15 +178,16 @@ test('signup blocks the former eight-character rule and accepts the same policy 
   let screen!:ReturnType<typeof create>;
   await act(async()=>{screen=create(React.createElement(Screen));});
   try {
-    const inputs=screen.root.findAllByType('AuthInput');
-    await act(async()=>{for(const [i,value] of ['Tarun','tarun','tarun@example.test','Strong12'].entries())inputs[i].props.onChangeText(value);
+    const inputs=screen.root.findAllByType('LoginInput');
+    await act(async()=>{for(const [i,value] of ['Tarun','tarun','  tarun@example.test  ','Strong12'].entries())inputs[i].props.onChangeText(value);
       screen.root.findByType('date-of-birth-field').props.onChange('2005-01-01');});
     await act(async()=>{screen.root.findByType('PrimaryButton').props.onPress();});
     assert.equal(submissions.length,0);
     assert.ok(screen.root.findAllByType('Text').some(node=>node.props.children==='Use at least 12 characters.'));
-    await act(async()=>{screen.root.findAllByType('AuthInput')[3].props.onChangeText('a'.repeat(12));});
+    await act(async()=>{screen.root.findAllByType('LoginInput')[3].props.onChangeText('a'.repeat(12));});
     await act(async()=>{await screen.root.findByType('PrimaryButton').props.onPress();});
     assert.equal(submissions.length,1);
+    assert.equal((submissions[0] as string[])[0],'tarun@example.test');
   } finally {await act(async()=>screen.unmount());}
 });
 

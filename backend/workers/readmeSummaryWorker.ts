@@ -10,7 +10,7 @@ export async function runReadmeSummaryWorker(service: Pick<ReadmeSummaryService,
   limit: number; concurrency: number; once: boolean; repoIds?: string[]; signal?: AbortSignal;
   onResult: (result: Result) => void;
   sleep?: (milliseconds: number, signal: AbortSignal) => Promise<void>;
-}): Promise<{ processed: number; failures: number }> {
+}): Promise<{ processed: number; failures: number; blockedBy?: string }> {
   if (!Number.isInteger(options.limit) || options.limit < 1 || options.limit > 100) throw new RangeError('--limit must be 1–100');
   // Two jobs bound provider admission/repair waits conservatively against the
   // existing five-minute job lease, including the minimum supported 1 RPM.
@@ -21,6 +21,7 @@ export async function runReadmeSummaryWorker(service: Pick<ReadmeSummaryService,
   const signal = options.signal ? AbortSignal.any([options.signal, stopped.signal]) : stopped.signal;
   const sleep = options.sleep ?? ((milliseconds, signal) => delay(milliseconds, undefined, { signal }));
   let issued = 0, processed = 0, failures = 0, exhausted = false;
+  let blockedBy: string | undefined;
   const worker = async () => {
     try {
       let turn = 0;
@@ -35,7 +36,10 @@ export async function runReadmeSummaryWorker(service: Pick<ReadmeSummaryService,
         }
         processed++;
         if (result.status === 'failed' || result.status === 'retry_scheduled') failures++;
-        if (STOP_ERRORS.has(result.error ?? '')) stopped.abort();
+        if (result.error && STOP_ERRORS.has(result.error)) {
+          blockedBy ??= result.error;
+          stopped.abort();
+        }
         options.onResult(result);
         // A slow peer never blocks ready backlog. The daemon yields after each
         // --limit-sized turn; only an empty ready queue incurs the idle delay.
@@ -48,5 +52,5 @@ export async function runReadmeSummaryWorker(service: Pick<ReadmeSummaryService,
   // peer's claim/storage/logging throws. The CLI must not close SQL early.
   const rejected = results.find((result): result is PromiseRejectedResult => result.status === 'rejected');
   if (rejected) throw rejected.reason;
-  return { processed, failures };
+  return blockedBy ? { processed, failures, blockedBy } : { processed, failures };
 }

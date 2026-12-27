@@ -1,13 +1,41 @@
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import { useEffect } from 'react';
+import { ActivityIndicator, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 
-import { RefreshCw } from 'lucide-react-native';
+import { ChevronDown, ChevronUp, RefreshCw } from 'lucide-react-native';
 
 import { REFERENCE_THEME } from '@/constants/theme';
 import WeaveSymbol from '@/assets/images/logo/weave-symbol.svg';
 
-export function FeedHeader({ pageWidth, discovery = false, onRefresh, refreshing = false,statusMessage }: { pageWidth: number; discovery?: boolean; onRefresh?: () => void; refreshing?: boolean;statusMessage?:string|null }) {
+type FeedHeaderProps = {
+  pageWidth: number;
+  discovery?: boolean;
+  onRefresh?: () => void;
+  refreshing?: boolean;
+  statusMessage?: string | null;
+  onShowNew?: () => void;
+  previous?: () => void;
+  next?: () => void;
+};
+
+export function FeedHeader({
+  pageWidth, discovery = false, onRefresh, refreshing = false, statusMessage, onShowNew, previous, next,
+}: FeedHeaderProps) {
+  useEffect(() => {
+    if (Platform.OS !== 'web' || (!previous && !next)) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
+      const target = event.target;
+      if (!(target instanceof HTMLElement) || target.isContentEditable || target.closest('input,textarea,select')) return;
+      if (target !== document.body && !target.closest('#home-reader')) return;
+      if (document.querySelector('[aria-modal="true"],[role="dialog"]')) return;
+      const move = event.key === 'ArrowDown' ? next : event.key === 'ArrowUp' ? previous : null;
+      if (move) { event.preventDefault(); if (!event.repeat) move(); }
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [previous, next]);
+
   const insets = useSafeAreaInsets();
   const compact = pageWidth < 360;
   const outerGutter = pageWidth < 330 ? 10 : 14;
@@ -15,50 +43,54 @@ export function FeedHeader({ pageWidth, discovery = false, onRefresh, refreshing
 
   return (
     <View pointerEvents="box-none" style={styles.root}>
-      <Svg pointerEvents="none" style={styles.fade} width={pageWidth} height={150}>
-        <Defs>
-          <LinearGradient id="fixedTopFade" x1="0" y1="0" x2="0" y2="1">
-            <Stop offset="0.35" stopColor="#000000" stopOpacity="0.88" />
-            <Stop offset="1" stopColor="#000000" stopOpacity="0" />
-          </LinearGradient>
-        </Defs>
-        <Rect width={pageWidth} height="150" fill="url(#fixedTopFade)" />
-      </Svg>
-
       <View
         pointerEvents="box-none"
         style={[
           styles.topBar,
           {
-            left: outerGutter,
-            right: outerGutter,
-            paddingTop: Math.max(insets.top + 6, 40),
+            left: outerGutter + insets.left,
+            right: outerGutter + insets.right,
+            paddingTop: insets.top + 6,
           },
         ]}
       >
         <View style={styles.brandRow}>
-          <View
-            style={[
-              styles.logoFrame,
-              { width: logoSize, height: logoSize, borderRadius: logoSize / 2 },
-            ]}
-          >
-            <WeaveSymbol
-              accessible={false}
-              width={logoSize * 0.76}
-              height={logoSize * 0.76 * (650 / 740)}
-            />
-          </View>
-          <Text style={[styles.brand, compact && styles.brandCompact]}>
+          {pageWidth >= 330 && (
+            <View style={[styles.logoFrame, { width: logoSize, height: logoSize }]}>
+              <WeaveSymbol
+                accessible={false}
+                width={logoSize * 0.76}
+                height={logoSize * 0.76 * (650 / 740)}
+              />
+            </View>
+          )}
+          <Text numberOfLines={1} maxFontSizeMultiplier={1.1} style={[styles.brand, compact && styles.brandCompact]}>
             Wea<Text style={styles.brandAccent}>v</Text>e
           </Text>
         </View>
-        {statusMessage?<Text accessibilityLiveRegion="polite" style={styles.sourceLabel}>{statusMessage}</Text>:discovery ? <Text accessibilityLabel="Recently updated repositories. Not personalized recommendations."
+        {onShowNew ? <Pressable accessibilityRole="button" onPress={onShowNew} style={styles.ready}>
+          <Text accessibilityLiveRegion="polite" style={styles.readyText}>↑ New projects</Text>
+        </Pressable> : statusMessage?<Text accessibilityLiveRegion="polite" style={styles.sourceLabel}>{statusMessage}</Text>:discovery ? <Text accessibilityLabel="Recently updated repositories. Not personalized recommendations."
           style={styles.sourceLabel}>Recently updated{'\n'}Not personalized</Text> : null}
-        {onRefresh && <Pressable accessibilityRole="button" accessibilityLabel="Refresh recommendations"
-          disabled={refreshing} onPress={onRefresh} style={styles.refresh}>
-          {refreshing ? <ActivityIndicator color={REFERENCE_THEME.accent} /> : <RefreshCw size={22} color={REFERENCE_THEME.text} />}
-        </Pressable>}
+        {!onShowNew && <View style={styles.controls}>
+          {!discovery && !statusMessage && (previous || next) ? (
+            <>
+              <Pressable accessibilityRole="button" accessibilityLabel="Previous project"
+                accessibilityState={{ disabled: !previous }} disabled={!previous} onPress={previous} style={styles.refresh}>
+                <ChevronUp size={24} color={previous ? REFERENCE_THEME.text : REFERENCE_THEME.textDisabled} />
+              </Pressable>
+              <Pressable accessibilityRole="button" accessibilityLabel="Next project"
+                accessibilityState={{ disabled: !next }} disabled={!next} onPress={next} style={styles.refresh}>
+                <ChevronDown size={24} color={next ? REFERENCE_THEME.text : REFERENCE_THEME.textDisabled} />
+              </Pressable>
+            </>
+          ) : null}
+          {onRefresh && <Pressable accessibilityRole="button" accessibilityLabel="Refresh recommendations"
+            accessibilityState={{ busy: refreshing, disabled: refreshing }}
+            disabled={refreshing} onPress={onRefresh} style={styles.refresh}>
+            {refreshing ? <ActivityIndicator color={REFERENCE_THEME.accent} /> : <RefreshCw size={21} color={REFERENCE_THEME.text} />}
+          </Pressable>}
+        </View>}
       </View>
     </View>
   );
@@ -73,12 +105,11 @@ const styles = StyleSheet.create({
     bottom: 0,
     zIndex: 7,
   },
-  fade: {
-    position: 'absolute',
-    left: 0,
-    top: 0,
-  },
   topBar: {
+    paddingBottom: 5,
+    backgroundColor: REFERENCE_THEME.background,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: '#29292E',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
@@ -86,8 +117,12 @@ const styles = StyleSheet.create({
     position: 'absolute',
     top: 0,
   },
-  refresh: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
+  ready: { flexShrink: 1, paddingHorizontal: 14, minHeight: 48, backgroundColor: REFERENCE_THEME.accent, borderRadius: 24, justifyContent: 'center' },
+  readyText: { color: REFERENCE_THEME.background, fontFamily: 'NataSans-SemiBold', textAlign: 'center' },
+  refresh: { minWidth: 48, minHeight: 48, alignItems: 'center', justifyContent: 'center' },
+  controls: { flexDirection: 'row', alignItems: 'center' },
   brandRow: {
+    flexShrink: 1,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
@@ -98,6 +133,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   brand: {
+    flexShrink: 1,
     color: REFERENCE_THEME.text,
     fontFamily: 'NataSans-Bold',
     fontSize: 28,

@@ -1,26 +1,14 @@
 import { keysetPageQuery, validateKeysetPageResponse, type KeysetPage, type KeysetPageOptions } from './keyset-pagination';
 import type { ListDto } from '../models/list';
-import { apiV2 } from './client';
+import { apiV2ForOwner } from './owner-request';
 import { mapCollectionList, mapLegacyBoardList } from '../models/list';
 import type {
   CollectionListRecord,
   LegacyBoardListRecord,
 } from './lists';
-import {
-  settleProfileContent,
-  type ProfileContent,
-} from './profile-data';
 
-export type { ProfileContent } from './profile-data';
-export { settleProfileContent } from './profile-data';
-
-export async function getProfileBoards(token: string, signal?: AbortSignal) {
-  const { items } = await apiV2<{ items: LegacyBoardListRecord[] }>('/boards', { signal }, token);
-  return items.map(mapLegacyBoardList);
-}
-
-export async function getProfileCollections(token: string, signal?: AbortSignal) {
-  const { items } = await apiV2<{ items: CollectionListRecord[] }>('/collections', { signal }, token);
+export async function getProfileCollections(viewer: string, signal?: AbortSignal) {
+  const { items } = await apiV2ForOwner<{ items: CollectionListRecord[] }>(viewer, '/collections', { signal });
   return items.map(mapCollectionList);
 }
 
@@ -39,41 +27,22 @@ export type PublicUserProfile = {
   topics: string[];
 };
 
-export async function getProfileContent(
-  token: string,
-  signal?: AbortSignal,
-): Promise<ProfileContent> {
-  const content = await settleProfileContent({
-    boards: apiV2<{ items: LegacyBoardListRecord[] }>('/boards', { signal }, token),
-    collections: apiV2<{ items: CollectionListRecord[] }>('/collections', { signal }, token),
-  });
-
-  if (signal?.aborted) {
-    throw signal.reason instanceof Error
-      ? signal.reason
-      : new Error('Profile request was cancelled.');
-  }
-
-  return content;
-}
-
 export function getPublicUserProfile(
   userId: string,
-  token: string,
+  viewer: string,
   signal?: AbortSignal,
 ): Promise<PublicUserProfile> {
-  return apiV2<PublicUserProfile>(
+  return apiV2ForOwner<PublicUserProfile>(viewer,
     `/users/${encodeURIComponent(userId)}`,
     { signal },
-    token,
   );
 }
 
 /** Public Boards only; owner Collections and unlisted Boards are not discoverable. */
-export async function getPublicUserBoardsPage(userId: string, token: string,
+export async function getPublicUserBoardsPage(userId: string, viewer: string,
   options: KeysetPageOptions = {}, signal?: AbortSignal): Promise<KeysetPage<ListDto>> {
-  const data = await apiV2<KeysetPage<LegacyBoardListRecord>>(
-    `/users/${encodeURIComponent(userId)}/boards?${keysetPageQuery(options)}`, { signal }, token,
+  const data = await apiV2ForOwner<KeysetPage<LegacyBoardListRecord>>(viewer,
+    `/users/${encodeURIComponent(userId)}/boards?${keysetPageQuery(options)}`, { signal },
   );
   validateKeysetPageResponse(data);
   return { ...data, items: data.items.map(mapLegacyBoardList) };

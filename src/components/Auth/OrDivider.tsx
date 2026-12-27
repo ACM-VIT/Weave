@@ -6,7 +6,7 @@ export default function OrDivider() {
       <View className="flex-1 h-px bg-white opacity-20" />
 
       <Text
-        className="text-white opacity-40 text-xs tracking-widest uppercase font-nata"
+        className="text-[#ACACB5] text-xs tracking-widest uppercase font-nata"
       >
         or
       </Text>

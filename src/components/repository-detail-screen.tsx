@@ -45,7 +45,6 @@ import { queueActivityForViewer } from '@/services/activityOutboxClient';
 import { useAuth } from '@/store/AuthContext';
 import { formatCompactCount } from '@/utils/format-count';
 import { prepareReadmePreview, prepareReadmeSummaryDocument } from '@/utils/readme';
-import { getStorageItem } from '@/utils/storage';
 import { openRepositoryOnGitHub } from '@/services/repositoryGithubOpen';
 
 type ActionProps = {
@@ -138,10 +137,8 @@ export function RepositoryDetailScreen({ repositoryId,navigationToken }: { repos
     queryFn: async ({ signal }) => {
       authSessionLifecycle.assertCurrent(renderGeneration);
       const confirmationAtStart = confirmedMembershipRef.current;
-      const token = await getStorageItem('access_token');
-      if (!token) throw new Error('Your session has expired. Please sign in again.');
-      authSessionLifecycle.assertCurrent(renderGeneration);
-      const detail = await fetchRepositoryMetadata(repositoryId, token, signal);
+      if (!viewerUserId) throw new Error('Your session has expired. Please sign in again.');
+      const detail = await fetchRepositoryMetadata(repositoryId, viewerUserId, signal);
       authSessionLifecycle.assertCurrent(renderGeneration);
       const confirmed = confirmedMembershipRef.current;
       // A request begun before a confirmed mutation can return its old snapshot.
@@ -151,18 +148,19 @@ export function RepositoryDetailScreen({ repositoryId,navigationToken }: { repos
         : detail;
     },
     staleTime: 60_000,
-    retry: (failures, error) => ![401,403,404,410].includes((error as {status?:number}).status ?? 0) && failures < 1,
+    retry: (failures, error) => ![400,401,403,404,410].includes((error as {status?:number}).status ?? 0) && failures < 1,
     placeholderData: () => repositoryPreview(queryClient, viewerUserId, repositoryId),
   });
 
-  const terminalDetailError = repositoryQuery.isError && [401,403,404,410].includes((repositoryQuery.error as {status?:number})?.status ?? 0);
+  const detailStatus = (repositoryQuery.error as { status?: number } | null)?.status ?? 0;
+  const terminalDetailError = repositoryQuery.isError && [400, 401, 403, 404, 410].includes(detailStatus);
   const preview = terminalDetailError ? undefined : repositoryPreview(queryClient, viewerUserId, repositoryId);
   const partialDetail = repositoryQuery.isPlaceholderData || Boolean(!repositoryQuery.data && preview);
   const detail = terminalDetailError ? undefined : repositoryQuery.data ?? preview;
   const repository = useMemo(() => detail && partialDetail && confirmedMembership?.scope === membershipScope
     ? {...detail, selectedListIds: confirmedMembership.listIds, viewerSaved: confirmedMembership.saved}
     : detail, [confirmedMembership, detail, membershipScope, partialDetail]);
-  const summaryQuery = useRepositoryReadmeSummary(repository);
+  const summaryQuery = useRepositoryReadmeSummary(repository, !saveVisible && !shareVisible && !readmeVisible && !summaryVisible);
   const readmeQuery = useRepositoryReadme(repository,readmeVisible || summaryVisible);
   const document = readmeQuery.data ?? (readmeQuery.terminalError && repository ? {...repository,readmeFull:null} : repository);
   const matchingMedia = document?.contentVersion === (summaryQuery.digest?.content_version ?? repository?.contentVersion)
@@ -174,8 +172,11 @@ export function RepositoryDetailScreen({ repositoryId,navigationToken }: { repos
   });
   const summary = preparedSummary.source==='summary' ? summaryQuery.digest?.overview || preparedSummary.markdown
     : summaryQuery.isError ? 'Couldn’t load the README summary.'
-      : ['pending','processing'].includes(summaryQuery.data?.status??'') ? 'Preparing README summary…'
+      : summaryQuery.pending ? 'Summary in progress.'
+        : summaryQuery.data?.status === 'failed' ? 'README summary unavailable.'
         : summaryQuery.isLoading ? 'Loading README summary…' : preparedSummary.markdown;
+  const canRead = Boolean(repository?.hasReadme || repository?.readmeFull || partialDetail);
+  const membership = repository?.selectedListIds.length ?? 0;
   const languages = useMemo(() => repository?.languages ?? [], [repository?.languages]);
 
   const readmeSource = useMemo(() => ({
@@ -218,17 +219,6 @@ export function RepositoryDetailScreen({ repositoryId,navigationToken }: { repos
     if (!opened) setGithubOpenFailedFor(repository.id);
   }, [queueActivity, repository]);
 
-  if (!repositoryId) {
-    return (
-      <View style={[styles.stateScreen, { paddingTop: insets.top }]}>
-        <Text style={styles.stateTitle}>Repository link is incomplete</Text>
-        <Pressable accessibilityRole="button" onPress={goBack} style={styles.retryButton}>
-          <Text style={styles.retryLabel}>Go back</Text>
-        </Pressable>
-      </View>
-    );
-  }
-
   if (isAuthLoading || (repositoryQuery.isLoading && !repository)) {
     return (
       <View style={[styles.stateScreen, { paddingTop: insets.top }]}>
@@ -238,34 +228,42 @@ export function RepositoryDetailScreen({ repositoryId,navigationToken }: { repos
     );
   }
 
-  if (!repository) {
+  if (!repository || !repositoryId) {
+    const canRetry = Boolean(repositoryId) && !terminalDetailError;
+    const backLabel = router.canGoBack() ? 'Go back' : 'Go to Home';
     return (
-      <View style={[styles.stateScreen, { paddingTop: insets.top }]}>
-        <Text style={styles.stateTitle}>Couldn&apos;t load this repository</Text>
-        <Text style={styles.stateBody}>
-          {repositoryQuery.error instanceof Error
-            ? repositoryQuery.error.message
-            : 'Please try again.'}
+      <ScrollView style={styles.statePage} contentContainerStyle={[styles.stateScreen, {
+        paddingTop: insets.top + 24, paddingBottom: insets.bottom + 24,
+      }]}>
+        <Text accessibilityRole="header" style={styles.stateTitle}>
+          {canRetry ? 'Couldn’t load this repository' : 'Repository unavailable'}
+        </Text>
+        <Text accessibilityRole="alert" style={styles.stateBody}>
+          {canRetry ? 'Check your connection and try again.'
+            : detailStatus === 401 ? 'Sign in again to view this repository.'
+            : 'This link may be out of date, or the project may no longer be public.'}
         </Text>
         <View style={styles.stateActions}>
-          <Pressable accessibilityRole="button" onPress={goBack} style={styles.secondaryButton}>
-            <Text style={styles.secondaryButtonLabel}>Back</Text>
+          <Pressable accessibilityRole="button" onPress={goBack}
+            style={canRetry ? styles.secondaryButton : styles.retryButton}>
+            <Text style={canRetry ? styles.secondaryButtonLabel : styles.retryLabel}>{backLabel}</Text>
           </Pressable>
-          <Pressable
-            accessibilityRole="button"
-            onPress={() => void repositoryQuery.refetch()}
-            style={styles.retryButton}
-          >
-            <Text style={styles.retryLabel}>Try again</Text>
-          </Pressable>
+          {canRetry && (
+            <Pressable accessibilityRole="button" onPress={() => void repositoryQuery.refetch()} style={styles.retryButton}>
+              <Text style={styles.retryLabel}>Try again</Text>
+            </Pressable>
+          )}
         </View>
-      </View>
+      </ScrollView>
     );
   }
 
   return (
     <View style={styles.screen}>
-      <View style={[styles.header, { paddingTop: Math.max(insets.top, 12) }]}>
+      <View style={[styles.header, {
+        paddingTop: Math.max(insets.top, 12),
+        paddingHorizontal: Math.max(16, (width - contentWidth) / 2),
+      }]}>
         <Pressable cssInterop={false}
           accessibilityLabel="Back"
           accessibilityRole="button"
@@ -275,33 +273,6 @@ export function RepositoryDetailScreen({ repositoryId,navigationToken }: { repos
         >
           <ArrowLeft color={REFERENCE_THEME.text} size={22} />
         </Pressable>
-        <View style={styles.headerCopy}>
-          <Text numberOfLines={1} style={styles.headerEyebrow}>{repository.owner}</Text>
-          <Text numberOfLines={1} style={styles.headerTitle}>{repository.name}</Text>
-        </View>
-      </View>
-
-      <ScrollView
-        contentContainerStyle={[
-          styles.content,
-          { paddingBottom: Math.max(insets.bottom + 32, 48), width: contentWidth },
-        ]}
-        showsVerticalScrollIndicator={false}
-      >
-        <View style={styles.hero}>
-          <Text selectable style={styles.fullName}>{repository.fullName}</Text>
-          <Text selectable style={styles.description}>
-            {repository.description || 'No repository description is available.'}
-          </Text>
-          <View style={styles.stats}>
-            <Stat icon={Star} label="stars" value={repository.stats.stars} />
-            <Stat icon={GitFork} label="forks" value={repository.stats.forks} />
-            <Stat icon={CircleAlert} label="issues" value={repository.stats.openIssues} />
-            <Stat icon={Eye} label="views" value={repository.stats.views} />
-            <Stat icon={ThumbsUp} label="likes" value={repository.stats.likes} />
-          </View>
-        </View>
-
         <View style={styles.actionRow}>
           <DetailAction
             accessibilityLabel={repository.viewerSaved ? 'Manage saved Lists' : 'Save repository to Lists'}
@@ -316,15 +287,74 @@ export function RepositoryDetailScreen({ repositoryId,navigationToken }: { repos
             label="Share"
             onPress={() => setShareVisible(true)}
           />
-          <DetailAction
-            accessibilityLabel="View full README"
-            icon={BookOpen}
-            label="README"
-            onPress={() => setReadmeVisible(true)}
-          />
+        </View>
+      </View>
+
+      <ScrollView
+        contentContainerStyle={[
+          styles.content,
+          { paddingBottom: Math.max(insets.bottom + 32, 48), width: contentWidth },
+        ]}
+        showsVerticalScrollIndicator={false}
+      >
+        <View style={styles.hero}>
+          <Text accessibilityRole="header" selectable style={styles.fullName}>{repository.fullName}</Text>
+          <Text selectable style={styles.description}>
+            {repository.description || 'No repository description is available.'}
+          </Text>
+          <View style={styles.stats}>
+            <Stat icon={Star} label="stars" value={repository.stats.stars} />
+            <Stat icon={GitFork} label="forks" value={repository.stats.forks} />
+            <Stat icon={CircleAlert} label="issues" value={repository.stats.openIssues} />
+            <Stat icon={Eye} label="views" value={repository.stats.views} />
+            <Stat icon={ThumbsUp} label="likes" value={repository.stats.likes} />
+          </View>
         </View>
 
-        <View style={styles.section}>
+        {partialDetail && (repositoryQuery.isError ? (
+          <View style={styles.tags}>
+            <Text accessibilityRole="alert" style={styles.sectionBody}>Showing a preview. Couldn’t load the latest details.</Text>
+            <Pressable accessibilityRole="button" onPress={() => void repositoryQuery.refetch()} style={styles.readmeButton}>
+              <Text style={styles.readmeButtonLabel}>Retry details</Text>
+            </Pressable>
+          </View>
+        ) : (
+          <Text accessibilityLiveRegion="polite" style={styles.sectionBody}>Loading details…</Text>
+        ))}
+        {repository.viewerSaved && (
+          <Text style={styles.membershipText}>
+            {membership ? `Saved in ${membership} ${membership === 1 ? 'List' : 'Lists'}` : 'Saved in Weave'}
+          </Text>
+        )}
+        <View style={styles.readingActions}>
+          {canRead && (
+            <Pressable cssInterop={false}
+              accessibilityRole="button"
+              accessibilityLabel="View full README"
+              onPress={() => setReadmeVisible(true)}
+              style={({ pressed }) => [styles.primaryButton, pressed && styles.pressed]}
+            >
+              <BookOpen color="#07130A" size={18} />
+              <Text style={styles.primaryLabel}>View README</Text>
+            </Pressable>
+          )}
+          <Pressable cssInterop={false}
+            accessibilityHint="Leaves Weave and opens GitHub"
+            accessibilityLabel={`Open ${repository.fullName} on GitHub`}
+            accessibilityRole="link"
+            onPress={() => void openGithub()}
+            style={({ pressed }) => [styles.githubButton, pressed && styles.pressed]}
+          >
+            <Text style={styles.githubButtonLabel}>Open on GitHub</Text>
+            <ExternalLink color={REFERENCE_THEME.text} size={16} />
+          </Pressable>
+        </View>
+        {githubOpenFailedFor === repository.id && (
+          <Text accessibilityRole="alert" style={styles.sectionBody}>Unable to open GitHub. Please try again.</Text>
+        )}
+        {!canRead && <Text style={styles.sectionBody}>No README is available for this repository.</Text>}
+
+        {(canRead || preparedSummary.source === 'summary') && <View style={styles.section}>
           <Text style={styles.sectionTitle}>README summary</Text>
           <Text selectable style={styles.summary}>{summary}</Text>
           {preparedSummary.source==='summary' ? (
@@ -333,33 +363,29 @@ export function RepositoryDetailScreen({ repositoryId,navigationToken }: { repos
               onPress={() => setSummaryVisible(true)} style={styles.readmeButton}>
               <Text style={styles.readmeButtonLabel}>Read more</Text>
             </Pressable>
-          ) : summaryQuery.isError || summaryQuery.data?.status==='failed' ? (
+          ) : summaryQuery.canCheck ? (
             <Pressable accessibilityRole="button" accessibilityLabel="Check README summary again"
               accessibilityHint="Checks whether a summary is available" onPress={() => void summaryQuery.refetch()} style={styles.readmeButton}>
               <Text style={styles.readmeButtonLabel}>Check again</Text>
             </Pressable>
           ) : null}
-        </View>
+        </View>}
 
-        {languages.length > 0 ? (
-          <View style={styles.section}>
+        {languages.length > 0 && (
+          <View style={styles.tags}>
             <Text style={styles.sectionTitle}>Languages</Text>
-            <ScrollView
-              contentContainerStyle={styles.chipRow}
-              horizontal
-              showsHorizontalScrollIndicator={false}
-            >
+            <View style={styles.topicRow}>
               {languages.map((language) => (
                 <View key={language} style={styles.chip}>
                   <Text style={styles.chipLabel}>{language}</Text>
                 </View>
               ))}
-            </ScrollView>
+            </View>
           </View>
-        ) : null}
+        )}
 
-        {repository.topics.length > 0 ? (
-          <View style={styles.section}>
+        {repository.topics.length > 0 && (
+          <View style={styles.tags}>
             <Text style={styles.sectionTitle}>Topics</Text>
             <View style={styles.topicRow}>
               {repository.topics.map((topic) => (
@@ -369,56 +395,7 @@ export function RepositoryDetailScreen({ repositoryId,navigationToken }: { repos
               ))}
             </View>
           </View>
-        ) : null}
-
-        <View style={styles.section}>
-          <View style={styles.readmeHeading}>
-            <View style={styles.readmeTitleRow}>
-              <BookOpen color={REFERENCE_THEME.accentLight} size={18} />
-              <Text style={styles.sectionTitle}>README</Text>
-            </View>
-            <Text style={styles.membershipText}>
-              {repository.selectedListIds.length > 0
-                ? `In ${repository.selectedListIds.length} ${repository.selectedListIds.length === 1 ? 'List' : 'Lists'}`
-                : repository.viewerSaved
-                  ? 'Saved in Weave'
-                  : 'Not saved to a List'}
-            </Text>
-          </View>
-          <Text style={styles.sectionBody}>
-            {partialDetail
-              ? repositoryQuery.isError ? 'The complete README could not be loaded.' : 'Loading the complete README…'
-              : repository.hasReadme || repository.readmeFull
-              ? 'Open the complete repository document without leaving Weave.'
-              : 'No README is available for this repository.'}
-          </Text>
-          <Pressable cssInterop={false}
-            accessibilityRole="button"
-            disabled={!repository.hasReadme && !repository.readmeFull && !partialDetail}
-            onPress={() => setReadmeVisible(true)}
-            style={({ pressed }) => [
-              styles.readmeButton,
-              !repository.hasReadme && !repository.readmeFull && !partialDetail && styles.disabled,
-              pressed && styles.pressed,
-            ]}
-          >
-            <Text style={styles.readmeButtonLabel}>View README</Text>
-          </Pressable>
-        </View>
-
-        <Pressable cssInterop={false}
-          accessibilityHint="Leaves Weave and opens GitHub"
-          accessibilityLabel={`Open ${repository.fullName} on GitHub`}
-          accessibilityRole="link"
-          onPress={() => void openGithub()}
-          style={({ pressed }) => [styles.githubButton, pressed && styles.pressed]}
-        >
-          <ExternalLink color={REFERENCE_THEME.text} size={18} />
-          <Text style={styles.githubButtonLabel}>Open on GitHub</Text>
-        </Pressable>
-        {githubOpenFailedFor === repository.id ? (
-          <Text accessibilityRole="alert" style={styles.sectionBody}>Unable to open GitHub. Please try again.</Text>
-        ) : null}
+        )}
       </ScrollView>
 
       <SavePopup
@@ -433,14 +410,14 @@ export function RepositoryDetailScreen({ repositoryId,navigationToken }: { repos
         repoName={repository.name}
         repository={repository}
       />
-      <ShareRepositorySheet
-        isVisible={shareVisible}
+      {shareVisible ? <ShareRepositorySheet
+        isVisible
         onClose={() => setShareVisible(false)}
         onShared={() => void queueActivity('share').catch(() => undefined)}
         onGithubOpened={() => void queueActivity('github_open').catch(() => undefined)}
         repositoryDetails={repository}
         repositoryId={repository.id}
-      />
+      /> : null}
       {summaryVisible ? <ReadmePopup
         isVisible contentKind="summary" onClose={() => setSummaryVisible(false)}
         readmeText={prepareReadmeSummaryDocument({ ...repository, readmeDigest: summaryQuery.digest })}
@@ -469,42 +446,33 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     minHeight: 74,
     paddingBottom: 12,
-    paddingHorizontal: 16,
+    justifyContent: 'space-between',
+    gap: 12,
   },
   headerButton: {
     alignItems: 'center',
     backgroundColor: REFERENCE_THEME.controlStrong,
-    borderRadius: 20,
-    height: 40,
+    borderRadius: 24,
+    height: 48,
     justifyContent: 'center',
-    width: 40,
+    width: 48,
   },
-  headerCopy: { flex: 1, marginHorizontal: 12 },
-  headerEyebrow: { color: REFERENCE_THEME.textSecondary, fontFamily: 'NataSans-Regular', fontSize: 12 },
-  headerTitle: { color: REFERENCE_THEME.text, fontFamily: 'NataSans-SemiBold', fontSize: 18 },
   content: { alignSelf: 'center', gap: 16, paddingHorizontal: 0, paddingTop: 18 },
-  hero: {
-    backgroundColor: REFERENCE_THEME.surface,
-    borderColor: REFERENCE_THEME.border,
-    borderRadius: 20,
-    borderWidth: StyleSheet.hairlineWidth,
-    gap: 14,
-    padding: 20,
-  },
+  hero: { gap: 14, paddingVertical: 6 },
   fullName: { color: REFERENCE_THEME.text, fontFamily: 'NataSans-Bold', fontSize: 25, lineHeight: 32 },
   description: { color: REFERENCE_THEME.textPrimary, fontFamily: 'NataSans-Regular', fontSize: 15, lineHeight: 23 },
   stats: { flexDirection: 'row', flexWrap: 'wrap', gap: 12 },
   stat: { alignItems: 'center', flexDirection: 'row', gap: 5 },
   statValue: { color: REFERENCE_THEME.text, fontFamily: 'NataSans-SemiBold', fontSize: 13 },
   statLabel: { color: REFERENCE_THEME.textTertiary, fontFamily: 'NataSans-Regular', fontSize: 12 },
-  actionRow: { flexDirection: 'row', gap: 10 },
+  actionRow: { flexDirection: 'row', justifyContent: 'flex-end', flexShrink: 1, gap: 10 },
   action: {
     alignItems: 'center',
     backgroundColor: REFERENCE_THEME.surfaceElevated,
     borderColor: REFERENCE_THEME.border,
     borderRadius: 14,
     borderWidth: StyleSheet.hairlineWidth,
-    flex: 1,
+    flexShrink: 1,
     flexDirection: 'row',
     gap: 7,
     justifyContent: 'center',
@@ -512,7 +480,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
   },
   actionActive: { backgroundColor: REFERENCE_THEME.accent, borderColor: REFERENCE_THEME.accent },
-  actionLabel: { color: REFERENCE_THEME.text, fontFamily: 'NataSans-SemiBold', fontSize: 13 },
+  actionLabel: { flexShrink: 1, color: REFERENCE_THEME.text, fontFamily: 'NataSans-SemiBold', fontSize: 13 },
   actionLabelActive: { color: '#07130A' },
   section: {
     backgroundColor: REFERENCE_THEME.surface,
@@ -526,27 +494,32 @@ const styles = StyleSheet.create({
   sectionTitle: { color: REFERENCE_THEME.text, fontFamily: 'NataSans-SemiBold', fontSize: 16 },
   summary: { color: REFERENCE_THEME.textPrimary, fontFamily: 'NataSans-Regular', fontSize: 16, lineHeight: 25 },
   sectionBody: { color: REFERENCE_THEME.textSecondary, fontFamily: 'NataSans-Regular', fontSize: 14, lineHeight: 21 },
-  chipRow: { gap: 9, paddingRight: 18 },
-  chip: { backgroundColor: 'rgba(48,209,88,0.12)', borderRadius: 999, paddingHorizontal: 12, paddingVertical: 7 },
+  chip: { maxWidth: '100%', backgroundColor: 'rgba(48,209,88,0.12)', borderRadius: 999, paddingHorizontal: 12, paddingVertical: 7 },
   chipLabel: { color: REFERENCE_THEME.accentLight, fontFamily: 'NataSans-SemiBold', fontSize: 13 },
+  tags: { gap: 10, paddingVertical: 4 },
   topicRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  topicChip: { backgroundColor: REFERENCE_THEME.control, borderRadius: 999, paddingHorizontal: 11, paddingVertical: 6 },
+  topicChip: { maxWidth: '100%', backgroundColor: REFERENCE_THEME.control, borderRadius: 999, paddingHorizontal: 11, paddingVertical: 6 },
   topicLabel: { color: REFERENCE_THEME.textSecondary, fontFamily: 'NataSans-Regular', fontSize: 12 },
-  readmeHeading: { alignItems: 'center', flexDirection: 'row', justifyContent: 'space-between' },
-  readmeTitleRow: { alignItems: 'center', flexDirection: 'row', gap: 7 },
   membershipText: { color: REFERENCE_THEME.textTertiary, fontFamily: 'NataSans-Regular', fontSize: 12 },
-  readmeButton: { minHeight: 44, justifyContent: 'center', alignItems: 'center', alignSelf: 'flex-start', backgroundColor: 'rgba(48,209,88,0.14)', borderRadius: 12, paddingHorizontal: 16, paddingVertical: 11 },
+  readmeButton: { minHeight: 48, justifyContent: 'center', alignItems: 'center', alignSelf: 'flex-start', backgroundColor: 'rgba(48,209,88,0.14)', borderRadius: 12, paddingHorizontal: 16, paddingVertical: 11 },
   readmeButtonLabel: { color: REFERENCE_THEME.accentLight, fontFamily: 'NataSans-SemiBold', fontSize: 14 },
-  githubButton: { alignItems: 'center', alignSelf: 'center', borderColor: REFERENCE_THEME.border, borderRadius: 14, borderWidth: 1, flexDirection: 'row', gap: 8, minHeight: 50, paddingHorizontal: 20 },
-  githubButtonLabel: { color: REFERENCE_THEME.text, fontFamily: 'NataSans-SemiBold', fontSize: 14 },
-  stateScreen: { alignItems: 'center', backgroundColor: REFERENCE_THEME.canvas, flex: 1, gap: 14, justifyContent: 'center', paddingHorizontal: 30 },
+  readingActions: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
+  primaryButton: {
+    alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 8,
+    backgroundColor: REFERENCE_THEME.accent, borderRadius: 14, minHeight: 50,
+    paddingHorizontal: 16, paddingVertical: 10, flexGrow: 1,
+  },
+  primaryLabel: { color: '#07130A', fontFamily: 'NataSans-Bold', fontSize: 15, flexShrink: 1 },
+  githubButton: { alignItems: 'center', justifyContent: 'center', flexGrow: 1, borderColor: REFERENCE_THEME.border, borderRadius: 14, borderWidth: 1, flexDirection: 'row', gap: 8, minHeight: 50, paddingHorizontal: 20 },
+  githubButtonLabel: { flexShrink: 1, color: REFERENCE_THEME.text, fontFamily: 'NataSans-SemiBold', fontSize: 14 },
+  statePage: { flex: 1, backgroundColor: REFERENCE_THEME.canvas },
+  stateScreen: { alignItems: 'center', backgroundColor: REFERENCE_THEME.canvas, flexGrow: 1, gap: 14, justifyContent: 'center', paddingHorizontal: 30 },
   stateTitle: { color: REFERENCE_THEME.text, fontFamily: 'NataSans-SemiBold', fontSize: 20, textAlign: 'center' },
-  stateBody: { color: REFERENCE_THEME.textSecondary, fontFamily: 'NataSans-Regular', fontSize: 14, lineHeight: 21, textAlign: 'center' },
-  stateActions: { flexDirection: 'row', gap: 10 },
-  retryButton: { backgroundColor: REFERENCE_THEME.accent, borderRadius: 12, paddingHorizontal: 18, paddingVertical: 11 },
+  stateBody: { maxWidth: 350, color: REFERENCE_THEME.textSecondary, fontFamily: 'NataSans-Regular', fontSize: 14, lineHeight: 21, textAlign: 'center' },
+  stateActions: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 10 },
+  retryButton: { minHeight: 48, justifyContent: 'center', backgroundColor: REFERENCE_THEME.accent, borderRadius: 12, paddingHorizontal: 18, paddingVertical: 11 },
   retryLabel: { color: '#07130A', fontFamily: 'NataSans-SemiBold', fontSize: 14 },
-  secondaryButton: { borderColor: REFERENCE_THEME.border, borderRadius: 12, borderWidth: 1, paddingHorizontal: 18, paddingVertical: 11 },
+  secondaryButton: { minHeight: 48, justifyContent: 'center', borderColor: REFERENCE_THEME.border, borderRadius: 12, borderWidth: 1, paddingHorizontal: 18, paddingVertical: 11 },
   secondaryButtonLabel: { color: REFERENCE_THEME.text, fontFamily: 'NataSans-SemiBold', fontSize: 14 },
-  disabled: { opacity: 0.42 },
   pressed: { opacity: 0.72 },
 });

@@ -21,16 +21,16 @@ export default function PrimaryButton({
       onPress={onPress}
       disabled={disabled}
       className="
-        rounded-[18px]
+        rounded-xl
         py-4
         items-center
       "
       style={{ backgroundColor: disabled ? "#1C1C1E" : "#63E08A" }}
     >
       <Text
-        className="text-lg font-bold"
+        className="text-[16px] font-nataSemiBold"
         style={{
-          color: disabled ? "rgba(235,235,245,0.35)" : "#071009",
+          color: disabled ? "#ACACB5" : "#071009",
         }}
       >
         {title}

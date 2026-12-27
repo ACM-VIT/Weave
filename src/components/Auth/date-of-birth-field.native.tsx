@@ -35,9 +35,9 @@ export default function DateOfBirthField({ value, onChange }: DateOfBirthFieldPr
         accessibilityRole="button"
         accessibilityLabel="Select date of birth"
         onPress={() => setShowPicker(true)}
-        className="h-[46px] border border-[rgba(255,255,255,0.14)] rounded-xl bg-[#1C1C1E] px-4 justify-center"
+        className="min-h-[52px] py-2 border border-[#585860] rounded-xl bg-[#171719] px-4 justify-center"
       >
-        <Text className={`font-nata text-[13px] ${value ? 'text-white' : 'text-[rgba(235,235,245,0.3)]'}`}>
+        <Text className={`font-nata text-[16px] ${value ? 'text-white' : 'text-[#A6A6AE]'}`}>
           {value || 'Select your date of birth'}
         </Text>
       </Pressable>
@@ -54,7 +54,7 @@ export default function DateOfBirthField({ value, onChange }: DateOfBirthFieldPr
             themeVariant="dark"
           />
           {Platform.OS === 'ios' ? (
-            <Pressable onPress={() => setShowPicker(false)} className="items-end px-2 py-2">
+            <Pressable accessibilityRole="button" onPress={() => setShowPicker(false)} className="min-h-[48px] justify-center items-end px-2 py-2">
               <Text className="font-nataSemiBold text-[#63E08A] text-[15px]">Done</Text>
             </Pressable>
           ) : null}

@@ -25,6 +25,7 @@ export class IncrementalActivityStorage {
   private nextSequence = 0;
   private readonly reservedPaths = new Map<string, string>();
   private initialized = false;
+  private retired = false;
   private tail: Promise<unknown> = Promise.resolve();
 
   constructor(
@@ -32,7 +33,15 @@ export class IncrementalActivityStorage {
     private readonly loadLegacy: () => Promise<QueuedActivity[]>,
   ) {}
 
+  async retire(): Promise<void> {
+    this.retired = true;
+    await this.tail.catch(() => undefined);
+    this.records.clear();
+    this.reservedPaths.clear();
+  }
+
   private serialize<T>(operation: () => Promise<T>): Promise<T> {
+    if (this.retired) return Promise.reject(new Error('Activity storage has been retired.'));
     const result = this.tail.catch(() => undefined).then(operation);
     this.tail = result;
     return result;

@@ -1,3 +1,4 @@
+import { changeFollow } from './followService.js';
 import { sqlClient } from '../db/index.js';
 import type postgres from 'postgres';
 
@@ -18,6 +19,7 @@ type VerifiedGithubClaim = {
 };
 
 type GithubProfileIdentity = {
+  kind?: 'user' | 'organization';
   githubId: string;
   githubHandle: string;
 };
@@ -50,11 +52,18 @@ export async function setSocialProfileFollowing({
   following,
 }: SocialFollowOptions): Promise<{ changed: boolean; claimedUserId: string | null }> {
   return sqlClient.begin(async (tx) => {
+    // Lock accounts in the same UUID order as direct follow and block before
+    // locking the profile. Reject an ownership change between lookup and lock.
+    const [observed] = await tx`
+      SELECT claimed_by_user_id FROM app.social_profiles WHERE profile_id=${profileId}::uuid
+    `;
+    if (!observed) throw domainError('Profile not found.', 404);
     const followers = await tx`
       SELECT u.user_id,u.status,(stats.user_id IS NOT NULL) AS has_stats
       FROM app.users u
       LEFT JOIN app.user_stats stats USING(user_id)
-      WHERE u.user_id=${followerId}::uuid
+      WHERE u.user_id IN (${followerId}::uuid,${observed.claimed_by_user_id}::uuid)
+      ORDER BY u.user_id
       FOR UPDATE OF u
     `;
     const profiles = await tx`
@@ -63,7 +72,7 @@ export async function setSocialProfileFollowing({
       WHERE profile_id=${profileId}::uuid
       FOR UPDATE
     `;
-    const follower = followers[0];
+    const follower = followers.find(row => row.user_id === followerId);
     const profile = profiles[0];
     if (!follower || follower.status !== 'active') {
       throw domainError('Your account is not available for follow actions.', 403);
@@ -74,66 +83,36 @@ export async function setSocialProfileFollowing({
     const claimedUserId = profile.claimed_by_user_id == null
       ? null
       : String(profile.claimed_by_user_id);
-    if (claimedUserId === followerId) {
-      throw domainError('A user cannot follow themselves.', 400);
+    if (claimedUserId !== observed.claimed_by_user_id) {
+      throw domainError('Profile changed. Please try again.', 409);
     }
 
-    let changedRows: Array<Record<string, unknown>>;
     if (claimedUserId) {
-      const targets = await tx`
-        SELECT u.user_id,u.status,(stats.user_id IS NOT NULL) AS has_stats
-        FROM app.users u
-        LEFT JOIN app.user_stats stats USING(user_id)
-        WHERE u.user_id=${claimedUserId}::uuid
-        FOR UPDATE OF u
+      const result = await changeFollow(tx, { followerId, followingId: claimedUserId, following });
+      return { ...result, claimedUserId };
+    }
+    if (following) {
+      const [restricted] = await tx`SELECT 1 FROM app.safety_reports
+        WHERE subject_id=${followerId}::uuid AND status='restricted' LIMIT 1`;
+      if (restricted) throw domainError('Following is restricted for this account.', 403);
+    }
+    const changedRows = following
+      ? await tx`
+          INSERT INTO app.social_profile_follows(follower_id,profile_id)
+          VALUES(${followerId}::uuid,${profileId}::uuid)
+          ON CONFLICT DO NOTHING RETURNING follower_id
+        `
+      : await tx`
+          DELETE FROM app.social_profile_follows
+          WHERE follower_id=${followerId}::uuid AND profile_id=${profileId}::uuid
+          RETURNING follower_id
+        `;
+    if (changedRows.length > 0) {
+      await tx`
+        UPDATE app.user_stats
+        SET following_count=GREATEST(0,following_count+${following ? 1 : -1}),updated_at=now()
+        WHERE user_id=${followerId}::uuid
       `;
-      const target = targets[0];
-      if (!target || (following && target.status !== 'active')) {
-        throw domainError('Target user not found.', 404);
-      }
-      if (!target.has_stats) throw domainError('User statistics are unavailable.', 500);
-      changedRows = following
-        ? await tx`
-            INSERT INTO app.follows(follower_id,following_id)
-            VALUES(${followerId}::uuid,${claimedUserId}::uuid)
-            ON CONFLICT DO NOTHING RETURNING follower_id
-          `
-        : await tx`
-            DELETE FROM app.follows
-            WHERE follower_id=${followerId}::uuid AND following_id=${claimedUserId}::uuid
-            RETURNING follower_id
-          `;
-      if (changedRows.length > 0) {
-        await tx`
-          UPDATE app.user_stats
-          SET following_count=GREATEST(0,following_count+${following ? 1 : -1}),updated_at=now()
-          WHERE user_id=${followerId}::uuid
-        `;
-        await tx`
-          UPDATE app.user_stats
-          SET followers_count=GREATEST(0,followers_count+${following ? 1 : -1}),updated_at=now()
-          WHERE user_id=${claimedUserId}::uuid
-        `;
-      }
-    } else {
-      changedRows = following
-        ? await tx`
-            INSERT INTO app.social_profile_follows(follower_id,profile_id)
-            VALUES(${followerId}::uuid,${profileId}::uuid)
-            ON CONFLICT DO NOTHING RETURNING follower_id
-          `
-        : await tx`
-            DELETE FROM app.social_profile_follows
-            WHERE follower_id=${followerId}::uuid AND profile_id=${profileId}::uuid
-            RETURNING follower_id
-          `;
-      if (changedRows.length > 0) {
-        await tx`
-          UPDATE app.user_stats
-          SET following_count=GREATEST(0,following_count+${following ? 1 : -1}),updated_at=now()
-          WHERE user_id=${followerId}::uuid
-        `;
-      }
     }
 
     if (changedRows.length === 0) return { changed: false, claimedUserId };
@@ -204,7 +183,7 @@ export async function reconcileGithubProfileForIngestion(
   if (!canonical) {
     const inserted = await tx`
       INSERT INTO app.social_profiles(provider,provider_subject,handle,profile_kind)
-      VALUES ('github',${githubId},${identity.githubHandle},'unknown')
+      VALUES ('github',${githubId},${identity.githubHandle},${identity.kind ?? 'unknown'})
       ON CONFLICT DO NOTHING
       RETURNING profile_id,provider_subject,handle,claimed_by_user_id,status
     `;
@@ -289,6 +268,8 @@ export async function reconcileGithubProfileForIngestion(
     UPDATE app.social_profiles
     SET provider_subject=${githubId},
         handle=${identity.githubHandle},
+        profile_kind=CASE WHEN claimed_by_user_id IS NULL
+          THEN COALESCE(${identity.kind ?? null},profile_kind) ELSE profile_kind END,
         status='active',
         updated_at=now()
     WHERE profile_id=${canonicalId}::uuid
@@ -413,13 +394,17 @@ export async function claimVerifiedGithubProfile(
     }
     const inserted = await tx`
       INSERT INTO app.follows(follower_id,following_id,created_at)
-      VALUES(${followerId}::uuid,${claim.userId}::uuid,${relationship.created_at})
+      SELECT ${followerId}::uuid,${claim.userId}::uuid,${relationship.created_at}::timestamptz
+      WHERE NOT EXISTS (
+        SELECT 1 FROM app.social_exclusions(${followerId}::uuid) hidden(id)
+        WHERE id IN (${followerId}::uuid,${claim.userId}::uuid)
+      )
       ON CONFLICT DO NOTHING RETURNING follower_id
     `;
     if (inserted.length > 0) {
       insertedCount += 1;
     } else {
-      // The same person was already followed directly and externally.
+      // A direct follow already exists or the accounts cannot interact.
       await tx`
         UPDATE app.user_stats
         SET following_count=GREATEST(0,following_count-1),updated_at=now()

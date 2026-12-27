@@ -74,6 +74,24 @@ export const authSessionFences = appSchema.table('auth_session_fences', {
   revokedAt: timestamp('revoked_at', { withTimezone: true }),
 });
 
+export const accountDeletions = appSchema.table('account_deletions', {
+  userId: uuid('user_id').primaryKey(),
+  requestId: uuid('request_id').notNull().unique().defaultRandom(),
+  requestedAt: timestamp('requested_at', { withTimezone: true }).notNull().defaultNow(),
+  status: text('status').notNull().default('pending'),
+  availableAt: timestamp('available_at', { withTimezone: true }).notNull().default(sql`now() + interval '2 minutes'`),
+  attempts: integer('attempts').notNull().default(0),
+  claimToken: uuid('claim_token'),
+  lastError: text('last_error'),
+  completedAt: timestamp('completed_at', { withTimezone: true }),
+}, table => [
+  index('account_deletions_ready').on(table.availableAt, table.userId).where(sql`${table.status}='pending'`),
+  check('account_deletions_status_check', sql`${table.status} IN ('pending','review','complete')`),
+  check('account_deletions_attempts_check', sql`${table.attempts} >= 0`),
+  check('account_deletions_last_error_check', sql`${table.lastError} IN ('retention','profile','storage','auth','verification')`),
+  check('deletion_receipt_state', sql`(${table.completedAt} IS NOT NULL) = (${table.status}='complete') AND (${table.status}='pending' OR ${table.claimToken} IS NULL)`),
+]);
+
 export const userGithubImports = appSchema.table('user_github_imports', {
   userId: uuid('user_id').primaryKey().references(() => appUsers.userId, { onDelete: 'cascade' }),
   revision: bigint('revision', { mode: 'bigint' }).notNull().default(0n),
@@ -86,6 +104,52 @@ export const userGithubImports = appSchema.table('user_github_imports', {
   revokedAt: timestamp('revoked_at', { withTimezone: true }),
   provenance: jsonb('provenance').notNull().default({}), baseline: jsonb('baseline').notNull().default({}), applied: jsonb('applied').notNull().default({}),
 });
+
+export const userBlocks = appSchema.table('user_blocks', {
+  blockerId: uuid('blocker_id').notNull().references(() => appUsers.userId, { onDelete: 'cascade' }),
+  blockedId: uuid('blocked_id').notNull().references(() => appUsers.userId, { onDelete: 'cascade' }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, table => [
+  primaryKey({ columns: [table.blockerId, table.blockedId] }),
+  check('no_self_block', sql`${table.blockerId} <> ${table.blockedId}`),
+  index('user_blocks_incoming').on(table.blockedId, table.blockerId),
+]);
+
+export const safetyReports = appSchema.table('safety_reports', {
+  reportId: uuid('report_id').primaryKey().defaultRandom(),
+  reporterId: uuid('reporter_id').references(() => appUsers.userId, { onDelete: 'set null' }),
+  subjectId: uuid('subject_id').notNull().references(() => appUsers.userId, { onDelete: 'cascade' }),
+  kind: text('kind').notNull(),
+  targetId: uuid('target_id').notNull(),
+  reason: text('reason').notNull(),
+  evidence: jsonb('evidence').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  status: text('status').notNull().default('open'),
+  reviewedAt: timestamp('reviewed_at', { withTimezone: true }),
+  reviewedBy: text('reviewed_by'),
+}, table => [
+  check('no_self_report', sql`${table.reporterId} <> ${table.subjectId}`),
+  check('safety_reports_kind_check', sql`${table.kind} IN ('profile','comment','board')`),
+  check('safety_reports_reason_check', sql`${table.reason} IN ('harassment','hate','spam','sexual','violence','other')`),
+  check('safety_reports_status_check', sql`${table.status} IN ('open','dismissed','restricted','restored')`),
+  check('safety_review_complete', sql`(${table.status}='open' AND ${table.reviewedAt} IS NULL AND ${table.reviewedBy} IS NULL)
+    OR (${table.status}<>'open' AND ${table.reviewedAt} IS NOT NULL AND ${table.reviewedBy} IS NOT NULL)`),
+  uniqueIndex('safety_reports_pending').on(table.reporterId, table.kind, table.targetId).where(sql`${table.status}='open'`),
+  index('safety_reports_reporter_created').on(table.reporterId, table.createdAt),
+  index('safety_reports_queue').on(table.createdAt, table.reportId).where(sql`${table.status}='open'`),
+  index('safety_reports_restricted').on(table.subjectId).where(sql`${table.status}='restricted'`),
+]);
+
+export const safetyAppeals = appSchema.table('safety_appeals', {
+  reportId: uuid('report_id').primaryKey().references(() => safetyReports.reportId, { onDelete: 'cascade' }),
+  explanation: text('explanation').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  reviewedAt: timestamp('reviewed_at', { withTimezone: true }),
+  reviewedBy: text('reviewed_by'),
+}, table => [
+  check('safety_appeals_explanation_check', sql`length(btrim(${table.explanation})) BETWEEN 1 AND 1000`),
+  check('safety_appeal_complete', sql`(${table.reviewedAt} IS NULL) = (${table.reviewedBy} IS NULL)`),
+]);
 
 export const userStats = appSchema.table('user_stats', {
   userId: uuid('user_id').primaryKey().references(() => appUsers.userId, { onDelete: 'cascade' }),
@@ -297,6 +361,7 @@ export const repoStatSnapshots = appSchema.table('repo_stat_snapshots', {
   starCount: integer('star_count').notNull().default(0),
   forkCount: integer('fork_count').notNull().default(0),
   openIssuesCount: integer('open_issues_count').notNull().default(0),
+  isDiscovery: boolean('is_discovery').notNull().default(false),
   observedAt: timestamp('observed_at', { withTimezone: true }).notNull(),
 }, (table) => [uniqueIndex('repo_stat_repo_observed_uidx').on(table.repoId, table.observedAt)]);
 
@@ -629,6 +694,7 @@ export const mlOutbox = telemetrySchema.table('ml_outbox', {
   lastError: text('last_error'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 }, (table) => [
+  index('ml_outbox_account_jobs').on(table.aggregateId).where(sql`${table.jobType} IN ('feedback','onboard')`),
   index('ml_outbox_ready_idx').on(table.status, table.availableAt),
   index('ml_outbox_repository_index_lookup_idx').on(table.aggregateId, table.status, table.createdAt)
     .where(sql`${table.jobType}='repo_index'`),

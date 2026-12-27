@@ -5,6 +5,7 @@ import {
   Animated,
   Easing,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -18,8 +19,9 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useReducedMotion } from 'react-native-reanimated';
 import RenderHtml, {
   defaultSystemFonts,
+  type CustomBlockRenderer,
   type CustomTagRendererRecord,
-} from 'react-native-render-html';
+} from '@native-html/render';
 
 import { REFERENCE_THEME } from '@/constants/theme';
 import { prepareReadmeForDisplay, README_SUMMARY_PENDING } from '@/utils/readme';
@@ -137,6 +139,8 @@ const markdownTagStyles = {
     fontFamily: 'monospace',
     fontSize: 13,
   },
+  th: { minWidth: 132, padding: 8, backgroundColor: '#303033', color: REFERENCE_THEME.text },
+  td: { minWidth: 132, padding: 8, borderBottomWidth: 1, borderColor: REFERENCE_THEME.separator },
   pre: {
     marginVertical: 10,
     padding: 14,
@@ -170,6 +174,14 @@ const markdownTagStyles = {
   },
 } as const;
 
+// Keep the document within the viewport and preserve the renderer’s inline links and styles.
+const WideBlock: CustomBlockRenderer = ({ TDefaultRenderer, ...props }) => (
+  <ScrollView horizontal nestedScrollEnabled style={{ maxWidth: '100%' }}
+    tabIndex={Platform.OS === 'web' ? 0 : undefined}>
+    <TDefaultRenderer {...props} />
+  </ScrollView>
+);
+
 export function ReadmePopup(props: ReadmePopupProps) {
   return props.isVisible ? <VisibleReadmePopup {...props} /> : null;
 }
@@ -197,6 +209,8 @@ function VisibleReadmePopup({
   const closingRef = useRef(false);
   const [media, setMedia] = useState<{kind:'video';url:string}|{kind:'image';url:string;alt:string}|null>(null);
   const markdownRenderers = useMemo<CustomTagRendererRecord>(() => ({
+    table: WideBlock,
+    pre: WideBlock,
     img: (props: React.ComponentProps<typeof SafeReadmeImageRenderer>) => {
       const url = props.tnode.attributes.src;
       const alt = props.tnode.attributes.alt ?? '';
@@ -328,9 +342,9 @@ function VisibleReadmePopup({
   };
 
   const compact = height < 700;
-  const top = compact ? Math.max(insets.top + 10, 44) : Math.max(74, insets.top + 20);
-  const bottom = compact ? Math.max(insets.bottom + 72, 84) : Math.max(100, insets.bottom + 66);
-  const cardWidth = Math.min(width - 32, 488);
+  const top = compact ? Math.max(insets.top + 10, 20) : Math.max(74, insets.top + 20);
+  const bottom = compact ? Math.max(insets.bottom + 12, 20) : Math.max(52, insets.bottom + 24);
+  const cardWidth = Math.min(width - 32, 720);
 
   return (
     <Modal
@@ -343,8 +357,8 @@ function VisibleReadmePopup({
     >
       <View style={styles.root}>
         <Pressable
-          accessibilityLabel={contentKind === 'summary' ? 'Close README summary' : 'Close README'}
-          accessibilityRole="button"
+          accessible={false}
+          focusable={false}
           onPress={closeAnimated}
           style={StyleSheet.absoluteFill}
         >
@@ -383,12 +397,15 @@ function VisibleReadmePopup({
           </View>
 
           <ScrollView
+            tabIndex={Platform.OS === 'web' ? 0 : undefined}
             contentContainerStyle={styles.content}
             keyboardShouldPersistTaps="handled"
             showsVerticalScrollIndicator={false}
           >
             <Animated.View style={contentAnimationStyle}>
-              <Text style={styles.repoTitle}>{title}</Text>
+              {(contentKind === 'summary' || !/<h1\b/i.test(markdownHtml)) && (
+                <Text accessibilityRole="header" style={styles.repoTitle}>{title}</Text>
+              )}
               {loading ? <Text style={styles.repoTitle} accessibilityLiveRegion="polite">Loading README…</Text>
                 : errorMessage ? <View>
                   <Text style={styles.repoTitle} accessibilityRole="alert">{errorMessage}</Text>
@@ -451,7 +468,7 @@ function VisibleReadmePopup({
 
 const styles = StyleSheet.create({
   retryButton: {
-    minHeight: 44,
+    minHeight: 48,
     alignSelf: 'flex-start',
     justifyContent: 'center',
   },
@@ -505,9 +522,9 @@ const styles = StyleSheet.create({
     letterSpacing: 0.3,
   },
   closeButton: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
+    width: 48,
+    height: 48,
+    borderRadius: 24,
     backgroundColor: REFERENCE_THEME.controlStrong,
     alignItems: 'center',
     justifyContent: 'center',

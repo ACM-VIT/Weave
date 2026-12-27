@@ -102,7 +102,7 @@ export function startup({
       },
     },
     'expo-router/head': () => null,
-    'react-native': { View: 'View', Text: 'Text', Pressable: 'Pressable', ActivityIndicator: 'ActivityIndicator', TouchableOpacity: 'TouchableOpacity' },
+    'react-native': { AppState: {currentState: 'active'}, View: 'View', Text: 'Text', Pressable: 'Pressable', ActivityIndicator: 'ActivityIndicator', TouchableOpacity: 'TouchableOpacity' },
     '../constants/theme': { REFERENCE_THEME: { background: '#000', text: '#fff', textSecondary: '#aaa', accent: '#30D158' } },
     'expo-font': {
       useFonts: () => {

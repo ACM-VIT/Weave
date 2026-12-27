@@ -163,9 +163,8 @@ integration('private scoring persistence enforces exact bytes, atomic retries, r
 
     // Inject an actual server error whose DETAIL contains the private binding
     // parameter. The public adapter error must retain neither it nor its cause.
-    const migration=readFileSync(new URL('../../../database/migrations/0042_private_scoring_provenance.sql',import.meta.url),'utf8');
-    const functionStart=migration.indexOf('CREATE OR REPLACE FUNCTION private_scoring.persist_generation');
-    const functionEnd=migration.indexOf('\n$$;',functionStart)+4;
+    // Restore the migrated function, including later search_path hardening.
+    const [original] = await admin`SELECT pg_get_functiondef('private_scoring.persist_generation(text)'::regprocedure) AS ddl`;
     try {
       await admin.unsafe(`CREATE OR REPLACE FUNCTION private_scoring.persist_generation(payload_text text)
         RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
@@ -176,7 +175,7 @@ integration('private scoring persistence enforces exact bytes, atomic retries, r
         assert.equal('cause' in error,false); assert.equal(JSON.stringify(error).includes(golden.packet.input_base64),false);
         assert.equal(String(error).includes(golden.packet.input_base64),false); return true;
       });
-    } finally { await admin.unsafe(migration.slice(functionStart,functionEnd)); }
+    } finally { await admin.unsafe(original.ddl); }
     const [after] = await admin`SELECT input_bytes,stage_bytes FROM private_scoring.scoring_inputs WHERE generation_id=${selector.generationId}::uuid`;
     assert.deepEqual(after.input_bytes, stored.input_bytes); assert.deepEqual(after.stage_bytes, stored.stage_bytes);
   } finally {

@@ -10,6 +10,17 @@ export interface MlRuntimeConfig {
   maxResponseBytes: number;
 }
 
+/** The deletion worker must never grant destructive authority to a serving credential. */
+export function erasureCapability(environment: Readonly<Record<string, string | undefined>> = process.env): string {
+  const value = environment.ACCOUNT_ERASURE_CAPABILITY;
+  if (!value || !/^[a-f0-9]{64}$/.test(value)
+      || [environment.INTERNAL_API_SECRET, environment.INTERNAL_API_SECRET_PREVIOUS,
+        environment.SCORING_CAPTURE_CAPABILITY].includes(value)) {
+    throw new Error('A dedicated account erasure credential is required.');
+  }
+  return value;
+}
+
 function positiveInt(name: string, fallback: number): number {
   const value = Number(process.env[name]);
   return Number.isInteger(value) && value > 0 ? value : fallback;

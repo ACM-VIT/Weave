@@ -13,11 +13,10 @@ function TrendingRepoCard({ repo, rank, onPress }: { repo: RepositoryDetail; ran
     style={({ pressed }) => ({ padding: podium ? 18 : 14, borderRadius: 16, backgroundColor: '#1C1C1E',
       borderWidth: 1, borderColor: podium ? accent : '#3A3A3C', opacity: pressed ? 0.75 : 1,
       flexDirection: 'row', alignItems: 'flex-start', gap: 12 })}>
-    {position ? <Text style={{ width: podium ? 38 : 28, color: podium ? accent : '#A0A0AA', fontSize: podium ? 32 : 18, fontWeight: '800', fontVariant: ['tabular-nums'] }}>{position}</Text> : null}
-    <View style={{ flex: 1, gap: 5 }}>
-      {podium ? <Text style={{ color: accent, fontSize: 11, fontWeight: '700', letterSpacing: 1 }}>TOP {position} · TRENDING</Text> : null}
-      <Text numberOfLines={1} style={{ color: '#FFFFFF', fontSize: podium ? 18 : 15, fontWeight: '700' }}>{repo.fullName}</Text>
-      <Text numberOfLines={podium ? 2 : 1} style={{ color: '#B8B8C0', fontSize: 13, lineHeight: 19 }}>{repo.readmeSummary || repo.description || README_SUMMARY_PENDING}</Text>
+    {position ? <Text style={{ minWidth: 24, textAlign: 'center', color: podium ? accent : '#A0A0AA', fontSize: podium ? 25 : 17, fontWeight: '800', fontVariant: ['tabular-nums'] }}>{position}</Text> : null}
+    <View style={{ flex: 1, minWidth: 0, gap: 6 }}>
+      <Text numberOfLines={3} style={{ color: '#FFFFFF', fontSize: podium ? 18 : 16, fontFamily: 'NataSans-SemiBold' }}>{repo.fullName}</Text>
+      <Text numberOfLines={podium ? 3 : 2} style={{ color: '#C0C0CA', fontFamily: 'NataSans-Regular', fontSize: 13, lineHeight: 19 }}>{repo.readmeSummary || repo.description || README_SUMMARY_PENDING}</Text>
       <Text numberOfLines={2} style={{ color: '#B8B8C0', fontSize: 12, lineHeight: 18 }}>
         {repo.primaryLanguage ? `${repo.primaryLanguage}  ·  ` : ''}★ {formatCompactCount(repo.stats.stars)}  ·  {formatCompactCount(repo.stats.forks)} forks
         {typeof velocity === 'number' && Number.isFinite(velocity) ? `  ·  ${velocity.toFixed(1)} momentum` : ''}

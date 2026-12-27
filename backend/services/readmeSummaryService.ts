@@ -1,4 +1,6 @@
 import { isTransientReadmeStorageError } from './readmeStorageErrors.js';
+import { marked } from 'marked';
+import { summarizeDescription } from './summaryService.js';
 import type { Sql, TransactionSql } from 'postgres';
 import {
   README_SUMMARY_FORMAT_VERSION, README_SUMMARY_PROMPT_VERSION,
@@ -160,8 +162,30 @@ export function readmeSummaryProjection(repoAlias: string, contentAlias: string)
     LIMIT 1) AS readme_digest`;
 }
 
+/** A short quotation for the settled card only. Never persisted as a generated artifact. */
+function readmeExcerpt(prefix: string | null, description: string | null): string | null {
+  if (!prefix) return null;
+  const parser = new marked.Parser();
+  parser.textRenderer.image = () => '';
+  parser.textRenderer.html = () => ' ';
+  parser.textRenderer.br = () => ' ';
+  const comparable = (value: string) => value.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+  const purpose = comparable(description ?? '');
+  for (const block of marked.lexer(prefix)) {
+    if (block.type !== 'paragraph' || !block.tokens || /<(?:script|style)\b/i.test(block.raw)) continue;
+    const text = parser.parseInline(block.tokens, parser.textRenderer).replace(/\s+/g, ' ').trim();
+    // Reference-style badges may have their link definitions beyond the bounded prefix.
+    if (text.length < 40 || /https?:\/\/|[<>]|!\[|\]\[|\b(?:npm|pip|brew|cargo) install\b/i.test(text)
+      || comparable(text) === purpose) continue;
+    const excerpt = summarizeDescription(text);
+    return excerpt === prefix.trim() ? null : excerpt;
+  }
+  return null;
+}
+
 export async function getReadmeSummaryStatus(repoId: string, db: Sql = sqlClient) {
   const rows = await db.unsafe(`SELECT ${readmeSummaryProjection('repo','content')},content.content_version,
+    LEFT(content.readme,4096) AS readme_prefix,content.description,
     (SELECT job.status FROM telemetry.readme_summary_jobs job WHERE job.repo_id=repo.repo_id
       AND job.content_version=content.content_version AND job.content_hash=content.content_hash
       AND job.prompt_version=$2 ORDER BY created_at DESC LIMIT 1) AS job_status
@@ -174,5 +198,6 @@ export async function getReadmeSummaryStatus(repoId: string, db: Sql = sqlClient
       : row.job_status==='claimed' ? 'processing' : row.job_status==='failed' ? 'failed' : 'unavailable',
     content_version: Number(row.content_version),
     summary: row.readme_digest ?? null,
+    excerpt: row.readme_digest ? null : readmeExcerpt(row.readme_prefix, row.description),
   };
 }

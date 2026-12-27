@@ -1,55 +1,48 @@
-import React from 'react';
 import { Pressable, Text, View } from 'react-native';
-import { TabName } from '../../types';
+import type { TabName } from '@/types';
 
-const TABS: TabName[] = ['Latest', 'Trending'];
+type Tab<T> = { id: T; label: string; shortLabel?: string };
+const browseTabs: Tab<TabName>[] = [
+  { id: 'Latest', label: 'Latest' },
+  { id: 'Trending', label: 'Trending' },
+];
 
-interface TabBarProps {
-  activeTab: TabName;
-  onTabChange: (tab: TabName) => void;
+type TabsProps<T extends string> = {
+  tabs: Tab<T>[];
+  value: T;
+  onChange: (id: T) => void;
+  onIntent?: (id: T) => void;
+};
+
+export function ExploreTabs<T extends string>({ tabs, value, onChange, onIntent }: TabsProps<T>) {
+  return <View style={{ paddingHorizontal: 20, paddingTop: 12 }}>
+    <View accessibilityRole="tablist" style={{ flexDirection: 'row', gap: 4, padding: 3, borderRadius: 13, backgroundColor: '#171719' }}>
+      {tabs.map(tab => {
+        const selected = value === tab.id;
+        return <Pressable cssInterop={false} key={tab.id} accessibilityRole="tab" accessibilityLabel={tab.label}
+          accessibilityState={{ selected }} aria-selected={selected}
+          onPressIn={() => { if (!selected) onIntent?.(tab.id); }} onPress={() => onChange(tab.id)}
+          style={({ pressed }) => ({
+            flex: 1, minWidth: 0, minHeight: 48, paddingVertical: 6, paddingHorizontal: 2, borderRadius: 10,
+            alignItems: 'center', justifyContent: 'center',
+            backgroundColor: selected ? '#2C392F' : pressed ? '#252527' : 'transparent',
+          })}>
+          <Text style={{ textAlign: 'center', fontFamily: selected ? 'NataSans-Bold' : 'NataSans-Medium',
+            color: selected ? '#97F0AE' : '#C2C2CA', fontSize: 13 }}>
+            {tab.shortLabel ?? tab.label}
+          </Text>
+        </Pressable>;
+      })}
+    </View>
+  </View>;
 }
 
-export default function TabBar({ activeTab, onTabChange }: TabBarProps): React.JSX.Element {
-  return (
-    <View style={{ paddingTop: 12, paddingHorizontal: 20 }}>
-      <View
-        style={{
-          flexDirection: 'row',
-          backgroundColor: 'rgba(118, 118, 128, 0.18)',
-          borderRadius: 9,
-          padding: 2,
-        }}
-      >
-        {TABS.map((tab) => {
-          const isActive = activeTab === tab;
+type TabBarProps = {
+  activeTab: TabName;
+  onTabIntent?: (tab: TabName) => void;
+  onTabChange: (tab: TabName) => void;
+};
 
-          return (
-            <Pressable
-              key={tab}
-              onPress={() => onTabChange(tab)}
-              style={{
-                flex: 1,
-                height: 30,
-                borderRadius: 7,
-                alignItems: 'center',
-                justifyContent: 'center',
-                backgroundColor: isActive ? 'rgb(99, 99, 102)' : 'transparent',
-                boxShadow: isActive ? '0 2px 6px rgba(0, 0, 0, 0.3)' : 'none',
-              }}
-            >
-              <Text
-                style={{
-                  color: isActive ? 'rgb(255, 255, 255)' : 'rgba(235, 235, 245, 0.6)',
-                  fontSize: 13,
-                  fontWeight: '600',
-                }}
-              >
-                {tab}
-              </Text>
-            </Pressable>
-          );
-        })}
-      </View>
-    </View>
-  );
+export default function TabBar({ activeTab, onTabChange, onTabIntent }: TabBarProps) {
+  return <ExploreTabs tabs={browseTabs} value={activeTab} onChange={onTabChange} onIntent={onTabIntent} />;
 }

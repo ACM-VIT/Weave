@@ -33,6 +33,30 @@ describe("access token owner", () => {
     assert.equal(selectCurrentSessionToken(oldToken, null), null);
     assert.equal(selectCurrentSessionToken('opaque', 'opaque'), 'opaque');
   });
+
+  test('a follow action cannot use another viewer’s token or accept an unconfirmed change', async () => {
+    const { loadSource } = await import('./support/startup-harness');
+    const sessions = await import('../src/api/session-lifecycle');
+    let token = tokenFor('other', 'session');
+    let status = 200;
+    const sent: string[] = [];
+    const client = { apiV2Raw: async (path: string, options: RequestInit) => {
+      sent.push(options.method + ' ' + path);
+      return { response: { status } };
+    } };
+    const requests = loadSource('src/api/owner-request.ts', {
+      './client': client, './session-lifecycle': sessions,
+      '../utils/storage': { getStorageItem: async () => token },
+    });
+    const { setFollowing } = loadSource('src/api/connections.ts', { './owner-request': requests });
+    await assert.rejects(setFollowing('viewer', { userId: 'target' }, true), sessions.SessionChangedError);
+    assert.deepEqual(sent, []);
+    token = tokenFor('viewer', 'rotated');
+    await assert.rejects(setFollowing('viewer', { userId: 'target' }, true), /not confirmed/);
+    status = 204;
+    await setFollowing('viewer', { profileId: 'external' }, false);
+    assert.deepEqual(sent, ['PUT /users/target/follow', 'DELETE /profiles/external/follow']);
+  });
 });
 
 describe("account query cache", () => {
@@ -144,4 +168,42 @@ test('GitHub reconnection confirms only the current account and retires an old p
   finish({type:'success',url:'callback'});
   await assert.rejects(stale,{name:'SessionChangedError'});
   assert.equal(calls.length,1,'an old account cannot complete after another account signs in');
+});
+
+test('a late deletion receipt cleans only the former account without retiring or notifying the new viewer', async t => {
+  const { loadSource, deferred } = await import('./support/startup-harness');
+  const lifecycle = new SessionLifecycle();
+  const sessions = { ...await import('../src/api/session-lifecycle'), authSessionLifecycle: lifecycle };
+  const token = (userId: string) => `header.${Buffer.from(JSON.stringify({ userId })).toString('base64url')}.signature`;
+  const storage = new Map([['access_token', token('alice')]]);
+  const device = {
+    getStorageItemStrict: async (key: string) => storage.get(key) ?? null,
+    setStorageItem: async (key: string, value: string) => { storage.set(key, value); },
+    removeStorageItem: async (key: string) => { storage.delete(key); },
+  };
+  const transitions = loadSource('src/api/session-transitions.ts', {
+    '../utils/storage': device, './session-lifecycle': sessions,
+  });
+  const removed: string[] = [];
+  const remove = async (owner: string) => { removed.push(owner); };
+  const service = loadSource('src/services/accountDeletion.ts', {
+    '@/api/config': { API_URL: 'https://api.example.invalid' },
+    '@/api/access-token-owner': await import('../src/api/access-token-owner'),
+    '@/api/session-lifecycle': sessions, '@/api/session-transitions': transitions, '@/utils/storage': device,
+    '@/api/feed-sessions': { removeDeletedFeedSessions: remove },
+    './activityOutboxClient': { retireActivityOutbox: remove },
+    './pinnedRepositoryStorage': { removeDeletedAccountPins: remove },
+  });
+  const response = deferred<Response>();
+  const started = deferred<void>();
+  t.mock.method(globalThis, 'fetch', () => { started.resolve(); return response.promise; });
+  const generation = lifecycle.currentGeneration();
+  const request = service.requestAccountDeletion('alice', generation);
+  await started.promise;
+  lifecycle.retire(generation);
+  storage.set('access_token', token('bob'));
+  response.resolve(Response.json({ data: { request_id: 'accepted' } }, { status: 202 }));
+  assert.equal(await request, null);
+  assert.equal(storage.get('access_token'), token('bob'));
+  assert.deepEqual(removed, ['alice', 'alice', 'alice']);
 });

@@ -2,10 +2,19 @@ export type SavedUserProfileAttributes = {
     username: string;
     full_name: string | null;
     bio: string | null;
-    avatar_url?: string | null;
+    profile_version: string;
 };
 export function mergeSavedUserProfile<T extends Record<string, unknown>>(current: T | null, saved: SavedUserProfileAttributes): T | null {
-    return current ? { ...current, ...saved } : null;
+    if (!current || !canApplyVersion(current, saved.profile_version)) return current;
+    return { ...current, ...saved };
+}
+
+function canApplyVersion(current: Record<string, unknown>, version: string): boolean {
+    try {
+        return BigInt(version) >= BigInt(String(current.profile_version ?? 0));
+    } catch {
+        return false;
+    }
 }
 /** Apply cosmetic upload results only to their original account and generation. */
 export function mergeSavedAvatar<T extends Record<string, unknown>>(current: T | null, owner: string, generationIsCurrent: boolean, saved: {
@@ -14,13 +23,7 @@ export function mergeSavedAvatar<T extends Record<string, unknown>>(current: T |
 }): T | null {
     if (!current || !generationIsCurrent || current.user_id !== owner)
         return current;
-    try {
-        if (BigInt(String(current.profile_version ?? 0)) > BigInt(saved.profile_version))
-            return current;
-    }
-    catch {
-        return current;
-    }
+    if (!canApplyVersion(current, saved.profile_version)) return current;
     return { ...current, avatar_url: saved.avatar_url, profile_version: saved.profile_version };
 }
 /** A GET started before an upload may settle after its confirmed mutation. */

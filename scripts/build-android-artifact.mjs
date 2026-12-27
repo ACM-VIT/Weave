@@ -13,12 +13,16 @@ import {
   renameSync,
   rmSync,
 } from 'node:fs';
-import { isIP } from 'node:net';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import plugins from 'expo/config-plugins.js';
+import releaseOrigins from './release-origins.cjs';
 import { preflightOAuthContract } from './oauth-contract-preflight.mjs';
+
+const { validatedBackendUrl, repositoryLinkHost } = releaseOrigins;
+export { validatedBackendUrl };
 
 const DEFAULT_BACKEND_URL = 'https://weave-backend.krishang.dev/api';
 const DEFAULT_ANDROID_ARCHITECTURES = 'armeabi-v7a,arm64-v8a';
@@ -49,6 +53,9 @@ Environment:
   WEAVE_ARTIFACT_BACKEND_URL
               Optional HTTPS API base URL ending in /api. The build defaults to
               ${DEFAULT_BACKEND_URL} and always overrides EXPO_PUBLIC_BACKEND_URL.
+  WEAVE_ARTIFACT_WEB_URL
+              Required public HTTPS website origin for repository share links.
+              Always overrides EXPO_PUBLIC_WEB_URL, including local .env values.
   WEAVE_ARTIFACT_JAVA_HOME
               Optional JDK 17 home. The script otherwise checks JAVA_HOME and
               common Homebrew/macOS JDK 17 locations.
@@ -79,72 +86,43 @@ export function parseArguments(arguments_) {
   return { help: false, shouldPrebuild };
 }
 
-function isPrivateArtifactHostname(rawHostname) {
-  const hostname = rawHostname.trim().toLowerCase()
-    .replace(/^\[|\]$/g, '')
-    .replace(/\.$/, '');
-  if (!hostname) return true;
-  if (
-    hostname === 'localhost'
-    || hostname.endsWith('.localhost')
-    || hostname.endsWith('.local')
-    || hostname.endsWith('.internal')
-    || hostname.endsWith('.home.arpa')
-  ) return true;
-
-  const ipVersion = isIP(hostname);
-  if (ipVersion === 4) {
-    const [first, second] = hostname.split('.').map(Number);
-    return first === 0
-      || first === 10
-      || first === 127
-      || (first === 100 && second >= 64 && second <= 127)
-      || (first === 169 && second === 254)
-      || (first === 172 && second >= 16 && second <= 31)
-      || (first === 192 && second === 168);
-  }
-  if (ipVersion === 6) {
-    return hostname === '::'
-      || hostname === '::1'
-      || /^f[cd]/.test(hostname)
-      || /^fe[89ab]/.test(hostname)
-      || hostname.startsWith('::ffff:');
-  }
-  return !hostname.includes('.');
+export function artifactPublicUrls(environment = process.env) {
+  const host = repositoryLinkHost(environment.WEAVE_ARTIFACT_WEB_URL);
+  if (!host) throw new Error('Artifact web URL must be a public HTTPS origin for repository links.');
+  return {
+    EXPO_PUBLIC_BACKEND_URL: validatedBackendUrl(environment.WEAVE_ARTIFACT_BACKEND_URL ?? DEFAULT_BACKEND_URL),
+    EXPO_PUBLIC_WEB_URL: `https://${host}`,
+  };
 }
 
-export function validatedBackendUrl(value) {
-  const candidate = value.trim();
-  if (!candidate || /MISSING_CONFIG/i.test(candidate)) {
-    throw new Error('Artifact backend URL must be configured and cannot contain MISSING_CONFIG.');
-  }
+// The JS bundle can point at a new host even when Gradle reuses an old prebuild.
+export function verifyAndroidRepositoryLink(manifest, publicUrls) {
+  const activity = plugins.AndroidConfig.Manifest.getMainActivityOrThrow(manifest);
+  const host = repositoryLinkHost(publicUrls.EXPO_PUBLIC_WEB_URL);
+  const matches = host && activity['intent-filter']?.some(filter =>
+    filter.$?.['android:autoVerify'] === 'true'
+    && filter.action?.some(action => action.$['android:name'] === 'android.intent.action.VIEW')
+    && filter.data?.some(({ $: data }) => data['android:host'] === host
+      && data['android:scheme'] === 'https' && data['android:pathPrefix'] === '/repository/'));
+  if (!matches) throw new Error('Android repository link differs from the public web URL. Re-run with --prebuild.');
+}
 
-  let parsed;
-  try {
-    parsed = new URL(candidate);
-  } catch {
-    throw new Error('Artifact backend URL must be a valid absolute URL.');
+export function verifyBundlePublicUrls(bundleBytes, publicUrls) {
+  for (const [name, value] of Object.entries(publicUrls)) {
+    if (!bundleBytes.includes(Buffer.from(value, 'utf8'))) {
+      throw new Error(`Release bundle verification failed: ${name === 'EXPO_PUBLIC_WEB_URL' ? 'web URL' : 'backend URL'} ${value} is not embedded.`);
+    }
   }
-
-  if (parsed.protocol !== 'https:') {
-    throw new Error('Artifact backend URL must use HTTPS; cleartext HTTP is rejected.');
+  for (const forbiddenValue of [
+    'http://MISSING_CONFIG',
+    'http://localhost:3000',
+    'https://localhost:3000',
+    'http://127.0.0.1:3000',
+  ]) {
+    if (bundleBytes.includes(Buffer.from(forbiddenValue, 'utf8'))) {
+      throw new Error(`Release bundle verification failed: ${forbiddenValue} is embedded.`);
+    }
   }
-  if (!parsed.hostname || parsed.username || parsed.password
-    || isPrivateArtifactHostname(parsed.hostname)) {
-    throw new Error(
-      'Artifact backend URL must have a public hostname and cannot contain credentials.',
-    );
-  }
-  if (parsed.search || parsed.hash) {
-    throw new Error('Artifact backend URL cannot contain query parameters or a fragment.');
-  }
-
-  parsed.pathname = parsed.pathname.replace(/\/+$/, '');
-  if (!parsed.pathname.endsWith('/api')) {
-    throw new Error('Artifact backend URL must end in /api.');
-  }
-
-  return parsed.toString().replace(/\/$/, '');
 }
 
 export function validatedAndroidArchitectures(value) {
@@ -294,9 +272,8 @@ async function main() {
   else if (process.env.WEAVE_ANDROID_SIGNING_ENV) throw new Error('The configured release-signing environment file is missing.');
   const signing = validatedSigningEnvironment();
 
-  const backendUrl = validatedBackendUrl(
-    process.env.WEAVE_ARTIFACT_BACKEND_URL ?? DEFAULT_BACKEND_URL,
-  );
+  const publicUrls = artifactPublicUrls();
+  const backendUrl = publicUrls.EXPO_PUBLIC_BACKEND_URL;
   const androidArchitectures = validatedAndroidArchitectures(
     process.env.WEAVE_ARTIFACT_ANDROID_ARCHITECTURES ?? DEFAULT_ANDROID_ARCHITECTURES,
   );
@@ -309,7 +286,7 @@ async function main() {
     ...process.env,
     WEAVE_ANDROID_KEYSTORE: signing.keystorePath,
     WEAVE_ANDROID_CERT_SHA256: signing.certificateSha256,
-    EXPO_PUBLIC_BACKEND_URL: backendUrl,
+    ...publicUrls,
     JAVA_HOME: javaHome,
     NODE_ENV: 'production',
     PATH: `${path.join(javaHome, 'bin')}${path.delimiter}${process.env.PATH ?? ''}`,
@@ -318,6 +295,7 @@ async function main() {
   };
 
   console.log(`Building signed release APK against ${backendUrl}`);
+  console.log(`Using public share origin: ${publicUrls.EXPO_PUBLIC_WEB_URL}`);
   console.log(`Using JDK 17 from ${javaHome}`);
   console.log(`Building Android ABI(s): ${androidArchitectures}`);
 
@@ -349,6 +327,11 @@ async function main() {
       'android/gradlew is missing. Re-run with --prebuild to generate the Android project.',
     );
   }
+
+  const manifest = await plugins.AndroidConfig.Manifest.readAndroidManifestAsync(
+    path.join(REPOSITORY_ROOT, 'android', 'app', 'src', 'main', 'AndroidManifest.xml'),
+  );
+  verifyAndroidRepositoryLink(manifest, publicUrls);
 
   const releaseBundle = path.join(
     REPOSITORY_ROOT,
@@ -383,19 +366,7 @@ async function main() {
     throw new Error(`Gradle succeeded but the release bundle was not found at ${releaseBundle}.`);
   }
   const bundleBytes = readFileSync(releaseBundle);
-  if (!bundleBytes.includes(Buffer.from(backendUrl, 'utf8'))) {
-    throw new Error(`Release bundle verification failed: ${backendUrl} is not embedded.`);
-  }
-  for (const forbiddenValue of [
-    'http://MISSING_CONFIG',
-    'http://localhost:3000',
-    'https://localhost:3000',
-    'http://127.0.0.1:3000',
-  ]) {
-    if (bundleBytes.includes(Buffer.from(forbiddenValue, 'utf8'))) {
-      throw new Error(`Release bundle verification failed: ${forbiddenValue} is embedded.`);
-    }
-  }
+  verifyBundlePublicUrls(bundleBytes, publicUrls);
 
   const gradleOutput = path.join(
     REPOSITORY_ROOT,
@@ -433,6 +404,7 @@ async function main() {
   const digest = await sha256File(artifactPath);
   console.log(`\nArtifact: ${path.relative(REPOSITORY_ROOT, artifactPath)}`);
   console.log(`Verified backend: ${backendUrl}`);
+  console.log(`Verified share origin: ${publicUrls.EXPO_PUBLIC_WEB_URL}`);
   console.log(`Verified package: ${metadata.packageName} (${metadata.versionCode})`);
   console.log(`Signing certificate SHA-256: ${metadata.certificateSha256}`);
   console.log(`SHA-256: ${digest}`);

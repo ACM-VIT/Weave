@@ -151,22 +151,25 @@ try {
     if (!functions.has(qualified)) missing.push(`function:${qualified}`);
   }
 
-  const wakeTriggers = await client`
-    SELECT relation.relname AS table_name,trigger.tgname AS name,procedure.proname AS function_name
+  const serviceTriggers = await client`
+    SELECT namespace.nspname AS schema_name,relation.relname AS table_name,trigger.tgname AS name,procedure.proname AS function_name
     FROM pg_trigger trigger JOIN pg_class relation ON relation.oid=trigger.tgrelid
     JOIN pg_namespace namespace ON namespace.oid=relation.relnamespace
     JOIN pg_proc procedure ON procedure.oid=trigger.tgfoid
     JOIN pg_namespace function_namespace ON function_namespace.oid=procedure.pronamespace
-      AND function_namespace.nspname='telemetry'
-    WHERE namespace.nspname='telemetry' AND NOT trigger.tgisinternal AND trigger.tgenabled IN ('O','A')
+      AND function_namespace.nspname=namespace.nspname
+    WHERE namespace.nspname IN ('app','telemetry') AND NOT trigger.tgisinternal AND trigger.tgenabled IN ('O','A')
   `;
-  for (const [table,name,fn] of [
-    ['ml_outbox','ml_outbox_wake','notify_worker_ready'],
-    ['feed_prewarm_jobs','feed_prewarm_wake','notify_worker_ready'],
-    ['ml_outbox','ml_outbox_onboarding_prewarm','schedule_onboarding_prewarm'],
+  for (const [schema,table,name,fn] of [
+    ['app','users','prevent_account_revival','prevent_account_revival'],
+    ['app','users','retire_account_data','retire_account_data'],
+    ['app','account_deletions','check_account_retirement','check_account_retirement'],
+    ['telemetry','ml_outbox','ml_outbox_wake','notify_worker_ready'],
+    ['telemetry','feed_prewarm_jobs','feed_prewarm_wake','notify_worker_ready'],
+    ['telemetry','ml_outbox','ml_outbox_onboarding_prewarm','schedule_onboarding_prewarm'],
   ]) {
-    if (!wakeTriggers.some(row => row.table_name === table && row.name === name && row.function_name === fn)) {
-      missing.push(`trigger:telemetry.${table}.${name}`);
+    if (!serviceTriggers.some(row => row.schema_name === schema && row.table_name === table && row.name === name && row.function_name === fn)) {
+      missing.push(`trigger:${schema}.${table}.${name}`);
     }
   }
 
@@ -244,9 +247,25 @@ try {
     missing.push('prohibited-grant:unrestricted-runtime-retention');
   }
 
+  const [erasure] = await client`
+    SELECT has_column_privilege('ghsocial_backend','app.account_deletions','user_id','INSERT')
+      AND has_column_privilege('ghsocial_account_erasure','app.account_deletions','claim_token','UPDATE')
+      AND has_function_privilege('ghsocial_account_erasure','app.requires_retention_review(uuid)','EXECUTE') AS admitted,
+      has_any_column_privilege('ghsocial_backend','app.account_deletions','UPDATE')
+      OR has_function_privilege('ghsocial_backend','app.requires_retention_review(uuid)','EXECUTE')
+      OR has_any_column_privilege('ghsocial_account_erasure','app.account_deletions','INSERT')
+      OR has_column_privilege('ghsocial_account_erasure','app.account_deletions','user_id','UPDATE')
+      OR has_table_privilege('ghsocial_account_erasure','app.users','DELETE')
+      OR has_column_privilege('ghsocial_backend','app.safety_reports','status','UPDATE')
+      OR has_column_privilege('ghsocial_backend','app.safety_reports','evidence','SELECT') AS overprivileged
+  `;
+  if (!erasure.admitted || erasure.overprivileged) missing.push('role-separation:account-safety');
+
   const retentionPaths = await client`
     SELECT required.signature,p.proconfig
     FROM (VALUES ('telemetry.prune_runtime_history(integer,integer)'),
+      ('app.requires_retention_review(uuid)'), ('app.retire_account_data()'),
+      ('app.check_account_retirement()'), ('app.prevent_account_revival()'),
       ('telemetry.prune_model_transients(integer)'),
       ('private_scoring.purge_scoring_private(integer)'),
       ('private_scoring.persist_generation(text)'),

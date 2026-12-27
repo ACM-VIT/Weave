@@ -1,8 +1,9 @@
+import safetyRoutes from './safetyRoutes.js';
 import { confirmGithubReconnect } from '../controllers/githubReconnectController.js';
 import { profileAvatarRoutes } from '../runtime/profileAvatar.js';
 import { createFeedIntentSessionRouter } from './feedIntentSessionRoutes.js';
 import { Router } from 'express';
-import { requireAuth } from '../middlewares/authMiddleware.js';
+import { requireActiveAccount } from '../middlewares/activeAccount.js';
 import * as product from '../controllers/productV2Controller.js';
 import { search } from '../controllers/searchController.js';
 import { createGithubImportRouter } from './githubImportRoutes.js';
@@ -10,7 +11,8 @@ import { githubUnlinkRoutes } from '../runtime/githubUnlink.js';
 
 const router = Router();
 router.get('/repositories/:repoId/share', product.getRepositoryShare);
-router.use(requireAuth);
+router.use(requireActiveAccount);
+router.use('/safety', safetyRoutes);
 router.post('/onboarding/github-reconnect', confirmGithubReconnect);
 router.use('/users/me/avatar', profileAvatarRoutes);
 router.use('/feed-sessions',createFeedIntentSessionRouter());

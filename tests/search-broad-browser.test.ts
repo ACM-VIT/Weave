@@ -17,25 +17,25 @@ export async function buildExploreBrowser(directory: string) {
     window.fixture.change=(values)=>{Object.assign(window.fixture,values);window.dispatchEvent(new Event('fixture-change'));};
     createRoot(document.getElementById('panel-frame')).render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><TestNavigation><AppNavigationStack/></TestNavigation></QueryClientProvider>);
   `},outfile:path.join(directory,'bundle.js'),bundle:true,platform:'browser',format:'iife',jsx:'automatic',
-    alias:{'react-native':'react-native-web','lucide-react-native':path.resolve('node_modules/lucide-react-native/dist/esm/icons/index.mjs')},loader:{'.css':'empty','.png':'dataurl'},
+    alias:{'react-native':'react-native-web'},loader:{'.css':'empty','.png':'dataurl'},
     resolveExtensions:['.web.tsx','.tsx','.web.ts','.ts','.web.js','.js','.json'],define:{'process.env.NODE_ENV':'"development"',global:'globalThis',__DEV__:'true'},
     plugins:[{name:'explicit-search-platform-transport',setup(builder){
       const stubs={
         auth:"import{useEffect,useState}from'react';export function useAuth(){const[,update]=useState(0);useEffect(()=>{const event=()=>update(x=>x+1);window.addEventListener('fixture-change',event);return()=>window.removeEventListener('fixture-change',event);},[]);return{user:{user_id:window.fixture.owner}};}",
         net:"import{useEffect,useState}from'react';export function useNetInfo(){const[,update]=useState(0);useEffect(()=>{const event=()=>update(x=>x+1);window.addEventListener('fixture-change',event);return()=>window.removeEventListener('fixture-change',event);},[]);return{isConnected:!window.fixture.offline,isInternetReachable:!window.fixture.offline};}",
         router:`import React from'react';import{View,Text,Pressable}from'react-native';
-          import{NavigationContainer,createNavigationContainerRef,useFocusEffect}from${JSON.stringify(path.resolve('node_modules/expo-router/build/react-navigation/native/index.js'))};
+          import{DarkTheme,ThemeProvider,NavigationContainer,createNavigationContainerRef,useFocusEffect}from${JSON.stringify(path.resolve('node_modules/expo-router/build/react-navigation/native/index.js'))};
           import{createNativeStackNavigator}from${JSON.stringify(path.resolve('node_modules/expo-router/build/react-navigation/native-stack/index.js'))};
           import Explore from'./src/app/(tabs)/explore';
-          export{useFocusEffect};const navigation=createNavigationContainerRef();const NativeStack=createNativeStackNavigator();
+          export{DarkTheme,ThemeProvider,useFocusEffect};const navigation=createNavigationContainerRef();const NativeStack=createNativeStackNavigator();
           export const router={push:value=>{window.fixture.route=value;navigation.navigate(value.pathname.startsWith('/')?value.pathname.slice(1):value.pathname,value.params);}};
           function Detail(){return <View style={{flex:1,backgroundColor:'#000'}}><Text>Repository detail</Text><Pressable accessibilityRole="button" accessibilityLabel="Back to Explore" onPress={()=>navigation.goBack()}><Text>Back to Explore</Text></Pressable></View>;}
           export function TestNavigation({children}){return <NavigationContainer ref={navigation}>{children}</NavigationContainer>;}
           export function Stack(props){return <NativeStack.Navigator initialRouteName="(tabs)" {...props}><NativeStack.Screen name="(tabs)" component={Explore}/><NativeStack.Screen name="repository/[repoId]" component={Detail}/></NativeStack.Navigator>;}`,
         keyboard:"import React from'react';import{View}from'react-native';export const KeyboardSurface=props=><View {...props}/>;",
         crypto:"export const randomUUID=()=>window.crypto.randomUUID();",
-        client:"export async function apiV2(path,options={}){if(!options.body){const url=new URL('/fixture'+path,location.origin);url.searchParams.set('owner',window.fixture.owner);url.searchParams.set('mode',window.fixture.mode);const response=await fetch(url,options);if(!response.ok)throw Error('Controlled browse failure');return response.json();}const query=JSON.parse(options.body).query;window.fixture.lastSent=query;options.signal?.addEventListener('abort',()=>window.fixture.abortedQueries.push(query),{once:true});try{const response=await fetch('/fixture/search?owner='+window.fixture.owner+'&mode='+window.fixture.mode,options);if(!response.ok)throw Error('Controlled transport failure');return await response.json();}finally{window.fixture.settledQueries.push(query);}}",
-        storage:"export async function getStorageItem(){return 'fixture-backend-token';}"
+        client:"export async function apiV2(path,options={},token){const owner=JSON.parse(atob(token.split('.')[1])).userId;if(!options.body){const url=new URL('/fixture'+path,location.origin);url.searchParams.set('owner',owner);url.searchParams.set('mode',window.fixture.mode);const response=await fetch(url,options);if(!response.ok)throw Error('Controlled browse failure');return response.json();}const query=JSON.parse(options.body).query;window.fixture.lastSent=query;options.signal?.addEventListener('abort',()=>window.fixture.abortedQueries.push(query),{once:true});try{const response=await fetch('/fixture/search?owner='+owner+'&mode='+window.fixture.mode,options);if(!response.ok)throw Error('Controlled transport failure');return await response.json();}finally{window.fixture.settledQueries.push(query);}}",
+        storage:"export async function getStorageItem(){return 'fixture.'+btoa(JSON.stringify({userId:window.fixture.tokenOwner??window.fixture.owner}))+'.signature';}"
       };
       const route=(filter,key)=>builder.onResolve({filter},()=>({path:key,namespace:'fixture'}));
       route(/^@\/store\/AuthContext$/,'auth');route(/^@react-native-community\/netinfo$/,'net');route(/^expo-router$/,'router');
@@ -151,6 +151,8 @@ test('actual Explore retains Latest continuation, original Trending cards and br
   assert.ok(latestGeometry[0].right <= latestGeometry[1].left, 'Latest keeps its two-column masonry');
   // Exercise the production Stack configuration and FlashList together. A
   // no-op router or fake list cannot detect display:none collapsing the cards.
+  // FlashList renders cells before it finishes measuring the scroll range.
+  await until(`(()=>{let node=document.querySelector('[aria-label="Open latest-0 by fixture"]');while(node&&getComputedStyle(node).overflowY!=='auto')node=node.parentElement;return node && node.scrollHeight - node.clientHeight >= 420;})()`);
   await evaluate(`(()=>{let node=document.querySelector('[aria-label="Open latest-0 by fixture"]');while(node&&getComputedStyle(node).overflowY!=='auto')node=node.parentElement;node.scrollTop=420;})()`);
   await until(`Array.from(document.querySelectorAll('[role="link"][aria-label^="Open latest-"]')).some(node=>{const r=node.getBoundingClientRect();return r.top>220&&r.bottom<700;})`);
   const returningCard = await evaluate(`(()=>{const node=Array.from(document.querySelectorAll('[role="link"][aria-label^="Open latest-"]')).find(node=>{const r=node.getBoundingClientRect();return r.top>220&&r.bottom<700;});let scroller=node.parentElement;while(getComputedStyle(scroller).overflowY!=='auto')scroller=scroller.parentElement;const r=node.getBoundingClientRect();return{label:node.getAttribute('aria-label'),width:r.width,height:r.height,top:r.top,offset:scroller.scrollTop};})()`);
@@ -167,10 +169,18 @@ test('actual Explore retains Latest continuation, original Trending cards and br
   assert.deepEqual(returnedCard,{width:returningCard.width,height:returningCard.height,top:returningCard.top,offset:returningCard.offset},'Back preserves card geometry and the scrolled position');
   const scrollToEnd = async () => evaluate(`(()=>{for(const node of document.querySelectorAll('div')){if(node.scrollHeight>node.clientHeight&&['auto','scroll'].includes(getComputedStyle(node).overflowY))node.scrollTop=node.scrollHeight;}})()`);
   await scrollToEnd();
-  await until(`Array.from(document.querySelectorAll('[role="button"]')).some(node=>node.innerText.trim()==='Load more')`);
-  assert.deepEqual(browseRequests.map(request => request.offset), [0], 'scrolling alone does not fetch another page');
+  // Let any queued restoration run. An offscreen FlashList footer can still accept a synthetic click.
+  await evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
+  await until(`(() => {
+    const button = Array.from(document.querySelectorAll('[role="button"]')).find(node => node.innerText.trim() === 'Load more');
+    if (!button) return false;
+    const rect = button.getBoundingClientRect();
+    return button.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
+  })()`);
+  assert.deepEqual(browseRequests.map(request => request.offset), [0], 'programmatic scrolling and restored layouts do not fetch another page');
   await click('Load more');
-  await until(`!Array.from(document.querySelectorAll('[role="button"]')).some(node=>node.innerText.trim()==='Load more')`);
+  await until(`!document.querySelector('[aria-label="Loading more results"]') &&
+    !Array.from(document.querySelectorAll('[role="button"]')).some(node=>node.innerText.trim()==='Load more')`);
   await scrollToEnd();
   await until('document.body.innerText.includes("latest-24")');
   assert.deepEqual(browseRequests.map(request => request.offset), [0, 24]);
@@ -209,8 +219,23 @@ test('actual Explore retains Latest continuation, original Trending cards and br
   const typedAt=Date.now();await type('go');await new Promise(resolve=>setTimeout(resolve,100));assert.equal(requests.length,0);
   await until('document.body.innerText.includes("Bio-only go") && document.body.innerText.includes("Description-only go")');
   assert.ok(requests[0].time-typedAt>=250,'existing300ms typing delay is retained');
+  const onPhone = await evaluate(`['Open A neutral repository 1 by fixture', 'Open profile A neutral person 1', 'Open List A neutral List 1'].map(label=>{
+    const r=document.querySelector('[aria-label="'+label+'"]').getBoundingClientRect();
+    return {top:r.top,bottom:r.bottom,width:r.width};
+  })`);
+  for(const [i, card] of onPhone.entries()){
+    assert.ok(card.width >= 345, 'phone search gives each result a full row');
+    if(i) assert.ok(card.top >= onPhone[i-1].bottom, 'mixed results keep their order');
+  }
   await click('Lists');await until('document.body.innerText.includes("7 repositories")');
-  await click('Load more');await until('document.body.innerText.includes("A neutral List 2")');assert.equal(requests.at(-1)!.cursor,'page-two');
+  const beforeContinuation = requests.length;
+  await evaluate('window.fixture.tokenOwner="B"');
+  await click('Load more');
+  await until('document.body.innerText.includes("Could not load more results") || document.body.innerText.includes("B neutral List 2")');
+  assert.equal(requests.length, beforeContinuation, 'a foreign token cannot submit the previous viewer’s cursor');
+  assert.equal(await evaluate('document.body.innerText.includes("A neutral List 1")'), true);
+  await evaluate('delete window.fixture.tokenOwner');
+  await click('Try again');await until('document.body.innerText.includes("A neutral List 2")');assert.equal(requests.at(-1)!.cursor,'page-two');
   await evaluate('window.fixture.change({offline:true})');await until('document.body.innerText.includes("Showing previous results")');
   assert.equal(await evaluate('document.body.innerText.includes("A neutral List 1")'),true);
   await evaluate('window.fixture.change({offline:false,owner:"B"})');await until('document.body.innerText.includes("B neutral List 1")');

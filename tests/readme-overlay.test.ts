@@ -63,7 +63,7 @@ test('mapped feed README seeds exact canonical bytes for same-account cache reus
   } finally { await app.unmount(); }
 });
 
-test('matching deferred media manifest keeps feed previews without fetching the README until open', async () => {
+test('matching deferred media manifest keeps summary viewer previews without fetching the README until open', async () => {
   const manifest = {
     schema_version: 2 as const, content_version: 7, content_hash: 'fixture-content-hash', readme_available: true,
     representation: 'deferred' as const,
@@ -77,15 +77,13 @@ test('matching deferred media manifest keeps feed previews without fetching the 
     hasReadme: true, readmeMediaManifest: manifest,
   } });
   app.setReadme(async () => { throw new Error('A matching manifest supplies summary previews without a body request'); });
-  assert.deepEqual(await app.readmeCardImages({ ...repository('repo'), readmeFull: null, readmeMediaManifest: manifest }),
-    ['https://cdn.example.com/poster.png']);
   await app.mount();
   try {
     await app.open(0, 'onReadFullPress');
     await waitForReadmeState(() => app.previewImages.includes('https://cdn.example.com/architecture.png')
       && app.videoUrls.includes('https://cdn.example.com/demo.mp4'));
     assert.deepEqual(app.requests, [], 'the summary manifest avoids an eager canonical body request');
-    assert.deepEqual(app.previewImages,['https://cdn.example.com/poster.png','https://cdn.example.com/architecture.png','https://cdn.example.com/diagram.png'], 'include the cached card poster while keeping summary images bounded');
+    assert.deepEqual(app.previewImages,['https://cdn.example.com/poster.png','https://cdn.example.com/architecture.png','https://cdn.example.com/diagram.png'], 'include the manifest poster while keeping summary images bounded');
     assert.equal(app.readmePopupProps.mediaMessage, null);
     assert.equal(app.videoPopup, undefined, 'manifest videos remain previews until tapped');
     await app.openVideo();
@@ -235,7 +233,7 @@ test('summary image tap opens a separate viewer and returns to the retained dige
 
 test('passive visibility requires a full second for impressions and three seconds for neutral dwell', async t => {
   t.mock.timers.enable({apis:['setTimeout','Date']});
-  const app=feed(['repo'],true,{ownerId:'viewer',repository:{},viewable:false});
+  const app=feed(['repo'],true,{ownerId:'viewer',repository:{},viewable:false,actualScreen:true});
   await app.mount();
   try {
     await app.setViewable(true);
@@ -256,6 +254,13 @@ test('passive visibility requires a full second for impressions and three second
     assert.deepEqual(app.events.map(event=>event.action),['impression','impression','dwell']);
     assert.equal(app.events.at(-1).dwell_seconds,3);
     assert.ok(app.events.every(event=>!['skip','dislike'].includes(event.action)));
+
+    await app.setViewable(true);
+    await act(async()=>{t.mock.timers.tick(4000);});
+    await app.pressScreen('Not interested in this repository');
+    await app.setViewable(false);
+    assert.deepEqual(app.events.slice(3).map(event=>event.action),['impression','dislike'],
+      'leaving because of explicit negative feedback must not add a positive dwell signal');
   } finally {await app.unmount();}
 });
 

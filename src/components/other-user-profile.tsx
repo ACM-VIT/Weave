@@ -1,8 +1,6 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   ActivityIndicator,
-  Animated,
-  Easing,
   Image,
   Pressable,
   ScrollView,
@@ -11,7 +9,7 @@ import {
   View,
   useWindowDimensions,
 } from 'react-native';
-import { ArrowLeft, List as ListIcon, Pin } from 'lucide-react-native';
+import { ArrowLeft, Ellipsis, List as ListIcon, BookMarked } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import RepoCard from '@/components/explore/RepoCard';
@@ -43,7 +41,7 @@ export type OtherUserProfileData = {
     description?: string | null;
     repositoryCount: number;
   }[];
-  pinnedRepositories: RepositoryDetail[];
+  repositories: RepositoryDetail[];
 };
 
 export type ProfilePaging = {
@@ -76,18 +74,18 @@ type OtherUserProfileProps = {
   loading?: boolean;
   followStateUpdatedAt?: number;
   onBack: () => void;
+  onOptions?: () => void;
   onListsOpen?: () => void;
   listsPage?: ProfilePaging;
   repositoriesPage?: ProfilePaging;
   onFollowersPress?: () => void;
   onFollowingPress?: () => void;
-  onFollowError?: (error: Error) => void;
   onFollowingChange?: (following: boolean) => void;
   onListPress: (listId: string) => void;
   onRepositoryPress: (repository: RepositoryDetail) => void;
 };
 
-const PINNED_PREVIEW_LIMIT = 3;
+const PORTFOLIO_PREVIEW_LIMIT = 3;
 const TAB_CONTROL_RADIUS = 13;
 type ProfileTab = 'Lists' | 'Repositories';
 
@@ -100,12 +98,12 @@ export function OtherUserProfile({
   followStateUpdatedAt,
   loading = false,
   onBack,
+  onOptions,
   onListsOpen,
   listsPage,
   repositoriesPage,
   onFollowersPress,
   onFollowingPress,
-  onFollowError,
   onFollowingChange,
   onListPress,
   onRepositoryPress,
@@ -114,54 +112,26 @@ export function OtherUserProfile({
   const insets = useSafeAreaInsets();
   const compact = width < 360;
   const tablet = width >= 768;
-  const [activeTab, setActiveTab] = useState<ProfileTab>('Repositories');
-  const [showAllPinned, setShowAllPinned] = useState(false);
-  const headerProgress = useMemo(() => new Animated.Value(0), []);
-  const pinnedProgress = useMemo(() => new Animated.Value(0), []);
+  const hasPortfolio = Boolean(profile.profileId);
+  const external = hasPortfolio && !profile.userId;
+  const handle = profile.username.replace(/^@/, '');
+  const name = profile.displayName.trim();
+  const sameName = name.toLowerCase() === handle.toLowerCase();
+  const [activeTab, setActiveTab] = useState<ProfileTab>(hasPortfolio ? 'Repositories' : 'Lists');
+  const [showAllProjects, setShowAllProjects] = useState(false);
   const profileIdentifier = profile.profileId || profile.userId || profile.username;
   const avatarColor = useMemo(
     () => getAvatarColor(profileIdentifier),
     [profileIdentifier],
   );
 
-  useEffect(() => {
-    const animation = Animated.stagger(90, [
-      Animated.timing(headerProgress, {
-        duration: 360,
-        easing: Easing.out(Easing.cubic),
-        toValue: 1,
-        useNativeDriver: true,
-      }),
-      Animated.timing(pinnedProgress, {
-        duration: 360,
-        easing: Easing.out(Easing.cubic),
-        toValue: 1,
-        useNativeDriver: true,
-      }),
-    ]);
-    animation.start();
-    return () => animation.stop();
-  }, [headerProgress, pinnedProgress]);
-
   const visibleRepositories = useMemo(
-    () => showAllPinned
-      ? profile.pinnedRepositories
-      : profile.pinnedRepositories.slice(0, PINNED_PREVIEW_LIMIT),
-    [profile.pinnedRepositories, showAllPinned],
+    () => showAllProjects
+      ? profile.repositories
+      : profile.repositories.slice(0, PORTFOLIO_PREVIEW_LIMIT),
+    [profile.repositories, showAllProjects],
   );
-  const hasMorePinned = profile.pinnedRepositories.length > PINNED_PREVIEW_LIMIT;
-  const headerAnimation = {
-    opacity: headerProgress,
-    transform: [{
-      translateY: headerProgress.interpolate({ inputRange: [0, 1], outputRange: [14, 0] }),
-    }],
-  };
-  const pinnedAnimation = {
-    opacity: pinnedProgress,
-    transform: [{
-      translateY: pinnedProgress.interpolate({ inputRange: [0, 1], outputRange: [18, 0] }),
-    }],
-  };
+  const hasMoreProjects = profile.repositories.length > PORTFOLIO_PREVIEW_LIMIT;
   const stats = [
     { label: 'Likes', value: profile.stats.likes },
     { label: 'Followers', value: profile.stats.followers, onPress: onFollowersPress },
@@ -189,8 +159,13 @@ export function OtherUserProfile({
           >
             <ArrowLeft color={REFERENCE_THEME.text} size={compact ? 23 : 27} strokeWidth={1.9} />
           </Pressable>
-          <Text style={styles.navigationTitle}>Profile</Text>
-          <View style={styles.navigationSpacer} />
+          <Text accessibilityRole="header" style={styles.navigationTitle}>{external ? 'GitHub profile' : 'Profile'}</Text>
+          {onOptions && !profile.isSelf ? (
+            <Pressable accessibilityRole="button" accessibilityLabel="Profile options" onPress={onOptions}
+              style={({ pressed }) => [styles.navigationSpacer, pressed && styles.pressed]}>
+              <Ellipsis size={24} color={REFERENCE_THEME.text} />
+            </Pressable>
+          ) : <View style={styles.navigationSpacer} />}
         </View>
 
         <ScrollView
@@ -204,7 +179,7 @@ export function OtherUserProfile({
           contentInsetAdjustmentBehavior="never"
           showsVerticalScrollIndicator={false}
         >
-          <Animated.View style={[styles.profileContent, headerAnimation]}>
+          <View style={styles.profileContent}>
             <View style={[styles.profileHeader, compact && styles.profileHeaderCompact]}>
               <View
                 style={[
@@ -235,37 +210,34 @@ export function OtherUserProfile({
                     selectable
                     style={[styles.displayName, compact && styles.displayNameCompact]}
                   >
-                    {profile.displayName.trim() || profile.username.replace(/^@/, '')}
+                    {external && (sameName || !name) ? `@${handle}` : name || handle}
                   </Text>
-                  {!profile.isSelf ? (
-                    <FollowButton
-                      accentColor={APP_THEME.primary}
-                      compact={compact}
-                      identityKey={profile.username}
-                      isFollowing={profile.isFollowing}
-                      stateUpdatedAt={followStateUpdatedAt}
-                      onError={onFollowError}
-                      onFollowingChange={onFollowingChange}
-                      stateKnown={profile.followStateKnown ?? Boolean(profile.userId || profile.profileId)}
-                      targetProfileId={profile.profileId}
-                      targetUserId={profile.userId}
-                    />
-                  ) : null}
                 </View>
-                <Text numberOfLines={2} selectable style={[styles.handle, compact && styles.handleCompact]}>
-                  @{profile.username.replace(/^@/, '')}
-                </Text>
-                {profile.bio ? (
-                  <Text
-                    numberOfLines={2}
-                    selectable
-                    style={[styles.bio, compact && styles.bioCompact]}
-                  >
-                    {profile.bio}
+                {(!external || (name && !sameName)) ? (
+                  <Text numberOfLines={2} selectable style={[styles.handle, compact && styles.handleCompact]}>
+                    @{handle}
                   </Text>
                 ) : null}
+                {external && <Text style={[styles.handle, compact && styles.handleCompact]}>
+                  {formatCompactCount(profile.stats.followers)} {profile.stats.followers === 1 ? 'follower' : 'followers'} on Weave
+                </Text>}
               </View>
             </View>
+
+            {profile.bio ? <Text selectable style={styles.bio}>{profile.bio}</Text> : null}
+            {!profile.isSelf && (profile.userId || profile.profileId) ? (
+              <FollowButton
+                accentColor={APP_THEME.primary}
+                style={styles.follow}
+                identityKey={profile.username}
+                isFollowing={profile.isFollowing}
+                stateUpdatedAt={followStateUpdatedAt}
+                onFollowingChange={onFollowingChange}
+                stateKnown={profile.followStateKnown ?? Boolean(profile.userId || profile.profileId)}
+                targetProfileId={profile.profileId}
+                targetUserId={profile.userId}
+              />
+            ) : null}
 
             {loading ? (
               <View accessibilityLiveRegion="polite" style={styles.loadingRow}>
@@ -274,7 +246,7 @@ export function OtherUserProfile({
               </View>
             ) : null}
 
-            <View style={[styles.stats, compact && styles.statsCompact]}>
+            {!external && <View style={[styles.stats, compact && styles.statsCompact]}>
               {stats.map((stat) => {
                 const body = (
                   <>
@@ -304,11 +276,11 @@ export function OtherUserProfile({
                   <View key={stat.label} style={styles.stat}>{body}</View>
                 );
               })}
-            </View>
-          </Animated.View>
+            </View>}
+          </View>
 
-          <Animated.View style={[styles.tabSection, pinnedAnimation]}>
-            <View style={styles.tabControl}>
+          <View style={styles.tabSection}>
+            {hasPortfolio && profile.userId ? <View style={styles.tabControl}>
               {(['Repositories', 'Lists'] as const).map((tab) => (
                 <Pressable
                   accessibilityRole="tab"
@@ -318,7 +290,6 @@ export function OtherUserProfile({
                   onPress={() => { setActiveTab(tab); if (tab === 'Lists') onListsOpen?.(); }}
                   style={[
                     styles.tabButton,
-                    compact && styles.tabButtonCompact,
                     activeTab === tab && styles.tabButtonActive,
                   ]}
                 >
@@ -327,7 +298,7 @@ export function OtherUserProfile({
                   </Text>
                 </Pressable>
               ))}
-            </View>
+            </View> : profile.userId ? <Text accessibilityRole="header" style={styles.sectionTitle}>Public Lists</Text> : null}
 
             {activeTab === 'Lists' ? (
               <View style={styles.repositoryTab}>
@@ -361,16 +332,16 @@ export function OtherUserProfile({
               <View style={styles.repositoryTab}>
                 <View style={styles.sectionHeading}>
                   <View style={styles.sectionTitleRow}>
-                    <Pin color={APP_THEME.primary} size={17} strokeWidth={2} />
-                    <Text style={styles.sectionTitle}>Pinned Repositories</Text>
+                    <BookMarked color={APP_THEME.primary} size={17} strokeWidth={2} />
+                    <Text style={styles.sectionTitle}>GitHub repositories</Text>
                   </View>
-                  {hasMorePinned ? (
+                  {hasMoreProjects ? (
                     <Pressable cssInterop={false}
                       accessibilityRole="button"
-                      onPress={() => setShowAllPinned((current) => !current)}
+                      onPress={() => setShowAllProjects((current) => !current)}
                       style={({ pressed }) => [styles.viewAllButton, pressed && styles.pressed]}
                     >
-                      <Text style={styles.viewAllLabel}>{showAllPinned ? 'Show Less' : repositoriesPage?.hasMore ? 'Show More' : 'View All'}</Text>
+                      <Text style={styles.viewAllLabel}>{showAllProjects ? 'Show Less' : repositoriesPage?.hasMore ? 'Show More' : 'View All'}</Text>
                     </Pressable>
                   ) : null}
                 </View>
@@ -378,34 +349,30 @@ export function OtherUserProfile({
                 {visibleRepositories.length > 0 ? (
                   <View style={styles.repositoryList}>
                     {visibleRepositories.map((repository) => (
-                      <View key={repository.id} style={styles.pinnedRepositoryCard}>
-                        <RepoCard
-                          compact={compact}
-                          onPress={() => onRepositoryPress(repository)}
-                          repo={repository}
-                          variant="profile"
-                        />
-                        <View pointerEvents="none" style={styles.pinBadge}>
-                          <Pin color={APP_THEME.primary} size={14} strokeWidth={2.1} />
-                        </View>
-                      </View>
+                      <RepoCard
+                        key={repository.id}
+                        compact={compact}
+                        onPress={() => onRepositoryPress(repository)}
+                        repo={repository}
+                        variant="profile"
+                      />
                     ))}
                   </View>
                 ) : repositoriesPage?.loading || repositoriesPage?.error ? null : (
                   <View style={styles.emptyState}>
                     <View style={styles.emptyIcon}>
-                      <Pin color={REFERENCE_THEME.textTertiary} size={27} strokeWidth={1.6} />
+                      <BookMarked color={REFERENCE_THEME.textTertiary} size={27} strokeWidth={1.6} />
                     </View>
-                    <Text style={styles.emptyTitle}>No pinned repositories</Text>
+                    <Text style={styles.emptyTitle}>No public repositories</Text>
                     <Text style={styles.emptyMessage}>
-                      Repositories this developer pins will appear here.
+                      Public projects by this developer will appear here.
                     </Text>
                   </View>
                 )}
-                {showAllPinned || !hasMorePinned || repositoriesPage?.error ? <PageControl page={repositoriesPage} label="repositories" /> : null}
+                {showAllProjects || !hasMoreProjects || repositoriesPage?.error ? <PageControl page={repositoriesPage} label="repositories" /> : null}
               </View>
             )}
-          </Animated.View>
+          </View>
         </ScrollView>
       </View>
     </View>
@@ -418,11 +385,11 @@ const styles = StyleSheet.create({
   screen: { flex: 1, alignItems: 'center', backgroundColor: REFERENCE_THEME.background },
   content: { width: '100%', flex: 1 },
   navigation: { minHeight: 66, paddingBottom: 8, flexDirection: 'row', alignItems: 'center' },
-  backButton: { width: 44, height: 44, alignItems: 'flex-start', justifyContent: 'center' },
+  backButton: { width: 48, height: 48, alignItems: 'flex-start', justifyContent: 'center' },
   navigationTitle: { flex: 1, color: REFERENCE_THEME.text, fontFamily: 'NataSans-Bold', fontSize: 20, lineHeight: 25, textAlign: 'center' },
-  navigationSpacer: { width: 44 },
+  navigationSpacer: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center' },
   scrollContent: { flexGrow: 1, paddingTop: 18 },
-  profileContent: { gap: 26 },
+  profileContent: { gap: 16 },
   profileHeader: { minHeight: 112, flexDirection: 'row', alignItems: 'center', gap: 24 },
   profileHeaderCompact: { minHeight: 82, gap: 14 },
   avatar: { width: 98, height: 98, flexShrink: 0, borderRadius: 49, overflow: 'hidden', alignItems: 'center', justifyContent: 'center', borderWidth: StyleSheet.hairlineWidth, borderColor: 'rgba(255,255,255,0.2)' },
@@ -437,7 +404,7 @@ const styles = StyleSheet.create({
   displayName: { flex: 1, minWidth: 0, color: REFERENCE_THEME.text, fontFamily: 'NataSans-Bold', fontSize: 22, lineHeight: 28 },
   displayNameCompact: { fontSize: 20, lineHeight: 26 },
   bio: { marginTop: 5, color: REFERENCE_THEME.textSecondary, fontFamily: 'NataSans-Regular', fontSize: 15, lineHeight: 20 },
-  bioCompact: { fontSize: 12, lineHeight: 16 },
+  follow: { minHeight: 48, width: '100%', maxWidth: 520, alignSelf: 'center' },
   loadingRow: { minHeight: 22, marginTop: -10, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
   loadingText: { color: REFERENCE_THEME.textTertiary, fontFamily: 'NataSans-Regular', fontSize: 11.5 },
   stats: { width: '100%', maxWidth: 520, alignSelf: 'center', flexDirection: 'row', paddingVertical: 7, paddingHorizontal: 5, gap: 4 },
@@ -448,22 +415,19 @@ const styles = StyleSheet.create({
   statValueCompact: { fontSize: 16, lineHeight: 21 },
   statLabel: { color: REFERENCE_THEME.textTertiary, fontFamily: 'NataSans-Regular', fontSize: 12, lineHeight: 16 },
   interactiveStatLabel: { color: REFERENCE_THEME.textSecondary },
-  tabSection: { marginTop: 34, gap: 22 },
+  tabSection: { marginTop: 20, gap: 16 },
   tabControl: { width: '100%', flexDirection: 'row', overflow: 'hidden', borderRadius: TAB_CONTROL_RADIUS, borderCurve: 'continuous', backgroundColor: '#151515', borderWidth: StyleSheet.hairlineWidth, borderColor: REFERENCE_THEME.separator },
   tabButton: { width: '50%', height: 48, alignItems: 'center', justifyContent: 'center' },
-  tabButtonCompact: { height: 40 },
   tabButtonActive: { borderRadius: TAB_CONTROL_RADIUS, borderCurve: 'continuous', backgroundColor: APP_THEME.primary },
   tabLabel: { color: '#99989E', fontFamily: 'NataSans-SemiBold', fontSize: 14, lineHeight: 18 },
   tabLabelActive: { color: APP_THEME.primaryForeground },
   repositoryTab: { gap: 18 },
   sectionHeading: { minHeight: 34, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
   sectionTitleRow: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 8 },
-  sectionTitle: { color: REFERENCE_THEME.text, fontFamily: 'NataSans-Bold', fontSize: 17, lineHeight: 22, letterSpacing: -0.2 },
-  viewAllButton: { minHeight: 34, borderRadius: 999, paddingHorizontal: 13, alignItems: 'center', justifyContent: 'center', backgroundColor: '#1B211D', borderWidth: StyleSheet.hairlineWidth, borderColor: APP_THEME.primary },
+  sectionTitle: { flexShrink: 1, color: REFERENCE_THEME.text, fontFamily: 'NataSans-Bold', fontSize: 17, lineHeight: 22, letterSpacing: -0.2 },
+  viewAllButton: { minHeight: 48, borderRadius: 999, paddingHorizontal: 13, alignItems: 'center', justifyContent: 'center', backgroundColor: '#1B211D', borderWidth: StyleSheet.hairlineWidth, borderColor: APP_THEME.primary },
   viewAllLabel: { color: APP_THEME.primary, fontFamily: 'NataSans-SemiBold', fontSize: 12, lineHeight: 16 },
   repositoryList: { gap: 11 },
-  pinnedRepositoryCard: { position: 'relative' },
-  pinBadge: { position: 'absolute', top: 11, right: 11, width: 28, height: 28, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: '#29292C', borderWidth: StyleSheet.hairlineWidth, borderColor: APP_THEME.primary },
   emptyState: { minHeight: 230, borderRadius: 22, borderCurve: 'continuous', paddingHorizontal: 28, alignItems: 'center', justifyContent: 'center', backgroundColor: REFERENCE_THEME.surface, borderWidth: StyleSheet.hairlineWidth, borderColor: REFERENCE_THEME.separator },
   emptyIcon: { width: 62, height: 62, marginBottom: 12, borderRadius: 31, alignItems: 'center', justifyContent: 'center', backgroundColor: REFERENCE_THEME.control },
   emptyTitle: { color: REFERENCE_THEME.text, fontFamily: 'NataSans-SemiBold', fontSize: 16, lineHeight: 21, textAlign: 'center' },

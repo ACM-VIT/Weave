@@ -13,6 +13,7 @@ integration('registered GitHub OAuth callback verifies identity without collecti
   assert.ok(['127.0.0.1', 'localhost', '[::1]'].includes(redisUrl.hostname) && redisUrl.pathname === '/15');
   const [{ default: express }, { default: cookieParser }, { default: jwt }] = await Promise.all([import('express'), import('cookie-parser'), import('jsonwebtoken')]);
   const userId = crypto.randomUUID(), githubId = String(crypto.randomInt(1_000_000_000, 2_000_000_000));
+  const peer = crypto.randomUUID();
   const handle = `consent-${githubId}`;
   let tokenRequests = 0;
   const supabase = createServer(async (req, res) => {
@@ -56,7 +57,8 @@ integration('registered GitHub OAuth callback verifies identity without collecti
   };
   let state: string | null = null;
   try {
-    await sqlClient`INSERT INTO auth.users(id) VALUES(${userId}::uuid)`;
+    await sqlClient`INSERT INTO auth.users(id) VALUES(${userId}::uuid),(${peer}::uuid)`;
+    await sqlClient`INSERT INTO app.users(user_id,username) VALUES(${peer}::uuid,${peer})`;
     const challenge = crypto.createHash('sha256').update('v'.repeat(64), 'ascii').digest('base64url');
     const initiation = await fetch(`${origin}/api/auth/oauth/github?${new URLSearchParams({
       auth_intent: 'signup', date_of_birth: '2005-01-01', redirect_uri: 'http://127.0.0.1:8081', code_challenge: challenge,
@@ -77,7 +79,8 @@ integration('registered GitHub OAuth callback verifies identity without collecti
       headers:{'content-type':'application/json',...(owner?{authorization:`Bearer ${jwt.sign({userId:owner},process.env.JWT_SECRET!)}`}:{})},
       body:JSON.stringify({code:appCode,code_verifier:verifier})});
     assert.equal((await reconnect(undefined)).status,401);
-    const foreign=await reconnect(crypto.randomUUID());
+    assert.equal((await reconnect(crypto.randomUUID())).status,401,'a token without a product account is invalid');
+    const foreign=await reconnect(peer);
     assert.equal(foreign.status,409,'another authenticated account cannot consume a reconnect code');
     assert.deepEqual(foreign.headers.getSetCookie(),[]);
     const wrongProof=await reconnect(userId,'x'.repeat(64));assert.equal(wrongProof.status,409);
@@ -101,7 +104,7 @@ integration('registered GitHub OAuth callback verifies identity without collecti
     await sqlClient`DELETE FROM telemetry.ml_outbox WHERE aggregate_id=${userId}::uuid`;
     await sqlClient`DELETE FROM app.social_profiles WHERE provider='github' AND provider_subject=${githubId}`;
     await sqlClient`DELETE FROM app.users WHERE user_id=${userId}::uuid`;
-    await sqlClient`DELETE FROM auth.users WHERE id=${userId}::uuid`;
+    await sqlClient`DELETE FROM auth.users WHERE id IN (${userId}::uuid,${peer}::uuid)`;
     redis.disconnect(); await sqlClient.end({ timeout: 1 });
   }
 });

@@ -42,6 +42,7 @@ WITH excluded AS MATERIALIZED (
 ), followed AS MATERIALIZED (
   SELECT followed.user_id,follow.created_at
   FROM app.follows follow JOIN app.users followed ON followed.user_id=follow.following_id AND followed.status='active'
+      AND followed.user_id NOT IN (SELECT app.social_exclusions($1::uuid))
   WHERE follow.follower_id IN (SELECT user_id FROM viewer)
   ORDER BY follow.created_at DESC,followed.user_id LIMIT 50
 ), like_rows AS (
@@ -61,6 +62,7 @@ WITH excluded AS MATERIALIZED (
     ORDER BY reaction.user_id LIMIT 100
   ) neighbor JOIN app.users actor ON actor.user_id=neighbor.user_id AND actor.status='active'
   WHERE neighbor.user_id NOT IN (SELECT user_id FROM viewer)
+      AND neighbor.user_id NOT IN (SELECT app.social_exclusions($1::uuid))
   GROUP BY neighbor.user_id ORDER BY count(DISTINCT seed.repo_id) DESC,neighbor.user_id LIMIT 50
 ), co_rows AS (
   SELECT candidate.repo_id,'co_like'::text AS source,'public-like:'||actor.user_id::text AS actor_key
@@ -79,6 +81,7 @@ WITH excluded AS MATERIALIZED (
   ) member JOIN app.boards board ON board.board_id=member.board_id
   JOIN app.users owner ON owner.user_id=board.user_id AND owner.status='active'
   WHERE board.visibility='public' AND board.user_id NOT IN (SELECT user_id FROM viewer)
+      AND board.user_id NOT IN (SELECT app.social_exclusions($1::uuid))
   GROUP BY board.board_id,board.user_id ORDER BY count(DISTINCT seed.repo_id) DESC,board.board_id LIMIT 50
 ), board_rows AS (
   SELECT candidate.repo_id,'board_topic'::text AS source,'public-board-owner:'||board.user_id::text AS actor_key

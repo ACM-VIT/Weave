@@ -379,12 +379,12 @@ describe("readme", () => {
     assert.equal(prepareReadmeSummaryDocument({ ...repository, summarySource: 'description_fallback' }), null);
   });
 
-  test('summary preview adapts to measured available height and larger text while reserving two lines', () => {
-    assert.equal(readmePreviewLineCount(210, 21, 1), 8);
-    assert.equal(readmePreviewLineCount(105, 21, 1), 3);
-    assert.equal(readmePreviewLineCount(210, 21, 2), 3);
+  test('summary fills the measured text area after controls and adapts to larger text', () => {
+    assert.equal(readmePreviewLineCount(210, 21, 1), 10);
+    assert.equal(readmePreviewLineCount(105, 21, 1), 5);
+    assert.equal(readmePreviewLineCount(210, 21, 2), 5);
     assert.equal(readmePreviewLineCount(0, 17, 1), 1);
-    assert.equal(readmePreviewLineCount(34, 17, 1), 1);
+    assert.equal(readmePreviewLineCount(34, 17, 1), 2);
   });
 
   test('card summaries and highlights preserve shared Unicode codepoint limits', () => {
