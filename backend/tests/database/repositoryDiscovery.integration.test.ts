@@ -7,7 +7,13 @@ import type { RepositoryUpsert } from '../../contracts/ingestion.v2.js';
 const enabled = process.env.RUN_DATABASE_INTEGRATION === '1';
 if (enabled) assertDisposableDatabase();
 const integration = enabled ? test : test.skip;
-test.after(async()=>{if(enabled){const {sqlClient}=await import('../../db/index.js');await sqlClient.end({timeout:1});}});
+test.after(async () => {
+  if (!enabled) return;
+  const { closeSearchSql } = await import('../../db/searchSqlLane.js');
+  const { sqlClient } = await import('../../db/index.js');
+  await closeSearchSql();
+  await sqlClient.end({ timeout: 1 });
+});
 
 integration('create-only graph discovery preserves rich content and races safely with canonical ingestion', async () => {
   const [{ sqlClient }, { PostgresRepositoryPersistence }] = await Promise.all([
@@ -17,6 +23,8 @@ integration('create-only graph discovery preserves rich content and races safely
   const githubIds = Array.from({ length: 3 }, () => String(crypto.randomInt(1_000_000_000, 2_000_000_000)));
   const ownerId = String(crypto.randomInt(2_000_000_000, 3_000_000_000));
   const owner = `discovery-${ownerId}`;
+  const orgId = String(crypto.randomInt(3_000_000_000, 4_000_000_000));
+  const org = `new-org-${orgId}`;
   const record = (id: string): RepositoryUpsert => ({ github_id: id, owner_github_id: ownerId,
     owner, name: `repo-${id}`, full_name: `${owner}/repo-${id}`, url: `https://github.com/${owner}/repo-${id}`,
     description: 'Source-provided description', primary_language: 'TypeScript', topics: ['testing'],
@@ -44,17 +52,35 @@ integration('create-only graph discovery preserves rich content and races safely
     assert.equal(job.payload.repository.readme ?? null, null, 'unknown README is not fabricated');
     const [observed] = await sqlClient`SELECT star_count,fork_count,open_issues_count FROM app.repo_stat_snapshots WHERE repo_id=${created[0].repo_id}::uuid`;
     assert.deepEqual([Number(observed.star_count), Number(observed.fork_count), Number(observed.open_issues_count)], [17, 3, 2]);
-    const discovery = { ...record(githubIds[2]), observed_at: '2026-10-27T12:00:00Z' };
+    const discovery = { ...record(githubIds[2]), owner_github_id: orgId, owner: org,
+      full_name: `${org}/current`, name: 'current', url: `https://github.com/${org}/current`, observed_at: '2026-10-27T12:00:00Z' };
     const full = { ...discovery, observed_at: '2026-10-27T10:00:00Z', star_count: 15,
-      name: 'old-name', full_name: `${owner}/old-name`, url: `https://github.com/${owner}/old-name`,
+      owner_kind: 'organization' as const, owner: 'old-org',
+      name: 'old-name', full_name: 'old-org/old-name', url: 'https://github.com/old-org/old-name',
       description: 'Previous description', topics: ['old-topic'],
       readme: '# Real enriched content', readme_source_path: 'README.md' };
     const concurrent = await Promise.all(Array.from({ length: 4 }, () => persistence.registerDiscoveredRepositories([discovery])));
     assert.equal(concurrent.reduce((sum, rows) => sum + rows.length, 0), 1);
+    const { PostgresSearchPersistence } = await import('../../adapters/postgresSearchPersistence.js');
+    const { parseSearchRequest } = await import('../../services/searchService.js');
+    const search = new PostgresSearchPersistence();
+    const viewer = crypto.randomUUID();
+    const people = () => search.people(viewer, parseSearchRequest({
+      schema_version: 2, search_id: crypto.randomUUID(), query: org, group: 'people',
+    }));
+    // Before the transfer, the scraped organization owned this repository.
+    // Its type must not be attributed to the current owner.
+    await persistence.bulkUpsert([{ ...discovery, owner_github_id: ownerId, owner_kind: 'organization', observed_at: '2026-10-27T09:00:00Z' }]);
+    assert.equal((await people()).length, 1, 'a different owner ID cannot classify the current owner');
     await Promise.all([
       persistence.registerDiscoveredRepositories([discovery]),
       persistence.bulkUpsert([full]),
     ]);
+    const [enriched] = await sqlClient`SELECT handle,profile_kind FROM app.social_profiles
+      WHERE provider='github' AND provider_subject=${orgId}`;
+    assert.equal(enriched.handle, org);
+    assert.equal(enriched.profile_kind, 'organization');
+    assert.deepEqual(await people(), [], 'the organization no longer appears in People search');
     const [final] = await sqlClient`SELECT content.readme,content.readme_source_path,stats.star_count
       FROM app.repos repo JOIN app.repo_content content USING(repo_id) JOIN app.repo_stat_snapshots stats USING(repo_id)
       WHERE github_id=${githubIds[2]}::bigint ORDER BY stats.observed_at DESC LIMIT 1`;
@@ -78,7 +104,7 @@ integration('create-only graph discovery preserves rich content and races safely
   } finally {
     await sqlClient`DELETE FROM telemetry.ml_outbox WHERE aggregate_id IN (SELECT repo_id FROM app.repos WHERE github_id=ANY(${githubIds}::bigint[]))`;
     await sqlClient`DELETE FROM app.repos WHERE github_id=ANY(${githubIds}::bigint[])`;
-    await sqlClient`DELETE FROM app.social_profiles WHERE provider='github' AND provider_subject=${ownerId}`;
+    await sqlClient`DELETE FROM app.social_profiles WHERE provider='github' AND provider_subject IN (${ownerId},${orgId})`;
   }
 });
 

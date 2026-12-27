@@ -187,6 +187,7 @@ export class PostgresRepositoryPersistence implements RepositoryPersistencePort 
         ORDER BY repo.github_id FOR UPDATE OF repo
       `;
       const previous = new Map(previousRows.map((row) => [String(row.github_id), row]));
+      const discoveredKinds = new Map<string, NonNullable<RepositoryUpsert['owner_kind']>>();
       const prepared = batch.flatMap(({ repository: repo, order }) => {
         const old = previous.get(BigInt(repo.github_id).toString());
         const lineage = mergeRepositoryLineage(repo, (old ?? {}) as RepositoryLineage, repo.github_id);
@@ -194,6 +195,9 @@ export class PostgresRepositoryPersistence implements RepositoryPersistencePort 
         // An activity observation knows the current identity and public metadata,
         // but cannot supersede README, ancestry or language composition.
         const canonical: RepositoryUpsert = { ...repo, ...lineage, ...languages, ...old?.discovered };
+        if (old?.discovered && repo.owner_kind && canonicalGithubProfileSubject(repo.owner_github_id) === canonical.owner_github_id) {
+          discoveredKinds.set(canonical.owner_github_id, repo.owner_kind);
+        }
         const discoveryStats = old?.discovered ? { star_count: old.star_count, fork_count: old.fork_count,
           open_issues_count: old.open_issues_count } : undefined;
         if (old?.stale && old.content_version != null) {
@@ -227,6 +231,16 @@ export class PostgresRepositoryPersistence implements RepositoryPersistencePort 
           content_version: contentVersion, readme_media_manifest: readmeMediaManifest,
           changed, order, discoveryStats };
       });
+      // A late scrape can identify the owner type even if its content is stale.
+      // Reconciliation would also rename or reactivate profiles using old data.
+      if (discoveredKinds.size) {
+        await tx`
+          UPDATE app.social_profiles profile SET profile_kind=kind.value, updated_at=now()
+          FROM jsonb_each_text(${JSON.stringify(Object.fromEntries(discoveredKinds))}::jsonb) kind
+          WHERE profile.provider='github' AND profile.provider_subject=kind.key
+            AND profile.status='active' AND profile.claimed_by_user_id IS NULL AND profile.profile_kind='unknown'
+        `;
+      }
       if (!prepared.length) continue;
       for (const repo of prepared) {
         if (repo.discoveryStats) continue;
