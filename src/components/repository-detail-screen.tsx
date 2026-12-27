@@ -170,9 +170,13 @@ export function RepositoryDetailScreen({ repositoryId,navigationToken }: { repos
     digest:summaryQuery.digest,summary:repository?.readmeSummary,description:repository?.description,
     fullReadme:repository?.readmeFull,summarySource:repository?.summarySource,
   });
+  const excerpt = preparedSummary.source !== 'summary' && repository?.contentVersion != null
+    && summaryQuery.data?.content_version === repository.contentVersion ? summaryQuery.data.excerpt : null;
   const summary = preparedSummary.source==='summary' ? summaryQuery.digest?.overview || preparedSummary.markdown
+    : excerpt ? excerpt
     : summaryQuery.isError ? 'Couldn’t load the README summary.'
-      : summaryQuery.pending ? 'Summary in progress.'
+      : summaryQuery.data?.status === 'processing' ? 'Summary in progress.'
+      : summaryQuery.data?.status === 'pending' ? 'No preview available yet.'
         : summaryQuery.data?.status === 'failed' ? 'README summary unavailable.'
         : summaryQuery.isLoading ? 'Loading README summary…' : preparedSummary.markdown;
   const canRead = Boolean(repository?.hasReadme || repository?.readmeFull || partialDetail);
@@ -355,7 +359,7 @@ export function RepositoryDetailScreen({ repositoryId,navigationToken }: { repos
         {!canRead && <Text style={styles.sectionBody}>No README is available for this repository.</Text>}
 
         {(canRead || preparedSummary.source === 'summary') && <View style={styles.section}>
-          <Text style={styles.sectionTitle}>README summary</Text>
+          <Text style={styles.sectionTitle}>{excerpt ? 'README excerpt' : 'README summary'}</Text>
           <Text selectable style={styles.summary}>{summary}</Text>
           {preparedSummary.source==='summary' ? (
             <Pressable accessibilityRole="button" accessibilityLabel={`Read more about ${repository.name}`}

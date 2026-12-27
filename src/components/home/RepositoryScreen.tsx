@@ -170,6 +170,7 @@ export function RepositoryScreen({
   pageWidth,
   pageHeight,
   repository,
+  prepareReadme = false,
   isActive,
   reactionsEnabled = true,
   commentCount,
@@ -189,6 +190,7 @@ export function RepositoryScreen({
   pageHeight: number;
   repository: RepositoryData;
   isActive?: boolean;
+  prepareReadme?: boolean;
   reactionsEnabled?: boolean;
   isSaved?: boolean;
   commentCount?: number;
@@ -251,12 +253,11 @@ export function RepositoryScreen({
   const railWidth = Math.max(48, Math.min(76, Math.round(46 * fontScale)));
   const railGap = compact ? 4 : 8;
   const bodyGap = veryShort ? 4 : compact ? 8 : 12;
-  // Keep the full project text in the detail view and in the accessible link.
-  const purpose = repository.description?.match(/^.*?[.!?](?=\s)/)?.[0] ?? repository.description;
   const technologies = repository.languages.length
     ? repository.languages
     : repository.primaryLanguage ? [repository.primaryLanguage] : [];
-  const showStack = !hideStack && technologies.length > 0;
+  const topics = repository.topics ?? [];
+  const showStack = !hideStack && (technologies.length > 0 || topics.length > 0);
   const availableStackWidth = Math.max(pageWidth - bodyLeft - outerRight, 1);
   const availableCardWidth = Math.max(availableStackWidth - railWidth - railGap, 1);
   const bodyStyle: StyleProp<ViewStyle> = {
@@ -457,9 +458,9 @@ export function RepositoryScreen({
                 <ChevronRight style={{ flexShrink: 0 }} color={REFERENCE_THEME.textSecondary} size={compact ? 19 : 23} />
               ) : null}
             </View>
-            {purpose ? (
+            {repository.description ? (
               <Text style={styles.description} numberOfLines={1}>
-                {purpose}
+                {repository.description}
               </Text>
             ) : null}
           </Pressable>
@@ -509,6 +510,7 @@ export function RepositoryScreen({
               availableWidth={availableCardWidth}
               fontScale={fontScale}
               isActive={reactionsAvailable && !disliked}
+              prepareReadme={prepareReadme && !disliked}
               repository={repository}
               onReadFullPress={onReadFullPress}
               onOpenReadme={onOpenReadme}
@@ -517,9 +519,8 @@ export function RepositoryScreen({
             <View style={[styles.actionRail, {
               width: railWidth,
               gap: veryShort ? 0 : compact ? 6 : 10,
-              // Split extra height around the actions without depending on each project’s metadata.
-              paddingBottom: (veryShort ? 0 : Math.max(0, (usableHeight - 636) / 2))
-                + (!hideStack && !showStack ? stackHeight(compact) + bodyGap : 0),
+              // Keep Share just above the stack, even when a project has no language data.
+              paddingBottom: !hideStack && !showStack ? stackHeight(compact) + bodyGap : 0,
             }]}>
               {actions}
             </View>
@@ -529,6 +530,7 @@ export function RepositoryScreen({
           <DescriptionCard
             availableWidth={availableStackWidth}
             technologies={technologies}
+            topics={topics}
             breakdown={repository.languageBreakdown}
             totalSize={repository.languageTotalSize}
             compact={compact}

@@ -605,6 +605,7 @@ function HomeScreen() {
                 router.push(repositoryHref(item.repository.id,navigationToken));
               }}
               isViewable={active && viewableItems.includes(item.feedId)}
+              prepareReadme={active && activeIndex >= 0 && index === activeIndex + 1}
             />
           )}
           style={[styles.feedList, { height: pageHeight }, WEB_FEED_LIST_STYLE]}

@@ -1,5 +1,6 @@
 import { isTransientReadmeStorageError } from './readmeStorageErrors.js';
-import { marked } from 'marked';
+import { decodeHTMLStrict } from 'entities';
+import { marked, type Token } from 'marked';
 import { summarizeDescription } from './summaryService.js';
 import type { Sql, TransactionSql } from 'postgres';
 import {
@@ -171,16 +172,40 @@ function readmeExcerpt(prefix: string | null, description: string | null): strin
   parser.textRenderer.br = () => ' ';
   const comparable = (value: string) => value.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
   const purpose = comparable(description ?? '');
-  for (const block of marked.lexer(prefix)) {
+  const blocks = marked.lexer(prefix);
+  const plainText = (tokens: Token[]) =>
+    decodeHTMLStrict(parser.parseInline(tokens, parser.textRenderer)).replace(/\s+/g, ' ').trim();
+  // Only consider a quote in the introduction. Later quotes often ask for sponsorship.
+  const intro = blocks.find(block => block.type !== 'heading' && block.type !== 'space');
+  const quote = intro?.type === 'blockquote' ? intro.tokens?.[0] : undefined;
+  for (const block of quote ? [...blocks, quote] : blocks) {
     if (block.type !== 'paragraph' || !block.tokens || /<(?:script|style)\b/i.test(block.raw)) continue;
-    const text = parser.parseInline(block.tokens, parser.textRenderer).replace(/\s+/g, ' ').trim();
+    // The card renders plain text. Decode before filtering markup and comparing the description.
+    const text = plainText(block.tokens);
+    if (block === quote && (text.length < 80 || /^(\[!|⚠|note:)|\b(star|sponsor|donate)\b/i.test(text))) continue;
     // Reference-style badges may have their link definitions beyond the bounded prefix.
     if (text.length < 40 || /https?:\/\/|[<>]|!\[|\]\[|\b(?:npm|pip|brew|cargo) install\b/i.test(text)
       || comparable(text) === purpose) continue;
     const excerpt = summarizeDescription(text);
     return excerpt === prefix.trim() ? null : excerpt;
   }
-  return null;
+  // Resource collections often start with a nested contents list. Quote one
+  // level of section names without mixing in external links or subheadings.
+  let outline: string | null = null;
+  marked.walkTokens(blocks, block => {
+    if (outline || block.type !== 'list') return;
+    const sections = new Set<string>();
+    for (const item of block.items) {
+      const link = item.tokens[0]?.tokens?.[0];
+      if (link?.type !== 'link' || !link.href.startsWith('#') || link.href.length < 2) continue;
+      const title = plainText(link.tokens);
+      if (!title || title.length > 48 || /[<>]|https?:\/\/|^((table of )?contents|legend|back to top)$/i.test(title)) continue;
+      sections.add(title);
+      if (sections.size === 7) break;
+    }
+    if (sections.size >= 3) outline = [...sections].map(title => `• ${title}`).join('\n');
+  });
+  return outline;
 }
 
 export async function getReadmeSummaryStatus(repoId: string, db: Sql = sqlClient) {

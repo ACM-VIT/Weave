@@ -648,11 +648,11 @@ integration('legacy refreshes require the current canonical version, not any old
 
 integration('README excerpt follows the current canonical version until a real digest is published', async () => {
   const id = crypto.randomUUID();
-  const description = 'Explore release history for your project.';
-  const paragraph = 'Compare **branches** and inspect [changes](https://example.org) before deploying.';
+  const description = 'Explore release history & updates for your project.';
+  const paragraph = 'Compare **branches** &#38; inspect [changes](https://example.org) before deploying.';
   const readme = [
     '# Releases', '[![build](https://example.org/img)](https://example.org)',
-    '[![Build status][build-image]][ci-url]\n[![Coverage][coverage-image]][coverage-url]', description,
+    '[![Build status][build-image]][ci-url]\n[![Coverage][coverage-image]][coverage-url]', description.replace('&', '&amp;'),
     '```sh\nnpm install releases\n```', paragraph, 'More details. '.repeat(30),
   ].join('\n\n');
   try {
@@ -664,7 +664,7 @@ integration('README excerpt follows the current canonical version until a real d
     await service.enqueueMissing([id]);
     assert.deepEqual(await getReadmeSummaryStatus(id), {
       status: 'pending', content_version: 1, summary: null,
-      excerpt: 'Compare branches and inspect changes before deploying.',
+      excerpt: 'Compare branches & inspect changes before deploying.',
     });
     const job = await service.claim([id]);
     assert.ok(job);
@@ -683,6 +683,23 @@ integration('README excerpt follows the current canonical version until a real d
     assert.deepEqual(await getReadmeSummaryStatus(id), {
       status: 'unavailable', content_version: 3, summary: null, excerpt: null,
     });
+    const contents = [
+      '# Mobile resources', '', '- [Table of contents](#contents)',
+      '  - [Accessibility](#accessibility)', '    - [Android](#android)',
+      '  - [Tools](https://example.org)', '  - [Debug](#debug)',
+      '  - [Testing &amp; QA](#testing)', '  - [Debug](#debug-1)',
+    ].join('\n');
+    await sqlClient`UPDATE app.repo_content SET content_version=4,content_hash='excerpt-v4',
+      readme=${contents} WHERE repo_id=${id}::uuid`;
+    assert.deepEqual(await getReadmeSummaryStatus(id), {
+      status: 'unavailable', content_version: 4, summary: null,
+      excerpt: '• Accessibility\n• Debug\n• Testing & QA',
+    });
+    const intro = 'Compare branches and inspect changes before deploying. Spot affected projects across your workspace.';
+    const quoted = '# Releases\n\n> ' + intro + '\n\n> [!WARNING]\n> Read the instructions before running this tool.';
+    await sqlClient`UPDATE app.repo_content SET content_version=5,content_hash='excerpt-v5',
+      readme=${quoted} WHERE repo_id=${id}::uuid`;
+    assert.equal((await getReadmeSummaryStatus(id))?.excerpt, intro);
   } finally {
     await sqlClient`DELETE FROM app.repos WHERE repo_id=${id}::uuid`;
   }

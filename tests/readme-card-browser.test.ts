@@ -23,6 +23,7 @@ test('README layout, linked-image event propagation and independent Tech Stack w
     window.fixture={externalLinks:[],status:'pending',error:false,compact:false,active:true,opens:0,summaries:0,retries:0,shares:0,insets:{top:0,bottom:0,left:Number(params.get('left')||0),right:Number(params.get('right')||0)}};
     function Fixture(){const[revision,update]=useState(0);window.fixture.refresh=()=>update(x=>x+1);useLayoutEffect(()=>{document.getElementById('card-frame').dataset.revision=String(revision);},[revision]);
       const repository={id:'repo',contentVersion:4,name:'Books',fullName:'Tarun/Books',description:'Unverified description fallback',readmeSummary:'Unverified description fallback',summarySource:'description_fallback',readmeFull:'# Raw README sentinel',githubUrl:'https://github.com/Tarun/Books',readmeSourcePath:'README.md',readmeDefaultBranch:'main',readmeBaseUrl:null,owner:'Tarun',stats:{stars:12,views:1,forks:0,likes:0,dislikes:0,comments:0,saves:0},languages:params.has('stack')?['React','TypeScript','PostgreSQL','Docker','Rust']:[],topics:[]};
+      if(params.has('topics'))Object.assign(repository,{description:'Tools, articles, etc. related to mobile testing.',topics:['android','mobile-testing']});
       if(params.has('reader'))Object.assign(repository,{
         name:'postgres-database-rollback-migration-helper',owner:'a-really-long-github-username',
         description:'Review PostgreSQL migrations and catch risky queries before you deploy. Review changes across branches, inspect schema drift with your team and automatically catch issues during code review.',
@@ -207,6 +208,7 @@ test('README layout, linked-image event propagation and independent Tech Stack w
   };
   for(const {width,height,left=0,right=0,textScale=1}of[
     {width:320,height:568},
+    {width:412,height:915},
     {width:412,height:915,textScale:1.5},
     {width:900,height:900,left:32,right:24},
   ]){
@@ -236,6 +238,7 @@ test('README layout, linked-image event propagation and independent Tech Stack w
     assert.ok(bounds.summaryTop>=bounds.detailsBottom && bounds.railTop>=bounds.detailsBottom,'the project details stay above the summary and actions');
     assert.ok(bounds.gaps.every((gap:number)=>gap>=0&&gap<=16),'feed actions stay close without overlapping on tall screens');
     assert.ok(bounds.stack.top>=Math.max(bounds.summaryBottom,bounds.railBottom)&&bounds.stack.bottom<=bounds.ownerTop,'tech stack fits between the reader and owner');
+    assert.ok(bounds.stack.top - bounds.railBottom <= 16, 'Share stays just above the tech stack on tall screens');
     assert.ok(bounds.ownerTop>(height-76)/2&&bounds.lessTop>(height-76)/2,'owner and feed controls stay in the lower half');
     assert.ok(bounds.lessBottom<=height-76,'Not interested stays above the tab bar');
     assert.equal(bounds.overflow,false);
@@ -243,6 +246,15 @@ test('README layout, linked-image event propagation and independent Tech Stack w
     assert.equal(await evaluate('window.fixture.shares'),1);
     t.diagnostic(JSON.stringify({width,height,left,right,textScale,stackAndRail:'separate hit regions'}));
   }
+  await send('Emulation.setDeviceMetricsOverride',{width:360,height:800,deviceScaleFactor:1,mobile:true});
+  await send('Page.navigate',{url:`http://127.0.0.1:${address.port}/?parent=1&topics=1`});
+  await until('Boolean(window.fixture?.refresh)');
+  await afterLayout();
+  const resource = await evaluate('document.body.innerText');
+  assert.match(resource, /etc\. related to mobile testing/);
+  assert.match(resource, /TOPICS/);
+  assert.match(resource, /mobile-testing/);
+  assert.doesNotMatch(resource, /TECH STACK|Summary in progress/);
   // A long introduction previously pushed the summary and the last actions off a 360 × 780 phone.
   await send('Emulation.setDeviceMetricsOverride',{width:360,height:780,deviceScaleFactor:1,mobile:true});
   await send('Page.navigate',{url:`http://127.0.0.1:${address.port}/?parent=1&stack=1&reader=1`});

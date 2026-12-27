@@ -47,6 +47,7 @@ export function RepositoryFeedItem({
   repository,
   pageWidth,
   pageHeight,
+  prepareReadme = false,
   isViewable = false,
   boundary,
   undo,
@@ -59,6 +60,7 @@ export function RepositoryFeedItem({
   pageWidth: number;
   pageHeight: number;
   isViewable?: boolean;
+  prepareReadme?: boolean;
   boundary?: React.ReactNode;
   undo?: React.ReactNode;
   onOwnerPress?: () => void;
@@ -259,6 +261,7 @@ export function RepositoryFeedItem({
             <RepositoryScreen
               commentCount={commentCount}
               isActive={isViewable}
+              prepareReadme={prepareReadme}
               reactionsEnabled={isAppActive && !overlaysOpen}
               isSaved={isSaved}
               footerAccessory={undo ?? (separateBoundary ? null : boundary)}
