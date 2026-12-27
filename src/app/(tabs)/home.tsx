@@ -1,3 +1,4 @@
+import { assertTokenOwner } from '@/api/access-token-owner';
 import { throwIfAborted } from '../../utils/abort-signal';
 import { TabScreen } from '@/components/navigation/TabScreen';
 import { homeFeedController, homeFeedQueryOptions } from '@/services/homeFeedQuery';
@@ -483,7 +484,7 @@ function HomeScreen() {
       assertCurrent();
       const token = await SecureStore.getItemAsync('access_token');
       assertCurrent();
-      if (!token) throw new Error('Your session has expired.');
+      assertTokenOwner(token, user?.user_id);
       lastPrefetch.current = progress.current.id;
       const preserveSession = await feedSessions(token).reset(controller.getSessionId());
       assertCurrent();
@@ -532,14 +533,14 @@ function HomeScreen() {
   const boundary = (
     <View style={styles.boundary} accessibilityLiveRegion="polite">
       {refresh?.ready ? <Pressable accessibilityRole="button" onPress={refreshFeed} style={styles.boundaryButton}>
-          <Text style={styles.retryText}>Show new projects</Text>
+          <Text style={styles.boundaryAction}>Show new projects</Text>
         </Pressable>
-        : offline ? <Text style={styles.messageBody}>Offline · Reconnect to load more</Text>
+        : offline ? <Text style={styles.boundaryText}>Offline</Text>
         : isFetchNextPageError || (hasNextPage && !isFetching && !awaitingPage) ? <Pressable accessibilityRole="button" onPress={loadMore} style={styles.boundaryButton}>
-          <Text style={styles.retryText}>{isFetchNextPageError ? 'Couldn’t load more · Retry' : 'Load more projects'}</Text>
+          <Text style={styles.boundaryAction}>{isFetchNextPageError ? 'Retry loading' : 'Load more projects'}</Text>
         </Pressable>
           : hasNextPage ? <ActivityIndicator color={REFERENCE_THEME.accent} accessibilityLabel="Loading more repositories" />
-            : <Text style={styles.messageBody}>You&apos;ve reached the end · Refresh for more</Text>}
+            : <Text style={styles.boundaryText}>You’re all caught up</Text>}
     </View>
   );
 
@@ -586,6 +587,14 @@ function HomeScreen() {
             <RepositoryFeedItem
               repository={item.repository}
               boundary={index === feedItems.length - 1 ? boundary : undefined}
+              undo={active && undo && index === activeIndex && item.feedId !== undo.feedId ? (
+                <Pressable accessibilityRole="button" accessibilityLabel="Undo not interested"
+                  accessibilityHint={`Restore ${undo.repository.fullName} without leaving this project`}
+                  style={styles.undo} onPress={undoDismissal}>
+                  <Text style={styles.undoText}>Undo</Text>
+                  <Text style={styles.undoName} numberOfLines={1} accessibilityLiveRegion="polite">{undo.repository.name}</Text>
+                </Pressable>
+              ) : null}
               pageWidth={pageWidth}
               pageHeight={pageHeight}
               onQueueActivity={(event, flushNow) => handleQueueActivity(item.repository, event, flushNow)}
@@ -636,18 +645,6 @@ function HomeScreen() {
           previous={active && activeIndex > 0 ? () => moveTo(activeIndex - 1) : undefined}
           next={active && activeIndex >= 0 && activeIndex + 1 < feedItems.length ? () => moveTo(activeIndex + 1) : undefined}
         />
-        {active && undo && !viewableItems.includes(undo.feedId) && (
-          <View style={styles.notice}>
-            <Text accessibilityLiveRegion="polite" style={styles.noticeText} numberOfLines={2}>
-              Hidden · {undo.repository.fullName}
-            </Text>
-            <Pressable accessibilityRole="button" accessibilityLabel="Undo not interested"
-              accessibilityHint={`Restore ${undo.repository.fullName} without leaving this project`}
-              style={styles.undo} onPress={undoDismissal}>
-              <Text style={styles.undoText}>Undo</Text>
-            </Pressable>
-          </View>
-        )}
       </View>
     </View>
   );
@@ -681,12 +678,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     backgroundColor: REFERENCE_THEME.canvas,
   },
-  notice: { position: 'absolute', zIndex: 8, bottom: 16, left: 14, right: 68, paddingLeft: 16,
-    flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 56, borderRadius: 18,
-    backgroundColor: REFERENCE_THEME.surfaceElevated, borderColor: REFERENCE_THEME.border, borderWidth: 1 },
-  noticeText: { flex: 1, color: REFERENCE_THEME.text, fontFamily: 'NataSans-Medium', fontSize: 14 },
-  undo: { minHeight: 48, paddingHorizontal: 14, justifyContent: 'center' },
+  undo: { minHeight: 48, minWidth: 48, flexDirection: 'row', alignItems: 'center', gap: 8 },
   undoText: { color: REFERENCE_THEME.accentLight, fontFamily: 'NataSans-Bold', fontSize: 15 },
+  undoName: { flexShrink: 1, color: REFERENCE_THEME.textStrong, fontFamily: 'NataSans-Medium', fontSize: 14 },
   statusPage: { flex: 1, backgroundColor: REFERENCE_THEME.canvas },
   message: { flexGrow: 1, padding: 24, alignItems: 'center', justifyContent: 'center' },
   exploreLink: { minHeight: 48, justifyContent: 'center', marginTop: 8, paddingHorizontal: 12 },
@@ -719,12 +713,11 @@ const styles = StyleSheet.create({
     fontSize: 14,
   },
   boundary: {
-    height: 56, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 12,
+    minHeight: 48, alignItems: 'flex-start', justifyContent: 'center',
   },
-  boundaryButton: {
-    minHeight: 48, justifyContent: 'center', paddingHorizontal: 16, borderRadius: 10,
-    backgroundColor: REFERENCE_THEME.accent,
-  },
+  boundaryButton: { minHeight: 48, justifyContent: 'center' },
+  boundaryText: { fontFamily: 'NataSans-Regular', color: REFERENCE_THEME.textSecondary, fontSize: 13 },
+  boundaryAction: { fontFamily: 'NataSans-SemiBold', color: REFERENCE_THEME.accentLight, fontSize: 14 },
   feedShell: {
     backgroundColor: REFERENCE_THEME.background,
     overflow: 'hidden',

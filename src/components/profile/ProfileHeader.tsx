@@ -51,7 +51,7 @@ export function ProfileHeader({ username, name, job, avatarUrl, isTablet, isComp
             {onGitHubPreferences ? <Pressable accessibilityRole="button" accessibilityLabel="GitHub activity preferences"
               accessibilityHint="Opens GitHub activity and account settings" accessibilityState={{ expanded: githubPreferencesVisible }}
               onPress={onGitHubPreferences} style={styles.action}>
-              <View style={styles.githubSquare}>{githubIcon}</View>
+              <View aria-hidden style={styles.githubSquare}>{githubIcon}</View>
             </Pressable> : null}
             {onSafety && <Pressable accessibilityRole="button" accessibilityLabel="Account and safety" onPress={onSafety} style={styles.action}>
               <ShieldCheck size={23} color="#ECECF0" />

@@ -49,6 +49,7 @@ export function RepositoryFeedItem({
   pageHeight,
   isViewable = false,
   boundary,
+  undo,
   onOwnerPress,
   onRepositoryPress,
   onQueueActivity,
@@ -59,12 +60,12 @@ export function RepositoryFeedItem({
   pageHeight: number;
   isViewable?: boolean;
   boundary?: React.ReactNode;
+  undo?: React.ReactNode;
   onOwnerPress?: () => void;
   onRepositoryPress?: (navigationToken?:string) => void;
   onSavedChange?: (saved: boolean, saveStateChanged: boolean) => void;
   onQueueActivity?: (event:ActivityInput,flushNow?:boolean)=>void;
 }) {
-  const [optionsOpen, setOptionsOpen] = useState(false);
   const [isSaveVisible, setIsSaveVisible] = useState(false);
   const [saveMutations, setSaveMutations] = useState<SavePopupMutationState>({ save: false, create: false, error: null });
   const [isShareVisible, setIsShareVisible] = useState(false);
@@ -110,8 +111,7 @@ export function RepositoryFeedItem({
   }),[ownerId,repoId,serveId,feedPosition,feedSessionId,generation]);
   const overlaysOpen = isSaveVisible || isShareVisible || isReadmeVisible || isOriginalReadmeVisible || isCommentsVisible;
   const prepareLists = usePrepareRepositoryLists(repoId, ownerId, isViewable && isAppActive);
-  const hidden = repository.viewerReaction === 'dislike';
-  const measurementActive = isViewable && isAppActive && !overlaysOpen && !optionsOpen && !hidden;
+  const measurementActive = isViewable && isAppActive && !overlaysOpen && repository.viewerReaction !== 'dislike';
   const attributionState=useRef(new WeakMap<object,{original:OriginalFeedImpression|null;deliver:typeof onQueueActivity}>());
   // A row keeps its clock across optimistic callbacks; an old cleanup retains
   // its own owner/row lease and callback rather than reading a replacement row.
@@ -132,6 +132,8 @@ export function RepositoryFeedItem({
   const queueRepositoryActivity=React.useCallback((event:ActivityInput,flushNow?:boolean)=>{
     const state=attributionState.current.get(attribution);
     if(!state?.deliver||!authSessionLifecycle.isCurrent(attribution.generation))return;
+    // Dwell is positive feedback. Stop this interval before dismissal triggers row cleanup.
+    if (event.action === FEEDBACK_ACTIONS.dislike) visibleStartTime.current = null;
     const observed=event.action===FEEDBACK_ACTIONS.impression
       ?{eventId:createUuid(),occurredAt:new Date().toISOString()}:null;
     if(observed&&attribution.row&&!state.original) {
@@ -164,12 +166,12 @@ export function RepositoryFeedItem({
 
   React.useEffect(() => {
     const finishVisibility = () => {
-      if (visibleStartTime.current === null) return;
-      const dwellSeconds = (Date.now() - visibleStartTime.current) / 1000;
       if (impressionTimeoutRef.current) {
         clearTimeout(impressionTimeoutRef.current);
         impressionTimeoutRef.current = null;
       }
+      if (visibleStartTime.current === null) return;
+      const dwellSeconds = (Date.now() - visibleStartTime.current) / 1000;
       if (dwellSeconds * 1000 >= DWELL_VISIBILITY_THRESHOLD_MS) {
         queueRepositoryActivity({
           repo_id: repository.id,
@@ -221,7 +223,7 @@ export function RepositoryFeedItem({
   }, [onSavedChange, repository.id, serverSaved]);
 
   const saveSwipeGesture = React.useMemo(() => Gesture.Pan()
-    .enabled(!overlaysOpen && !optionsOpen && !hidden)
+    .enabled(!overlaysOpen)
     .activeOffsetX(SAVE_SWIPE_ACTIVATION_DISTANCE)
     .failOffsetX(-SAVE_SWIPE_LEFT_FAIL_DISTANCE)
     .failOffsetY([
@@ -234,9 +236,12 @@ export function RepositoryFeedItem({
       if (shouldOpenSavePicker(event.translationX, event.translationY)) {
         scheduleOnRN(openSaveFromSwipe);
       }
-    }), [overlaysOpen, optionsOpen, hidden, openSaveFromSwipe]);
+    }), [overlaysOpen, openSaveFromSwipe]);
 
-  const boundaryHeight = boundary ? 56 : 0;
+  // The normal footer already has space for page status. Keep both actions
+  // reachable if a pending undo needs that slot at the same time.
+  const separateBoundary = boundary && (undo || pageHeight < 450) ? boundary : null;
+  const boundaryHeight = separateBoundary ? 56 : 0;
 
   return (
     <View
@@ -256,7 +261,7 @@ export function RepositoryFeedItem({
               isActive={isViewable}
               reactionsEnabled={isAppActive && !overlaysOpen}
               isSaved={isSaved}
-              onOptionsChange={setOptionsOpen}
+              footerAccessory={undo ?? (separateBoundary ? null : boundary)}
               onCommentPress={() => setIsCommentsVisible(true)}
               onOwnerPress={onOwnerPress}
               onRepositoryPress={openRepository}
@@ -285,7 +290,7 @@ export function RepositoryFeedItem({
         </View>
       </GestureDetector>
 
-      {boundary}
+      {separateBoundary}
       {isSaveVisible ? <SavePopup
         mutations={{ state: saveMutations, onChange: setSaveMutations }}
         isVisible={isSaveVisible}

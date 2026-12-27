@@ -243,7 +243,7 @@ export function prepareReadmeSummaryDocument(repository: {
     .filter(Boolean).join('\n\n');
 }
 
-/** Reserve two text lines before the action, using the actual laid-out space. */
+/** The measured text area already excludes the image and the action row. */
 export function readmePreviewLineCount(viewportHeight: number, lineHeight: number, fontScale: number): number {
-  return Math.max(1, Math.floor(viewportHeight / (lineHeight * Math.max(fontScale, 1))) - 2);
+  return Math.max(1, Math.floor(viewportHeight / (lineHeight * Math.max(fontScale, 1))));
 }

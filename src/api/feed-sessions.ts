@@ -1,3 +1,4 @@
+import { withRequestDeadline } from '../utils/abort-signal';
 import { createUuid } from '../utils/uuid';
 import { apiV2 } from './client';
 import { accessTokenOwner } from './access-token-owner';
@@ -25,10 +26,9 @@ export function feedSessions(token:string):FeedIntentLifecycle{
   });
   storageWrites.set(key,operation);void operation.finally(()=>{if(storageWrites.get(key)===operation)storageWrites.delete(key);}).catch(()=>{});return operation;
  };
- const call=async(path:string,options:RequestInit={})=>{
-  const controller=new AbortController();const timer=setTimeout(()=>controller.abort(),5000);
-  try{return parseFeedSessionResult(await apiV2<unknown>(path,{...options,signal:controller.signal},currentToken));}finally{clearTimeout(timer);}
- };
+ const call = (path: string, options: RequestInit = {}) =>
+  withRequestDeadline(5_000, async signal =>
+   parseFeedSessionResult(await apiV2<unknown>(path, { ...options, signal }, currentToken)));
  const client=new FeedIntentLifecycle(owner,{
   read:async()=>{await storageWrites.get(key)?.catch(()=>{});authSessionLifecycle.assertCurrent(generation);return getStorageItemStrict(key);},write,assertCurrent:()=>authSessionLifecycle.assertCurrent(generation),
   inspect:async sessionId=>{try{return await call(`/feed-sessions/${sessionId}`);}

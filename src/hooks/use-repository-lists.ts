@@ -1,3 +1,4 @@
+import { assertTokenOwner } from '@/api/access-token-owner';
 import { useEffect, useRef } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { getRepositoryLists, repositoryListsQueryKey } from '@/api/lists';
@@ -14,7 +15,7 @@ export function repositoryListsQueryOptions(repoId: string | undefined, viewer: 
       if (!repoId || !viewer) throw new Error('Sign in to manage repository Lists.');
       const token = await getItemAsync('access_token');
       authSessionLifecycle.assertCurrent(generation);
-      if (!token) throw new Error('Sign in to manage repository Lists.');
+      assertTokenOwner(token, viewer);
       const lists = await getRepositoryLists(repoId, token, signal);
       authSessionLifecycle.assertCurrent(generation);
       return lists;

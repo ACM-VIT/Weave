@@ -55,18 +55,15 @@ export function FeedHeader({
         ]}
       >
         <View style={styles.brandRow}>
-          <View
-            style={[
-              styles.logoFrame,
-              { width: logoSize, height: logoSize, borderRadius: logoSize / 2 },
-            ]}
-          >
-            <WeaveSymbol
-              accessible={false}
-              width={logoSize * 0.76}
-              height={logoSize * 0.76 * (650 / 740)}
-            />
-          </View>
+          {pageWidth >= 330 && (
+            <View style={[styles.logoFrame, { width: logoSize, height: logoSize }]}>
+              <WeaveSymbol
+                accessible={false}
+                width={logoSize * 0.76}
+                height={logoSize * 0.76 * (650 / 740)}
+              />
+            </View>
+          )}
           <Text numberOfLines={1} maxFontSizeMultiplier={1.1} style={[styles.brand, compact && styles.brandCompact]}>
             Wea<Text style={styles.brandAccent}>v</Text>e
           </Text>

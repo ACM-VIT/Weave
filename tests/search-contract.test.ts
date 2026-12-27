@@ -4,6 +4,7 @@ import { resolve } from 'node:path';
 import ts from 'typescript';
 import React from 'react';
 import { create } from 'react-test-renderer';
+import { fixtureToken } from './support/startup-harness';
 import type { fetchExploreRepos } from '../src/api/explore';
 import test, { describe } from "node:test";
 import assert from "node:assert/strict";
@@ -260,7 +261,7 @@ function exploreTransport(send: (path: string, options: RequestInit, token: stri
   }).outputText;
   new Function('require', 'module', 'exports', javascript)((name: string) => {
     if (name === './client') return { apiV2: send };
-    if (name === '../utils/storage') return { getStorageItem: async () => 'fixture-viewer-token' };
+    if (name === '../utils/storage') return { getStorageItem: async () => fixtureToken('viewer') };
     return nativeRequire(name);
   }, module, module.exports);
   return module.exports.fetchExploreRepos;
@@ -272,7 +273,7 @@ test('Latest continues from the raw page when a malformed repository cannot rend
   const fetchExplore = exploreTransport(async (path, options, token) => {
     paths.push(path);
     assert.equal(options.signal, signal);
-    assert.equal(token, 'fixture-viewer-token');
+    assert.equal(token, fixtureToken('viewer'));
     const offset = new URL(path, 'https://fixture.invalid').searchParams.get('offset');
     return { items: offset === '0'
       ? Array.from({ length: 24 }, (_, index) => index === 7 ? {} : {
@@ -280,11 +281,11 @@ test('Latest continues from the raw page when a malformed repository cannot rend
       })
       : [{ repo_id: 'repo-24', full_name: 'fixture/repo-24' }], limit: 24, offset: Number(offset) };
   });
-  const first = await fetchExplore('Latest', '  private & query  ', 0, signal);
+  const first = await fetchExplore('viewer', 'Latest', '  private & query  ', 0, signal);
   assert.equal(first.items.length, 23);
   assert.deepEqual(first.items.slice(6, 9).map(repo => repo.id), ['repo-6', 'repo-8', 'repo-9']);
   assert.equal(first.nextOffset, 24, 'normalization cannot shorten the raw offset page');
-  const second = await fetchExplore('Latest', '  private & query  ', first.nextOffset, signal);
+  const second = await fetchExplore('viewer', 'Latest', '  private & query  ', first.nextOffset, signal);
   assert.deepEqual(second.items.map(repo => repo.id), ['repo-24']);
   assert.equal(second.nextOffset, undefined, 'a short raw page is exhausted');
   assert.deepEqual(paths, [
@@ -302,10 +303,10 @@ test('Latest empty pages terminate and Trending keeps its ranked non-offset resp
       repo_id: `trend-${position}`, full_name: `fixture/trend-${position}`, position,
     })), period: 'weekly', available_periods: ['daily', 'weekly'], captured_at: '2026-10-24T00:00:00Z' };
   });
-  const empty = await fetchExplore('Latest', '', 24);
+  const empty = await fetchExplore('viewer', 'Latest', '', 24);
   assert.deepEqual(empty.items, []);
   assert.equal(empty.nextOffset, undefined);
-  const trending = await fetchExplore('Trending', '', 0, undefined, 'weekly');
+  const trending = await fetchExplore('viewer', 'Trending', '', 0, undefined, 'weekly');
   assert.equal(trending.items.length, 24);
   assert.deepEqual(trending.items.slice(0, 3).map(repo => repo.trend?.rank), [1, 2, 3]);
   assert.equal(trending.nextOffset, undefined);
@@ -321,7 +322,7 @@ test('canceling an Explore request preserves the transport AbortError', async ()
     assert.equal(options.signal, controller.signal);
     options.signal!.addEventListener('abort', () => reject(abort), { once: true });
   }));
-  const request = fetchExplore('Latest', '', 24, controller.signal);
+  const request = fetchExplore('viewer', 'Latest', '', 24, controller.signal);
   await Promise.resolve();
   controller.abort();
   await assert.rejects(request, error => error === abort);
@@ -331,7 +332,7 @@ test('Explore tab intent keeps stale histories and coalesces work for the select
   const {loadSource}=await import('./support/startup-harness');
   const requests: string[] = [];
   const {exploreBrowseQueryOptions, prepareBrowseTab}=loadSource('src/api/explore.ts',{
-    '../utils/storage':{getStorageItem:async () => 'token'},
+    '../utils/storage':{getStorageItem:async () => fixtureToken('alice')},
     './client':{apiV2:async (path:string) => { requests.push(path); return {items:[]}; }},
     '@/utils/repository-mapper':{mapRepositoryList:()=>[]},
   });
@@ -340,6 +341,9 @@ test('Explore tab intent keeps stale histories and coalesces work for the select
   const cached={pages:[{items:['one'],nextOffset:20},{items:['two'],nextOffset:40},{items:['three'],nextOffset:60}],pageParams:[0,20,40]};
   client.setQueryData(key,cached,{updatedAt:1});
   try {
+    await prepareBrowseTab(client,'bob','Trending');
+    assert.deepEqual(requests, [], 'prefetch must not use a different account’s token');
+    assert.equal(client.getQueryData(exploreBrowseQueryOptions('bob','Trending').queryKey), undefined);
     await prepareBrowseTab(client,'alice','Latest','weekly');
     assert.deepEqual(requests,[]);
     await Promise.all([prepareBrowseTab(client,'alice','Trending'),prepareBrowseTab(client,'alice','Trending')]);

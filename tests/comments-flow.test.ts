@@ -23,6 +23,21 @@ test('comment drafts remain repository-local across close, reopen and repository
   } finally { await app.unmount(); }
 });
 
+test('a comment cannot post as a different account while its draft is still open', async () => {
+  const app = feed(['00000000-0000-4000-8000-000000000001']);
+  let posts = 0;
+  app.setPost(async () => { posts++; throw new Error('Unexpected post'); });
+  await app.mount();
+  try {
+    await app.open(0, 'onCommentPress');
+    await app.type('My account only');
+    app.setTokenOwner('other');
+    await app.submit();
+    assert.equal(posts, 0);
+    assert.equal(app.input.props.value, 'My account only');
+  } finally { await app.unmount(); }
+});
+
 test('a failed comment after dismissal restores its draft before the next mount', async () => {
   const app = feed(['00000000-0000-4000-8000-000000000001']);
   let reject!: (error: Error) => void;

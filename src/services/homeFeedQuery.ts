@@ -57,7 +57,8 @@ export function homeFeedQueryOptions(client: QueryClient, viewer: string) {
     initialPageParam: null as string | null,
     getNextPageParam: (page: FeedPage) => page.nextCursor ?? undefined,
     retry: false,
-    staleTime: Infinity,
+    // A version change retires the cursor, not the pages the user is reading.
+    staleTime: 'static',
     refetchOnMount: false,
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,

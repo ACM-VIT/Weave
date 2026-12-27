@@ -7,6 +7,7 @@ import React, { act, useEffect, useImperativeHandle } from 'react';
 import { create } from 'react-test-renderer';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import ts from 'typescript';
+import { fixtureToken } from './support/startup-harness';
 import { DurableActivityOutbox } from '../src/services/activityOutbox';
 import { IncrementalActivityStorage, type ActivityRecordFileSystem } from '../src/services/activityOutboxRecordStorage';
 import { SessionLifecycle, SessionChangedError } from '../src/api/session-lifecycle';
@@ -35,7 +36,7 @@ async function fixture(t:test.TestContext){
  const outboxes=new Map<string,DurableActivityOutbox>();
  const outbox=new DurableActivityOutbox({load:()=>storage.load(),append:event=>storage.append(event),acknowledge:ids=>storage.acknowledge(ids),
   now:()=>clock,prepare:event=>{prepared++;return {...event,event_id:prepared===1?eventId:`00000000-0000-4000-8000-${String(5+prepared).padStart(12,'0')}`,session_id:session,client_occurred_at:expected.client_occurred_at};},
-  session:{capture:()=>lifecycle.currentGeneration(),assertCurrent:(token,generation)=>{lifecycle.assertCurrent(generation);if(token!==ownerA)throw new SessionChangedError();}},
+  session:{capture:()=>lifecycle.currentGeneration(),assertCurrent:(token,generation)=>{lifecycle.assertCurrent(generation);if(token!==fixtureToken(ownerA))throw new SessionChangedError();}},
   send:async(events,token)=>{assert.deepEqual(await storage.load(),events,'transport sees only exact committed records');sent.push({token,events:structuredClone(events)});
    if(offline)throw new Error('Offline');return {accepted:events.length,duplicates:0,feed_version:'2',results:events.map(event=>({event_id:event.event_id,status:'accepted' as const}))};}});
  outboxes.set(ownerA,outbox);
@@ -48,14 +49,14 @@ async function fixture(t:test.TestContext){
  const auth={checkOnboardingStatus:async()=>{},adjustLikesGivenCount(){},settleLikesGivenCountAdjustments(){}};
  const scrolls:{offset:number;animated:boolean}[]=[];
  const FlatList=React.forwardRef(function FixtureFlatList(props:any,ref){useImperativeHandle(ref,()=>({scrollToOffset(options:any){scrolls.push(options);}}));return React.createElement('FlatList',props,props.data.map((item:any,index:number)=>React.createElement(React.Fragment,{key:props.keyExtractor(item)},props.renderItem({item,index}))));});
- function Card(props:any){useEffect(()=>{mounts++;},[]);return React.createElement('Card',props);}
+ function Card(props:any){useEffect(()=>{mounts++;},[]);return React.createElement('Card',props,props.undo);}
  const filename=resolve('src/app/(tabs)/home.tsx'),nativeRequire=createRequire(filename);
  const mocks:Record<string,unknown>={
   'react-native':{FlatList,ScrollView:'ScrollView',View:'View',Text:'Text',Pressable:'Pressable',ActivityIndicator:'ActivityIndicator',AppState:{currentState:'active',addEventListener:()=>({remove(){}})},Platform:{OS:'web'},StyleSheet:{create:(styles:unknown)=>styles},useWindowDimensions:()=>({width:400,height:800})},
   '@/components/responsive-layout':{getResponsiveContentWidth:()=>400},'@/components/home/RepositoryFeedItem':{RepositoryFeedItem:Card},'@/components/home/FeedHeader':{FeedHeader:(props:any)=>React.createElement('FeedHeader',props)},
   'react-native-reanimated':{useReducedMotion:()=>false},
   '@/constants/theme':{REFERENCE_THEME:{}},'expo-router':{router:{push(){}},useFocusEffect:(callback:any)=>useEffect(callback,[])},
-  '../../utils/storage':{getItemAsync:async()=>{await tokenWait;return owner;}},
+  '../../utils/storage':{getItemAsync:async()=>{await tokenWait;return fixtureToken(owner);}},
   '@/api/feed-sessions':{feedSessions:()=>({prepare:async(id:string)=>id,reset:async(id:string)=>{resetSession=id;return true;}})},
   '@/api/home-feed':{fetchHomeFeed:(...args:any[])=>loadPage(...args)},'@/api/session-lifecycle':{authSessionLifecycle:lifecycle},
   '@/store/AuthContext':{useAuth:()=>({...auth,user:{user_id:owner,onboarding_completed:true}})},
@@ -180,7 +181,7 @@ test('Home quietly retains quota failures and retries exact durable intent on re
  assert.equal(app.sent.length,0);assert.equal(app.prepared,1);assert.equal(app.retry(),undefined,'Pending work must not cover Home with an error banner');
  await app.pressRetry();assert.equal(app.sent.length,0);assert.equal(app.retry(),undefined,'Pending work must not cover Home with an error banner');
  app.quota=false;app.offline=true;app.advance();await app.pressRetry();
- assert.deepEqual(app.sent[0],{token:ownerA,events:[expected]});assert.equal(app.retry(),undefined,'Pending work must not cover Home with an error banner');
+ assert.deepEqual(app.sent[0],{token:fixtureToken(ownerA),events:[expected]});assert.equal(app.retry(),undefined,'Pending work must not cover Home with an error banner');
  assert.deepEqual(await new IncrementalActivityStorage(app.fs,async()=>[]).load(),[expected],'fresh storage process retains the original intent');
  await app.pressRetry();assert.equal(app.sent.length,1,'backoff-deferred retry must not create success or duplicate event');assert.equal(app.retry(),undefined,'Pending work must not cover Home with an error banner');
  app.advance();app.offline=false;await app.pressRetry();

@@ -1,3 +1,4 @@
+import { withRequestDeadline } from '../utils/abort-signal';
 import type { RecommendationSource } from '../models/recommendation';
 import { decodeFeedPage, type FeedResponseV2 } from './feed-data';
 import { apiV2Raw } from './client';
@@ -72,11 +73,11 @@ export async function fetchFeed(
     cursor,
     readme_mode: 'deferred' as const,
   };
-  const data = await requestFeedWithRetry(body, async (request, signal) => {
+  const data = await withRequestDeadline(20_000, signal => requestFeedWithRetry(body, async request => {
     const result = await apiV2Raw<FeedResponseV2>('/feed', {
       method: 'POST', body: JSON.stringify(request), signal,
     }, token);
     return { data: result.data, traceparent: result.response.headers.get('traceparent') };
-  }, options.signal, undefined, options.retryUnavailable, options.preparationRetryLimit);
+  }, signal, undefined, options.retryUnavailable, options.preparationRetryLimit), options.signal);
   return { ...decodeFeedPage(data.data, body.session_id), serverTraceparent: data.traceparent ?? undefined };
 }

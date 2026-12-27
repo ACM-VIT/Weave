@@ -1,3 +1,4 @@
+import { assertTokenOwner } from '@/api/access-token-owner';
 import { checkboxProps } from '../../utils/checkbox';
 import { authSessionLifecycle } from '@/api/session-lifecycle';
 import { useReducedMotion } from 'react-native-reanimated';
@@ -340,7 +341,7 @@ export function SavePopup({
       if (!name) throw new Error('List name is required.');
       const token = await SecureStore.getItemAsync('access_token');
       authSessionLifecycle.assertCurrent(generation);
-      if (!token) throw new Error('Sign in to create a List.');
+      assertTokenOwner(token, viewerUserId);
       return createRepositoryList({ name }, token);
     },
     onSuccess: async (list, generation) => {
@@ -382,7 +383,7 @@ export function SavePopup({
       if (!repoId) throw new Error('Repository information is missing.');
       const token = await SecureStore.getItemAsync('access_token');
       authSessionLifecycle.assertCurrent(generation);
-      if (!token) throw new Error('Sign in to save repositories.');
+      assertTokenOwner(token, viewerUserId);
       return syncRepositoryLists(repoId, listIds, token, event);
     },
     onMutate: async ({ listIds, generation }) => {

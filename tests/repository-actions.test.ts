@@ -356,14 +356,12 @@ test('Home heart toggles while double-tap only likes and Not interested retains 
     await act(async () => { tap().onEnd({}, true); await new Promise(resolve => setTimeout(resolve, 0)); });
     await act(async () => { tap().onEnd({}, true); await new Promise(resolve => setTimeout(resolve, 0)); });
     assert.ok(button('Unlike repository'), 'a second double tap never unlikes');
-    const labels = root.root.findAllByType('Pressable').map(node => node.props.accessibilityLabel);
-    assert.ok(!labels.includes('Not interested in this repository'), 'a passing tap on a primary action cannot hide a project');
-    await act(async () => button('More options for repo').props.onPress());
-    assert.equal(tap().enabled, false, 'an open sheet suppresses double tap');
-    await act(async () => button('Cancel').props.onPress());
+    const less = button('Not interested in this repository');
+    assert.equal(less.findByType('Text').props.children, 'Not interested');
     assert.deepEqual(events.map(event => event.action), ['like', 'unlike', 'like']);
-    await act(async () => button('More options for repo').props.onPress());
-    await act(async () => button('Not interested in this repository').props.onPress());
+    await act(async () => { less.props.onPress(); less.props.onPress(); });
+    assert.deepEqual(events.map(event => event.action), ['like', 'unlike', 'like', 'dislike']);
+    assert.ok(button('Save repository'), 'the card stays readable when scrolling back');
     await act(async () => button('Undo not interested').props.onPress());
     assert.deepEqual(events.map(event => event.action), ['like', 'unlike', 'like', 'dislike', 'undislike']);
     // A child's second press may be delivered after the parent recognizes a double tap.

@@ -4,6 +4,7 @@ import {
   Pressable,
   StyleSheet,
   Text,
+  View,
   type StyleProp,
   type TextStyle,
   type ViewStyle,
@@ -151,6 +152,25 @@ export function FollowButton({
       userId: targetUserId, profileId: targetProfileId, changed: onFollowingChange, committed: onFollowingCommitted });
   };
 
+  const label = pending > 0 ? (
+    <ActivityIndicator
+      color={displayedFollowing || neutral ? REFERENCE_THEME.text : '#071009'}
+      size="small"
+    />
+  ) : (
+    <Text
+      numberOfLines={1}
+      style={[
+        styles.label,
+        compact && !neutral && styles.labelCompact,
+        displayedFollowing || neutral ? styles.followingLabel : styles.followLabel,
+        displayedFollowing && followingLabelStyle,
+      ]}
+    >
+      {failed ? (compact ? 'Retry' : retryLabel) : displayedFollowing ? 'Following' : 'Follow'}
+    </Text>
+  );
+
   return (
     <Pressable cssInterop={false}
       accessibilityHint={accessibilityHint}
@@ -171,38 +191,23 @@ export function FollowButton({
       disabled={buttonDisabled}
       onPress={toggleFollowing}
       style={({ pressed }) => [
-        styles.button,
-        compact && styles.buttonCompact,
-        displayedFollowing
-          ? styles.followingButton
-          : neutral
-            ? styles.neutralFollowButton
-            : [styles.followButton, { backgroundColor: accentColor, borderColor: accentColor }],
-        failed && styles.failedButton,
+        neutral ? styles.inlineTarget : [
+          styles.button,
+          compact && styles.buttonCompact,
+          displayedFollowing ? styles.followingButton : { backgroundColor: accentColor, borderColor: accentColor },
+          failed && styles.failedButton,
+        ],
         buttonDisabled && styles.disabledButton,
-        pressed && styles.pressedButton,
+        pressed && (neutral ? styles.inlinePressed : styles.pressedButton),
         displayedFollowing && followingStyle,
         style,
       ]}
     >
-      {pending > 0 ? (
-        <ActivityIndicator
-          color={displayedFollowing || neutral ? REFERENCE_THEME.text : '#071009'}
-          size="small"
-        />
-      ) : (
-        <Text
-          numberOfLines={1}
-          style={[
-            styles.label,
-            compact && styles.labelCompact,
-            displayedFollowing || neutral ? styles.followingLabel : styles.followLabel,
-            displayedFollowing && followingLabelStyle,
-          ]}
-        >
-          {failed ? (compact ? 'Retry' : retryLabel) : displayedFollowing ? 'Following' : 'Follow'}
-        </Text>
-      )}
+      {neutral ? (
+        <View style={[styles.outline, displayedFollowing && styles.outlineFollowing, failed && styles.failedButton]}>
+          {label}
+        </View>
+      ) : label}
     </Pressable>
   );
 }
@@ -223,14 +228,14 @@ const styles = StyleSheet.create({
     height: 28,
     paddingHorizontal: 11,
   },
-  followButton: {
-    borderColor: REFERENCE_THEME.accent,
-    backgroundColor: REFERENCE_THEME.accent,
+  inlineTarget: { minHeight: 48, minWidth: 48, justifyContent: 'center', alignItems: 'center' },
+  inlinePressed: { opacity: 0.65 },
+  outline: {
+    borderRadius: 8, borderWidth: 1, borderColor: '#77777D',
+    alignSelf: 'stretch', minHeight: 30, paddingHorizontal: 4, paddingVertical: 4,
+    alignItems: 'center', justifyContent: 'center',
   },
-  neutralFollowButton: {
-    borderColor: '#444444',
-    backgroundColor: '#2B2B2B',
-  },
+  outlineFollowing: { backgroundColor: REFERENCE_THEME.controlStrong, borderColor: REFERENCE_THEME.border },
   followingButton: {
     borderColor: REFERENCE_THEME.border,
     backgroundColor: REFERENCE_THEME.controlStrong,
@@ -248,7 +253,7 @@ const styles = StyleSheet.create({
   label: {
     fontFamily: 'NataSans-SemiBold',
     fontSize: 13,
-    lineHeight: 17,
+    lineHeight: 18,
   },
   labelCompact: {
     fontSize: 11,

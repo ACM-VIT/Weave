@@ -2,6 +2,7 @@ import { parseReadmeDigest, type ReadmeDigest } from '@/models/readme-digest';
 import { apiV2ForOwner } from './owner-request';
 import type { RepositoryDetail, RepositoryReadmeDocument } from '@/models/repository';
 import { mapRepositoryDetail } from '@/utils/repository-mapper';
+import { README_PREVIEW_MAX_CHARACTERS } from '@/utils/readme';
 
 export { repositoryDetailQueryKey, repositoryMetadataQueryKey, repositoryReadmeMetadataQueryKey, repositoryReadmeQueryKey } from '@/models/repository';
 
@@ -92,6 +93,7 @@ export type RepositoryReadmeSummary = {
   status: 'ready' | 'pending' | 'processing' | 'failed' | 'unavailable';
   content_version: number;
   summary: ReadmeDigest | null;
+  excerpt?: string | null;
 };
 
 export async function fetchRepositoryReadmeSummary(repositoryId: string, viewer: string, signal?: AbortSignal): Promise<RepositoryReadmeSummary> {
@@ -100,7 +102,9 @@ export async function fetchRepositoryReadmeSummary(repositoryId: string, viewer:
     || !Number.isInteger(payload.content_version) || payload.content_version<1) throw new Error('The README summary response was incomplete.');
   const summary=parseReadmeDigest(payload.summary);
   if (payload.status==='ready' && !summary) throw new Error('The README summary response was incomplete.');
-  return {...payload,summary};
+  const excerpt = !summary && typeof payload.excerpt === 'string' && payload.excerpt.length <= README_PREVIEW_MAX_CHARACTERS
+    ? payload.excerpt.trim() || null : null;
+  return {...payload,summary,excerpt};
 }
 
 export async function fetchRepositoryMetadata(repositoryId: string, viewer: string, signal?: AbortSignal): Promise<RepositoryDetail> {

@@ -1,3 +1,4 @@
+import { assertTokenOwner } from '@/api/access-token-owner';
 import { useState } from 'react';
 import { CommunityMenu } from '@/components/community-menu';
 import { throwIfAborted } from '../utils/abort-signal';
@@ -67,7 +68,7 @@ export default function BoardScreen() {
       }
       const token = await getStorageItem('access_token');
       authSessionLifecycle.assertCurrent(generation); throwIfAborted(signal);
-      if (!token) throw new Error('Your session has expired. Please log in again.');
+      assertTokenOwner(token, user?.user_id);
       const page = await (isRepositoryCollection
         ? getCollectionRepositoriesPage(collectionId, token, {limit:25,cursor:cursor ?? undefined}, signal)
         : getBoardRepositoriesPage(boardId, token, {limit:25,cursor:cursor ?? undefined}, signal));

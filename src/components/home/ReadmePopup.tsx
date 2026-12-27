@@ -5,6 +5,7 @@ import {
   Animated,
   Easing,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -175,7 +176,8 @@ const markdownTagStyles = {
 
 // Keep the document within the viewport and preserve the renderer’s inline links and styles.
 const WideBlock: CustomBlockRenderer = ({ TDefaultRenderer, ...props }) => (
-  <ScrollView horizontal nestedScrollEnabled style={{ maxWidth: '100%' }}>
+  <ScrollView horizontal nestedScrollEnabled style={{ maxWidth: '100%' }}
+    tabIndex={Platform.OS === 'web' ? 0 : undefined}>
     <TDefaultRenderer {...props} />
   </ScrollView>
 );
@@ -395,6 +397,7 @@ function VisibleReadmePopup({
           </View>
 
           <ScrollView
+            tabIndex={Platform.OS === 'web' ? 0 : undefined}
             contentContainerStyle={styles.content}
             keyboardShouldPersistTaps="handled"
             showsVerticalScrollIndicator={false}

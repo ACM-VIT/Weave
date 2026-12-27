@@ -1,4 +1,8 @@
+import type { TextInputProps } from 'react-native';
 import LoginInput from './LoginInput';
+
+// React Native Web forwards the HTML token verbatim. Native uses the date picker.
+const birthday = 'bday' as TextInputProps['autoComplete'];
 
 interface DateOfBirthFieldProps {
   value: string;
@@ -14,7 +18,9 @@ export default function DateOfBirthField({ value, onChange }: DateOfBirthFieldPr
       onChangeText={onChange}
       keyboardType="numbers-and-punctuation"
       maxLength={10}
-      autoComplete="birthdate-full"
+      autoComplete={birthday}
+      autoCapitalize="none"
+      autoCorrect={false}
     />
   );
 }

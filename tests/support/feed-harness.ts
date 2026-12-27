@@ -8,6 +8,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import ts from "typescript";
 import { type RepositoryData } from "../../src/data/repositories";
 import { repositoryDetailQueryKey, repositoryMetadataQueryKey, repositoryReadmeQueryKey } from "../../src/models/repository";
+import { fixtureToken } from "./startup-harness";
 import { authSessionLifecycle } from "../../src/api/session-lifecycle";
 
 (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
@@ -24,7 +25,7 @@ export function repository(id: string): RepositoryData {
   } as RepositoryData;
 }
 
-export function feed(ids: string[], reducedMotion = false, attribution?: { ownerId: string; repository: Partial<RepositoryData>; boundary?: React.ReactNode; platform?: string; viewable?: boolean; actualScreen?: boolean }) {
+export function feed(ids: string[], reducedMotion = false, attribution?: { ownerId: string; repository: Partial<RepositoryData>; boundary?: React.ReactNode; undo?: React.ReactNode; platform?: string; viewable?: boolean; actualScreen?: boolean }) {
   const client = new QueryClient({ defaultOptions: {
     queries: { retry: false, gcTime: Infinity }, mutations: { retry: false },
   } });
@@ -92,7 +93,8 @@ export function feed(ids: string[], reducedMotion = false, attribution?: { owner
 
   };
   const auth = { useAuth: () => ({ user: { user_id: attribution?.ownerId ?? 'viewer', username: 'viewer' }, checkOnboardingStatus: async () => undefined }) };
-  const storage = { getItemAsync: async () => 'token', getStorageItem: async (key: string) => key.startsWith('weave.pinned-repositories.') ? null : 'token' };
+  let token = fixtureToken(attribution?.ownerId ?? 'viewer');
+  const storage = { getItemAsync: async () => token, getStorageItem: async (key: string) => key.startsWith('weave.pinned-repositories.') ? null : token };
   function pan() {
     const config: Record<string, any> = {};
     const gesture = new Proxy({ config }, {get: (target, key) => key === 'config' ? target.config : (...args: any[]) => {
@@ -120,7 +122,7 @@ export function feed(ids: string[], reducedMotion = false, attribution?: { owner
     './ReadmeVideoPopup': {ReadmeVideoPopup: 'ReadmeVideoPopup'},
     './ReadmeVideo': {ReadmeVideo: 'ReadmeVideo'},
     './SafeReadmeImage': {SafeReadmeImage: 'SafeReadmeImage', SafeReadmeImageRenderer: 'SafeReadmeImageRenderer'},
-    './DescriptionCard': {__esModule: true, default: () => null, SaveSwipeGestureContext: React.createContext(null)},
+    './DescriptionCard': {__esModule: true, default: () => null, stackHeight: () => 68, SaveSwipeGestureContext: React.createContext(null)},
     './ReadmeCard': {__esModule: true, default: () => null},
     './RecommendationReason': {RecommendationReason: () => null},
     '../follow-button': {FollowButton: () => null},
@@ -195,11 +197,12 @@ export function feed(ids: string[], reducedMotion = false, attribution?: { owner
   ];
   let viewable = attribution?.viewable ?? false;
   const renderRows = () => React.createElement(QueryClientProvider, { client },
-    ids.map(id => React.createElement(Row, { key: id, isViewable: viewable, repository: { ...repository(id), ...attribution?.repository }, boundary: attribution?.boundary, pageWidth: 400, pageHeight: 800,
+    ids.map(id => React.createElement(Row, { key: id, isViewable: viewable, repository: { ...repository(id), ...attribution?.repository }, boundary: attribution?.boundary, undo: attribution?.undo, pageWidth: 400, pageHeight: 800,
       onQueueActivity: (event: unknown) => events.push(event) })),
   );
   return {
     requests, events, navigations, client,
+    setTokenOwner(owner: string) { token = fixtureToken(owner); },
     setPinStorageFailure(value: boolean) { pinStorageFailure = value; },
     async pins(owner = attribution?.ownerId ?? 'viewer') { return loadSource('src/services/pinnedRepositoryStorage.ts').loadPinnedRepositories(owner); },
     get saveListOrder() { return root.root.findAllByType('FlatList').find(node => node.props.accessibilityLabel === 'Choose Lists')!.props.data.map((list: any) => list.id); },
@@ -227,6 +230,7 @@ export function feed(ids: string[], reducedMotion = false, attribution?: { owner
     setMetadata(value:(id:string)=>Promise<any>) {loadMetadata=value;},
     setReadme(value: () => Promise<any>) {loadReadme=value;},
     get readmePopupProps() {return root.root.findAllByType(overlayTypes[3])[0]?.props;},
+    get footerAccessory() {return root.root.findByType('RepositoryScreen').props.footerAccessory;},
     get screenHeight() {return root.root.findByType('RepositoryScreen').props.pageHeight;},
     get saveRevealBottom() {
       const layers=root.root.findAllByType('View').map(node=>Object.assign({},...(Array.isArray(node.props.style)?node.props.style:[node.props.style])));
@@ -276,17 +280,6 @@ export function feed(ids: string[], reducedMotion = false, attribution?: { owner
         React.createElement(overlayTypes[0], {repoId, saved, isVisible: true, onClose: () => undefined}),
       )); });
       await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
-    },
-    async readmeCardImages(cardRepository: RepositoryData) {
-      const Card = loadSource('src/components/home/ReadmeCard.tsx').default;
-      let cardRoot: ReturnType<typeof create>;
-      await act(async () => { cardRoot = create(React.createElement(QueryClientProvider, { client },
-        React.createElement(Card, { repository: cardRepository, availableWidth: 400, isActive: false,
-          onReadFullPress: () => undefined, onOpenReadme: () => undefined }),
-      )); });
-      const images = cardRoot!.root.findAllByType('SafeReadmeImage').map(node => node.props.url);
-      await act(async () => { cardRoot!.unmount(); });
-      return images;
     },
     async mount() { await act(async () => { root = create(renderRows()); }); },
     async rerender() { await act(async () => { root.update(renderRows()); }); },

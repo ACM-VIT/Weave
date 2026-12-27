@@ -1,3 +1,4 @@
+import { assertTokenOwner } from '@/api/access-token-owner';
 import React, { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Modal, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { FolderPlus, X } from 'lucide-react-native';
@@ -26,7 +27,7 @@ export function CreateListPopup({ owner, onClose }: { owner: string; onClose: ()
       authSessionLifecycle.assertCurrent(generation);
       const token = await getStorageItem('access_token');
       authSessionLifecycle.assertCurrent(generation);
-      if (!token) throw new Error('Sign in to create a list.');
+      assertTokenOwner(token, owner);
       return createRepositoryList({ name }, token);
     },
     onSuccess: (list, variables) => {

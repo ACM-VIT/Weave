@@ -73,7 +73,7 @@ test('own profile repository and List sections render separately and pinned card
 });
 
 test('profile list creation handles failure, prevents duplicate submits and updates the owner cache', async t => {
-  const {loadSource} = await import('./support/startup-harness');
+  const {loadSource, fixtureToken} = await import('./support/startup-harness');
   const {SessionLifecycle} = await import('../src/api/session-lifecycle');
   const lifecycle=new SessionLifecycle(),client=new QueryClient({defaultOptions:{queries:{retry:false,gcTime:Infinity}}});
   const requests:any[]=[];let resolve!: (list:unknown)=>void,reject!: (error:Error)=>void,closed=0;
@@ -83,7 +83,7 @@ test('profile list creation handles failure, prevents duplicate submits and upda
     '@/api/lists':{createRepositoryList:(input:any,token:string)=>{requests.push({input,token});return new Promise((yes,no)=>{resolve=yes;reject=no;});}},
     '@/api/session-lifecycle':{authSessionLifecycle:lifecycle},
     '@/api/profile-section-queries':await import('../src/api/profile-section-queries'),
-    '@/utils/storage':{getStorageItem:async()=> 'viewer-token'},
+    '@/utils/storage':{getStorageItem:async()=> fixtureToken('viewer')},
     '@/components/keyboard/keyboard-layout':{KeyboardSurface:'KeyboardSurface'},
     '@/hooks/use-modal-scroll-lock':{useModalScrollLock(){}},
   });
@@ -94,7 +94,7 @@ test('profile list creation handles failure, prevents duplicate submits and upda
   assert.equal(button().props.disabled,true);
   await act(async()=>root.root.findByType('TextInput').props.onChangeText('  My projects  '));
   await act(async()=>{button().props.onPress();button().props.onPress();});
-  assert.deepEqual(requests,[{input:{name:'My projects'},token:'viewer-token'}]);
+  assert.deepEqual(requests,[{input:{name:'My projects'},token:fixtureToken('viewer')}]);
   await act(async()=>reject(new Error('Connection interrupted')));
   assert.equal(root.root.findByProps({accessibilityRole:'alert'}).props.children,'Connection interrupted');
   assert.equal(closed,0);

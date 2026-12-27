@@ -1,14 +1,11 @@
-import test from "node:test";
-import { describe } from "node:test";
+import test, { describe } from "node:test";
 import assert from "node:assert/strict";
-import { resolve } from "node:path";
-import React from "react";
-import { act } from "react";
+import React, { act } from "react";
 import { QueryObserver } from "@tanstack/react-query";
 import { authSessionLifecycle } from "../src/api/session-lifecycle";
 import { listRepositoryQueryKey } from "../src/services/accountQueryCache";
 import { subscribeToHomeFeedInvalidations } from "../src/utils/home-feed";
-import { repository, feed, waitForReadmeState } from "./support/feed-harness";
+import { feed, waitForReadmeState } from "./support/feed-harness";
 import { SAVE_SWIPE_THRESHOLD, shouldOpenSavePicker } from "../src/components/home/save-swipe-gesture";
 
 describe("Membership and save sheet lifecycle", () => {
@@ -111,6 +108,26 @@ describe("Membership and save sheet lifecycle", () => {
       assert.equal(app.button('Save repository to selected Lists').props.disabled, true);
       assert.equal(app.button('Create new List').props.disabled, false);
     } finally {await app.unmount();}
+  });
+
+  test('a List selection cannot be saved with a different viewer’s token', async () => {
+    const app = feed([], true);
+    const sent: string[][] = [];
+    app.setListLoader(async () => [{
+      id: 'list', source: 'collection', name: 'List', repositoryCount: 0, selected: false,
+    }]);
+    app.setSave(async (_repo, ids) => {
+      sent.push(ids);
+      return {saved: true, selectedListIds: ids, saveStateChanged: true};
+    });
+    try {
+      await app.mountStandaloneSave('00000000-0000-4000-8000-000000000011');
+      await app.press('List, 0 repositories');
+      app.setTokenOwner('other');
+      await app.press('Save repository to selected Lists');
+      assert.deepEqual(sent, []);
+      assert.equal(app.button('List, 0 repositories').props['aria-checked'], true);
+    } finally { await app.unmount(); }
   });
 
   test('empty Save is inert until a List is selected and cancelling a removal sends no event', async () => {
@@ -366,11 +383,17 @@ describe("Membership and save sheet lifecycle", () => {
    finally{stop();await app.unmount();}
   });
 
-  test('feed has no swipe-reveal panel and still reserves the loading footer', async()=>{
-    const app=feed(['repo'],true,{ownerId:'viewer',repository:{},boundary:React.createElement('View',{style:{height:56}})});
-    await app.mount();
-    try {assert.equal(app.saveRevealBottom,undefined,'the green panel is removed');assert.equal(app.screenHeight,744);}
-    finally {await app.unmount();}
+  test('page status keeps the same controls in reach and shares the footer unless Undo needs it', async()=>{
+    const boundary = React.createElement('View',{style:{height:56}});
+    for (const undo of [null, React.createElement('View')]) {
+      const app=feed(['repo'],true,{ownerId:'viewer',repository:{},boundary,undo});
+      await app.mount();
+      try {
+        assert.equal(app.saveRevealBottom,undefined,'the green panel is removed');
+        assert.equal(app.screenHeight,undo ? 744 : 800);
+        assert.equal(app.footerAccessory,undo ?? boundary);
+      } finally {await app.unmount();}
+    }
   });
 
   test('one web right-swipe opens the complete List picker without a reveal or saving', async () => {

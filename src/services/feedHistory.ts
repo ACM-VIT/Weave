@@ -52,7 +52,22 @@ export function retainHomeFeedHistory(history: History, visible: readonly string
 /** Apply the cap before QueryClient publishes either fetched or patched data. */
 export function shareHomeFeedHistory(previous: unknown, next: unknown, visible: readonly string[]): unknown {
   if (!next) return next;
-  return retainOriginalFeedImpressions(previous, retainHomeFeedHistory(next as History, visible));
+  const current = previous as History | undefined;
+  let incoming = next as History;
+  // Infinite queries append to a snapshot taken before the request. Keep newer
+  // local edits only on the identical served prefix, never on a fresh delivery.
+  if (current && incoming.pages.length === current.pages.length + 1
+    && current.pages.every((page, i) => {
+      const snapshot = incoming.pages[i];
+      return page === snapshot || (current.pageParams[i] === incoming.pageParams[i]
+        && page.sessionId === snapshot.sessionId && page.feedVersion === snapshot.feedVersion
+        && page.items.length === snapshot.items.length && page.items.every((item, j) =>
+          item.serve_id && item.serve_id === snapshot.items[j].serve_id
+          && item.repo_id === snapshot.items[j].repo_id && item.position === snapshot.items[j].position));
+    })) {
+    incoming = { ...incoming, pages: [...current.pages, incoming.pages[current.pages.length]] };
+  }
+  return retainOriginalFeedImpressions(previous, retainHomeFeedHistory(incoming, visible));
 }
 
 /** Every row touching the viewport is retained, independent of impression thresholds. */

@@ -3,7 +3,6 @@ import React from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import {
   Pressable,
-  ScrollView,
   useWindowDimensions,
   StyleSheet,
   Text,
@@ -16,20 +15,18 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   ChevronRight,
   CircleAlert,
+  CircleMinus,
+  Undo2,
   Eye,
   GitFork,
   MessageCircle,
   Forward as ShareIcon,
   Star,
-  CircleMinus,
-  Ellipsis,
-  Undo2,
   Bookmark,
   BookOpen,
   Heart,
 } from 'lucide-react-native';
 
-import { ActionSheet } from '../action-sheet';
 import { RecommendationReason } from './RecommendationReason';
 import { REFERENCE_THEME } from '@/constants/theme';
 import { useAuth } from '@/store/AuthContext';
@@ -39,7 +36,7 @@ import {
   getProfileFollowIdentity,
 } from '@/utils/follow-state';
 import type { RepositoryData } from '../../data/repositories';
-import DescriptionCard, { SaveSwipeGestureContext } from './DescriptionCard';
+import DescriptionCard, { SaveSwipeGestureContext, stackHeight } from './DescriptionCard';
 import ReadmeCard from './ReadmeCard';
 import type { FeedbackAction } from '../../api/activity';
 import { FEEDBACK_ACTIONS } from '../../constants/feedbackActions';
@@ -59,7 +56,6 @@ type ActionButtonProps = {
   count?: string;
   dense?: boolean;
   icon: React.ComponentType<{ color?: string; size?: number; strokeWidth?: number; fill?: string }>;
-  iconSize?: number;
   label?: string;
   onPress: () => void;
   onPressIn?: () => void;
@@ -134,13 +130,11 @@ function ActionButton({
   disabled = false,
   dense = false,
   icon: Icon,
-  iconSize = 29,
   label,
   onPress,
   onPressIn,
 }: ActionButtonProps) {
   const colour = active ? activeColor : REFERENCE_THEME.text;
-  const renderedIconSize = dense ? Math.min(iconSize, 22) : iconSize;
   return (
     <Pressable cssInterop={false}
       accessibilityLabel={accessibilityLabel}
@@ -153,11 +147,11 @@ function ActionButton({
       style={({ pressed }) => [
         styles.actionButton,
         dense && styles.actionButtonDense,
-        pressed && styles.actionPressed,
+        pressed && styles.pressed,
       ]}
     >
       <View style={[styles.iconShadow, dense && styles.iconShadowDense]}>
-        <Icon color={colour} fill={active && fillActive ? colour : 'none'} size={renderedIconSize} strokeWidth={1.9} />
+        <Icon color={colour} fill={active && fillActive ? colour : 'none'} size={24} strokeWidth={1.9} />
       </View>
       <Text numberOfLines={1}
         style={[
@@ -189,7 +183,7 @@ export function RepositoryScreen({
   onOwnerPress,
   onRepositoryPress,
   onQueueActivity,
-  onOptionsChange,
+  footerAccessory,
 }: {
   pageWidth: number;
   pageHeight: number;
@@ -207,7 +201,7 @@ export function RepositoryScreen({
   onOwnerPress?: () => void;
   onRepositoryPress?: () => void;
   onQueueActivity?: QueueActivity;
-  onOptionsChange?: (open: boolean) => void;
+  footerAccessory?: React.ReactNode;
 }) {
   const insets = useSafeAreaInsets();
   const { user } = useAuth();
@@ -218,10 +212,6 @@ export function RepositoryScreen({
   const fontScale = Math.max(deviceScale, ownerLine / 22);
   const usableHeight = pageHeight - insets.top;
   const compact = pageWidth < 360 || usableHeight < 700 || fontScale > 1.25;
-  const [optionsOpen, changeOptions] = React.useState(false);
-  if (optionsOpen && isActive === false) changeOptions(false);
-  React.useLayoutEffect(() => { onOptionsChange?.(optionsOpen); }, [onOptionsChange, optionsOpen]);
-
   const serverReaction = repository.viewerReaction ?? null;
   const reactionStateKey = `${repository.serveId ?? 'repository'}:${repository.id}:${repository.feedPosition ?? 'unknown'}`;
   const [localReactionState, setLocalReactionState] = React.useState({
@@ -249,19 +239,26 @@ export function RepositoryScreen({
     || (!claimedOwnerUserId && Boolean(viewerGithubHandle) && normalizedOwner === viewerGithubHandle);
   const ownerFollowStateKnown = typeof repository.viewerFollowsOwner === 'boolean';
   const veryNarrow = pageWidth < 350;
-  const minimal = usableHeight < 458 || (fontScale > 1.35 && usableHeight < 540) || fontScale > 1.9;
+  // At large text sizes, give up metadata before the reading area.
+  const minimal = usableHeight < 450 || (fontScale > 1.9 && usableHeight < 510);
+  const hideStack = usableHeight < 492 || (fontScale > 1.25 && usableHeight < 580) || fontScale > 1.9;
   const veryShort = minimal || usableHeight < 610 || fontScale > 1.25;
-  const tight = minimal || usableHeight < 505 || (usableHeight < 690 && fontScale > 1.25);
-  const bodyTop = insets.top + (veryShort ? 64 : compact ? 68 : 76);
-  const outerGutter = veryNarrow ? 12 : 18;
+  const tight = usableHeight < 540 || (usableHeight < 690 && fontScale > 1.25) || fontScale > 1.9;
+  const bodyTop = insets.top + (minimal ? 64 : veryShort ? 72 : compact ? 80 : 100);
+  const outerGutter = veryNarrow ? 12 : 16;
   const bodyLeft = outerGutter + insets.left;
   const outerRight = outerGutter + insets.right;
   const railWidth = Math.max(48, Math.min(76, Math.round(46 * fontScale)));
-  const railSpace = railWidth + (compact ? 4 : 12);
-  const bodyBottom = veryShort ? 6 : compact ? 14 : 20;
-  const bodyGap = veryShort ? 6 : compact ? 10 : 18;
+  const railGap = compact ? 4 : 8;
+  const bodyGap = veryShort ? 4 : compact ? 8 : 12;
+  // Keep the full project text in the detail view and in the accessible link.
+  const purpose = repository.description?.match(/^.*?[.!?](?=\s)/)?.[0] ?? repository.description;
+  const technologies = repository.languages.length
+    ? repository.languages
+    : repository.primaryLanguage ? [repository.primaryLanguage] : [];
+  const showStack = !hideStack && technologies.length > 0;
   const availableStackWidth = Math.max(pageWidth - bodyLeft - outerRight, 1);
-  const availableCardWidth = Math.max(availableStackWidth - railSpace, 1);
+  const availableCardWidth = Math.max(availableStackWidth - railWidth - railGap, 1);
   const bodyStyle: StyleProp<ViewStyle> = {
     paddingTop: bodyTop,
     paddingRight: outerRight,
@@ -292,11 +289,10 @@ export function RepositoryScreen({
   };
   const changeInterest = (undo: boolean) => {
     if (!reactionsAvailable || undo !== (reactionRef.current === 'dislike')) return;
-    changeOptions(false);
     setReaction(undo ? null : 'dislike');
     onQueueActivity?.({ repo_id: repository.id, action: undo ? FEEDBACK_ACTIONS.undislike : FEEDBACK_ACTIONS.dislike }, true);
   };
-  const canDoubleTap = reactionsAvailable && !optionsOpen && !disliked;
+  const canDoubleTap = reactionsAvailable && !disliked;
   const saveSwipe = React.useContext(SaveSwipeGestureContext);
   const interaction = React.useRef({ key: reactionStateKey, enabled: false, like: likeRepository });
   React.useLayoutEffect(() => {
@@ -325,7 +321,7 @@ export function RepositoryScreen({
       .maxDuration(250)
       .maxDistance(12)
       // The header overlays the card; navigation is outside this screen.
-      .hitSlop({ top: -(Math.max(insets.top + 6, 40) + 48) })
+      .hitSlop({ top: -(Math.max(insets.top + 6, 40) + 48), bottom: -96 })
       .cancelsTouchesInView(false)
       .runOnJS(true)
       // RNGH only stores this event callback; it does not read refs during render.
@@ -358,20 +354,39 @@ export function RepositoryScreen({
     });
   };
 
-  if (disliked) {
-    return (
-      <View style={[styles.hiddenCard, { width: pageWidth, height: pageHeight }]}>
-        <CircleMinus size={30} color={REFERENCE_THEME.textSecondary} />
-        <Text style={styles.optionTitle} accessibilityLiveRegion="polite">Project hidden</Text>
-        <Text numberOfLines={2} style={styles.optionHint}>{repository.fullName}</Text>
-        <Pressable accessibilityRole="button" accessibilityLabel="Undo not interested" disabled={!reactionsAvailable}
-          onPress={() => changeInterest(true)} style={styles.restore}>
-          <Undo2 color={REFERENCE_THEME.accentLight} size={18} />
-          <Text style={styles.restoreText}>Show again</Text>
-        </Pressable>
-      </View>
-    );
-  }
+  const owner = (
+    <View style={[styles.ownerRow, compact && styles.ownerRowCompact]}>
+      <Pressable cssInterop={false}
+        accessibilityLabel={`View ${repository.owner}'s profile`}
+        accessibilityRole="link"
+        onPress={onOwnerPress}
+        style={({ pressed }) => [styles.ownerHandleButton, pressed && styles.pressed]}
+      >
+        <View aria-hidden style={[styles.avatar, compact && styles.avatarCompact, { backgroundColor: avatarColor }]}>
+          <Text style={styles.avatarText} maxFontSizeMultiplier={1.25}>{getInitials(repository.owner)}</Text>
+        </View>
+        <Text style={styles.ownerHandle} numberOfLines={1}
+          onLayout={event => setOwnerLine(event.nativeEvent.layout.height)}>{repository.owner}</Text>
+      </Pressable>
+      {!isViewerOwner ? (
+        <FollowButton
+          compact
+          identityKey={repository.owner}
+          isFollowing={repository.viewerFollowsOwner === true}
+          neutral
+          style={{ width: Math.round(76 * fontScale) }}
+          onFollowingChange={handleOwnerFollowingChange}
+          onFollowingCommitted={(following) => onQueueActivity?.({
+            repo_id: repository.id,
+            action: following ? FEEDBACK_ACTIONS.follow : FEEDBACK_ACTIONS.unfollow,
+          }, true)}
+          stateKnown={ownerFollowStateKnown}
+          targetProfileId={repository.ownerProfileId}
+          targetUserId={repository.ownerUserId}
+        />
+      ) : null}
+    </View>
+  );
 
   const actions = (
     <>
@@ -407,7 +422,6 @@ export function RepositoryScreen({
         accessibilityLabel="Share repository"
         dense={veryShort}
         icon={ShareIcon}
-        iconSize={28}
         label="Share"
         onPress={onSharePress}
       />
@@ -422,68 +436,30 @@ export function RepositoryScreen({
     <GestureDetector gesture={doubleTap} touchAction="pan-y">
     <View style={[styles.screen, { width: pageWidth, height: pageHeight }]}>
       <View style={[styles.body, bodyStyle]}>
-        <View style={[styles.repoDetails, compact && styles.repoDetailsCompact]}>
-          <View style={[styles.ownerRow, compact && styles.ownerRowCompact]}>
-            <Pressable cssInterop={false}
-              accessibilityLabel={`View ${repository.owner}'s profile`}
-              accessibilityRole="link"
-              onPress={onOwnerPress}
-              style={({ pressed }) => [styles.ownerHandleButton, pressed && styles.ownerPressed]}
-            >
-              <View style={[styles.avatar, compact && styles.avatarCompact, { backgroundColor: avatarColor }]}>
-                <Text style={styles.avatarText} maxFontSizeMultiplier={1.25}>{getInitials(repository.owner)}</Text>
-              </View>
-              <Text style={styles.ownerHandle} numberOfLines={1}
-                onLayout={event => setOwnerLine(event.nativeEvent.layout.height)}>{repository.owner}</Text>
-            </Pressable>
-            {!isViewerOwner ? (
-              <FollowButton
-                compact
-                style={styles.followTarget}
-                identityKey={repository.owner}
-                isFollowing={repository.viewerFollowsOwner === true}
-                neutral
-                onFollowingChange={handleOwnerFollowingChange}
-                onFollowingCommitted={(following) => onQueueActivity?.({
-                  repo_id: repository.id,
-                  action: following ? FEEDBACK_ACTIONS.follow : FEEDBACK_ACTIONS.unfollow,
-                }, true)}
-                stateKnown={ownerFollowStateKnown}
-                targetProfileId={repository.ownerProfileId}
-                targetUserId={repository.ownerUserId}
-              />
-            ) : null}
-            <Pressable cssInterop={false} accessibilityRole="button" accessibilityLabel={`More options for ${repository.name}`}
-              accessibilityHint="See why this project is recommended or hide it from Home"
-              disabled={!reactionsAvailable} onPress={() => changeOptions(true)}
-              style={({pressed}) => [styles.more, pressed && styles.ownerPressed]}>
-              <Ellipsis color={REFERENCE_THEME.text} size={24} />
-            </Pressable>
-          </View>
-
+        <View style={[styles.repoDetails, !veryShort && styles.spacedDetails]}>
           <Pressable cssInterop={false}
             accessibilityHint="Opens the repository detail inside Weave"
             accessibilityLabel={`View ${repository.name} repository details`}
+            accessibilityValue={repository.description ? { text: repository.description } : undefined}
             accessibilityRole="link"
             disabled={!onRepositoryPress}
             onPress={onRepositoryPress}
             style={({ pressed }) => [
               styles.repoTitleButton,
-              pressed && styles.ownerPressed,
+              pressed && styles.pressed,
             ]}
           >
             <View style={styles.titleRow}>
-              <Text style={[styles.repoTitle, compact && styles.repoTitleCompact]} numberOfLines={veryShort ? 1 : 2}>
+              <Text style={[styles.repoTitle, compact && styles.repoTitleCompact]} numberOfLines={1}>
                 {repository.name}
               </Text>
               {onRepositoryPress ? (
                 <ChevronRight style={{ flexShrink: 0 }} color={REFERENCE_THEME.textSecondary} size={compact ? 19 : 23} />
               ) : null}
             </View>
-            {repository.description ? (
-              <Text style={[styles.description, compact && styles.descriptionCompact]}
-                numberOfLines={usableHeight < 285 ? 1 : tight ? 2 : veryShort ? 3 : 4}>
-                {repository.description}
+            {purpose ? (
+              <Text style={styles.description} numberOfLines={1}>
+                {purpose}
               </Text>
             ) : null}
           </Pressable>
@@ -528,76 +504,76 @@ export function RepositoryScreen({
         {minimal ? (
           <View style={styles.shortActions}>{actions}</View>
         ) : (
-          <>
-            <DescriptionCard
-              availableWidth={availableStackWidth}
+          <View style={[styles.contentAndActions, { gap: railGap }]}>
+            <ReadmeCard
+              availableWidth={availableCardWidth}
+              fontScale={fontScale}
+              isActive={reactionsAvailable && !disliked}
               repository={repository}
+              onReadFullPress={onReadFullPress}
+              onOpenReadme={onOpenReadme}
               compact={compact}
             />
-            <View style={[
-              styles.contentAndActions,
-              { paddingRight: railSpace, paddingBottom: bodyBottom },
-            ]}>
-              <ReadmeCard
-                availableWidth={availableCardWidth}
-                isActive={reactionsAvailable && !optionsOpen}
-                repository={repository}
-                onReadFullPress={onReadFullPress}
-                onOpenReadme={onOpenReadme}
-                compact={compact}
-              />
-
-              <ScrollView
-                bounces={false}
-                directionalLockEnabled
-                nestedScrollEnabled
-                overScrollMode="never"
-                showsVerticalScrollIndicator={false}
-                contentContainerStyle={[
-                  styles.actionRailContent,
-                  { gap: veryShort ? 0 : compact ? 5 : 14 },
-                ]}
-                style={[
-                  styles.actionRail,
-                  {
-                    bottom: bodyBottom,
-                    width: railWidth,
-                  },
-                ]}
-              >
-                {actions}
-              </ScrollView>
+            <View style={[styles.actionRail, {
+              width: railWidth,
+              gap: veryShort ? 0 : compact ? 6 : 10,
+              // Split extra height around the actions without depending on each project’s metadata.
+              paddingBottom: (veryShort ? 0 : Math.max(0, (usableHeight - 636) / 2))
+                + (!hideStack && !showStack ? stackHeight(compact) + bodyGap : 0),
+            }]}>
+              {actions}
             </View>
-          </>
-        )}
-      </View>
-      {optionsOpen && <ActionSheet title={repository.fullName} onClose={() => changeOptions(false)}>
-        <RecommendationReason source={repository.recommendationSource} />
-        <Pressable cssInterop={false} accessibilityRole="button" accessibilityLabel="Not interested in this repository"
-          accessibilityHint="Hide this project from Home. You can undo this."
-          style={({pressed}) => [styles.option, pressed && styles.ownerPressed]} onPress={() => changeInterest(false)}>
-          <CircleMinus color={REFERENCE_THEME.text} size={23} />
-          <View style={styles.optionCopy}>
-            <Text style={styles.optionTitle}>Not interested</Text>
-            <Text style={styles.optionHint}>Hide this project from Home. You’ll still find it in search.</Text>
           </View>
-        </Pressable>
-      </ActionSheet>}
+        )}
+        {showStack && (
+          <DescriptionCard
+            availableWidth={availableStackWidth}
+            technologies={technologies}
+            breakdown={repository.languageBreakdown}
+            totalSize={repository.languageTotalSize}
+            compact={compact}
+          />
+        )}
+        <View style={[styles.footer, usableHeight < 340 && styles.footerWide]}>
+          {owner}
+          <View style={styles.feedback}>
+            <View style={styles.reason}>
+              {footerAccessory ?? (!minimal && <RecommendationReason source={repository.recommendationSource} />)}
+            </View>
+            <Pressable cssInterop={false} accessibilityRole="button"
+              accessibilityLabel={disliked ? 'Undo not interested' : 'Not interested in this repository'}
+              accessibilityHint={disliked ? 'Remove this preference' : 'Move to the next project and show fewer like this'}
+              disabled={!reactionsAvailable}
+              onPress={() => changeInterest(disliked)}
+              style={({ pressed }) => [styles.interest, pressed && styles.pressed]}>
+              <View style={styles.interestChip}>
+                {disliked ? <Undo2 color={REFERENCE_THEME.accentLight} size={16} />
+                  : <CircleMinus color={REFERENCE_THEME.textStrong} size={16} />}
+                <Text style={[styles.interestText, disliked && styles.undoText]}>
+                  {disliked ? 'Undo' : 'Not interested'}
+                </Text>
+              </View>
+            </Pressable>
+          </View>
+        </View>
+      </View>
     </View>
     </GestureDetector>
   );
 }
 
 const styles = StyleSheet.create({
-  more: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center', marginLeft: 'auto' },
-  option: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingVertical: 12, minHeight: 56 },
-  optionCopy: { flex: 1, gap: 4 },
-  optionTitle: { color: REFERENCE_THEME.text, fontFamily: 'NataSans-SemiBold', fontSize: 17, lineHeight: 23 },
-  optionHint: { color: REFERENCE_THEME.textPrimary, fontFamily: 'NataSans-Regular', fontSize: 14, lineHeight: 20 },
-  hiddenCard: { backgroundColor: REFERENCE_THEME.background, alignItems: 'center', justifyContent: 'center', gap: 10, padding: 24 },
-  restore: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 20, minHeight: 48,
-    borderRadius: 24, backgroundColor: REFERENCE_THEME.surface },
-  restoreText: { color: REFERENCE_THEME.accentLight, fontSize: 15, fontFamily: 'NataSans-SemiBold' },
+  footer: { marginTop: 'auto' },
+  footerWide: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  feedback: { flexDirection: 'row', minHeight: 48, alignItems: 'center', justifyContent: 'space-between', gap: 12 },
+  reason: { flex: 1 },
+  interest: { minHeight: 48, minWidth: 48, justifyContent: 'center', alignItems: 'flex-end' },
+  interestChip: {
+    flexDirection: 'row', alignItems: 'center', gap: 6, borderRadius: 16,
+    paddingHorizontal: 10, paddingVertical: 6, backgroundColor: REFERENCE_THEME.surface,
+  },
+  interestText: { color: REFERENCE_THEME.textStrong, fontSize: 13, lineHeight: 18, fontFamily: 'NataSans-Medium' },
+  undoText: { color: REFERENCE_THEME.accentLight },
   screen: {
     position: 'relative',
     overflow: 'hidden',
@@ -612,24 +588,23 @@ const styles = StyleSheet.create({
     flexDirection: 'column',
   },
   contentAndActions: {
-    flex: 1,
+    flexDirection: 'row', flex: 1,
     minHeight: 0,
   },
   shortActions: {
     flexDirection: 'row', alignItems: 'center', justifyContent: 'space-around',
-    marginTop: 'auto', paddingBottom: 4, minHeight: 50,
+    paddingBottom: 2, minHeight: 48,
   },
-  followTarget: { height: 48, minWidth: 80, paddingHorizontal: 14 },
   ownerRow: {
-    flexDirection: 'row', alignItems: 'center', gap: 10,
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexShrink: 1, minHeight: 48,
   },
-  ownerRowCompact: { gap: 6 },
-  repoDetails: { gap: 14 },
-  repoDetailsCompact: { gap: 6 },
-  repoTitleButton: { minWidth: 0, gap: 6, minHeight: 48, justifyContent: 'center' },
+  ownerRowCompact: { gap: 8 },
+  repoDetails: { gap: 4 },
+  spacedDetails: { gap: 9 },
+  repoTitleButton: { minWidth: 0, gap: 4, minHeight: 48, justifyContent: 'center' },
   titleRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   avatar: {
-    width: 39, height: 39, borderRadius: 20, overflow: 'hidden', alignItems: 'center', justifyContent: 'center',
+    width: 36, height: 36, borderRadius: 18, overflow: 'hidden', alignItems: 'center', justifyContent: 'center',
   },
   avatarCompact: { width: 32, height: 32, borderRadius: 16 },
   avatarText: { color: REFERENCE_THEME.text, fontFamily: 'NataSans-Bold', fontSize: 13, lineHeight: 18 },
@@ -639,32 +614,21 @@ const styles = StyleSheet.create({
   ownerHandleButton: {
     minHeight: 48, flexShrink: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 9,
   },
-  ownerPressed: { opacity: 0.65 },
+  pressed: { opacity: 0.65 },
   repoTitle: {
     minWidth: 0, flexShrink: 1, color: REFERENCE_THEME.text,
-    fontFamily: 'NataSans-Bold', fontSize: 32, lineHeight: 39, letterSpacing: -0.8,
+    fontFamily: 'NataSans-Bold', fontSize: 26, lineHeight: 32, letterSpacing: -0.7,
   },
-  repoTitleCompact: { fontSize: 24, lineHeight: 30 },
+  repoTitleCompact: { fontSize: 23, lineHeight: 28 },
   description: {
-    color: REFERENCE_THEME.textStrong, fontFamily: 'NataSans-Regular', fontSize: 17, lineHeight: 25,
+    color: REFERENCE_THEME.textStrong, fontFamily: 'NataSans-Regular', fontSize: 15, lineHeight: 22,
   },
-  descriptionCompact: { fontSize: 15, lineHeight: 21 },
   repoStats: {
-    flexDirection: 'row', alignItems: 'center', columnGap: 16, minHeight: 26,
+    flexDirection: 'row', alignItems: 'center', columnGap: 16, minHeight: 22,
   },
   statButton: { flexShrink: 1, flexDirection: 'row', alignItems: 'center', gap: 5 },
-  statText: { color: REFERENCE_THEME.textStrong, fontFamily: 'NataSans-Medium', fontSize: 14, lineHeight: 19 },
-  actionRail: {
-    position: 'absolute',
-    top: 0,
-    right: 0,
-    zIndex: 5,
-  },
-  actionRailContent: {
-    flexGrow: 1,
-    alignItems: 'center',
-    justifyContent: 'space-evenly',
-  },
+  statText: { color: REFERENCE_THEME.textStrong, fontFamily: 'NataSans-Medium', fontSize: 13, lineHeight: 18 },
+  actionRail: { alignItems: 'center', justifyContent: 'flex-end' },
   actionButton: {
     minWidth: 48,
     minHeight: 48,
@@ -674,9 +638,6 @@ const styles = StyleSheet.create({
   },
   actionButtonDense: {
     gap: 2,
-  },
-  actionPressed: {
-    transform: [{ scale: 0.86 }],
   },
   iconShadow: {
     width: 40,
@@ -693,8 +654,8 @@ const styles = StyleSheet.create({
   actionLabel: {
     color: 'rgba(255,255,255,0.92)',
     fontFamily: 'NataSans-SemiBold',
-    fontSize: 11.5,
-    lineHeight: 15,
+    fontSize: 12,
+    lineHeight: 16,
     textShadowColor: 'rgba(0,0,0,0.6)',
     textShadowOffset: { width: 0, height: 1 },
     textShadowRadius: 4,

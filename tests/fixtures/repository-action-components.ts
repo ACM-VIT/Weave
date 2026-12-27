@@ -67,7 +67,7 @@ export function loadActionComponent(path: string, overrides: Record<string, any>
     '../../services/repositoryGithubOpen': githubOpen,
     '@/utils/avatar-color': { getAvatarColor: () => '#123456' },
     '@/utils/follow-state': { getProfileFollowIdentity: () => ({}) },
-    './DescriptionCard': { __esModule: true, default: () => null, SaveSwipeGestureContext: React.createContext(null) }, './ReadmeCard': { __esModule: true, default: () => null },
+    './DescriptionCard': { __esModule: true, default: () => null, stackHeight: () => 50, SaveSwipeGestureContext: React.createContext(null) }, './ReadmeCard': { __esModule: true, default: () => null },
     './RecommendationReason': { RecommendationReason: () => null }, '../follow-button': { FollowButton: () => null },
     '@/api/session-lifecycle': { authSessionLifecycle: { currentGeneration: () => 1, isCurrent: () => true } },
     '@/services/feedImpressionAttribution': { takeFeedNavigation: () => null },

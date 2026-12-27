@@ -34,8 +34,8 @@ export async function buildExploreBrowser(directory: string) {
           export function Stack(props){return <NativeStack.Navigator initialRouteName="(tabs)" {...props}><NativeStack.Screen name="(tabs)" component={Explore}/><NativeStack.Screen name="repository/[repoId]" component={Detail}/></NativeStack.Navigator>;}`,
         keyboard:"import React from'react';import{View}from'react-native';export const KeyboardSurface=props=><View {...props}/>;",
         crypto:"export const randomUUID=()=>window.crypto.randomUUID();",
-        client:"export async function apiV2(path,options={}){if(!options.body){const url=new URL('/fixture'+path,location.origin);url.searchParams.set('owner',window.fixture.owner);url.searchParams.set('mode',window.fixture.mode);const response=await fetch(url,options);if(!response.ok)throw Error('Controlled browse failure');return response.json();}const query=JSON.parse(options.body).query;window.fixture.lastSent=query;options.signal?.addEventListener('abort',()=>window.fixture.abortedQueries.push(query),{once:true});try{const response=await fetch('/fixture/search?owner='+window.fixture.owner+'&mode='+window.fixture.mode,options);if(!response.ok)throw Error('Controlled transport failure');return await response.json();}finally{window.fixture.settledQueries.push(query);}}",
-        storage:"export async function getStorageItem(){return 'fixture-backend-token';}"
+        client:"export async function apiV2(path,options={},token){const owner=JSON.parse(atob(token.split('.')[1])).userId;if(!options.body){const url=new URL('/fixture'+path,location.origin);url.searchParams.set('owner',owner);url.searchParams.set('mode',window.fixture.mode);const response=await fetch(url,options);if(!response.ok)throw Error('Controlled browse failure');return response.json();}const query=JSON.parse(options.body).query;window.fixture.lastSent=query;options.signal?.addEventListener('abort',()=>window.fixture.abortedQueries.push(query),{once:true});try{const response=await fetch('/fixture/search?owner='+owner+'&mode='+window.fixture.mode,options);if(!response.ok)throw Error('Controlled transport failure');return await response.json();}finally{window.fixture.settledQueries.push(query);}}",
+        storage:"export async function getStorageItem(){return 'fixture.'+btoa(JSON.stringify({userId:window.fixture.tokenOwner??window.fixture.owner}))+'.signature';}"
       };
       const route=(filter,key)=>builder.onResolve({filter},()=>({path:key,namespace:'fixture'}));
       route(/^@\/store\/AuthContext$/,'auth');route(/^@react-native-community\/netinfo$/,'net');route(/^expo-router$/,'router');
@@ -169,10 +169,18 @@ test('actual Explore retains Latest continuation, original Trending cards and br
   assert.deepEqual(returnedCard,{width:returningCard.width,height:returningCard.height,top:returningCard.top,offset:returningCard.offset},'Back preserves card geometry and the scrolled position');
   const scrollToEnd = async () => evaluate(`(()=>{for(const node of document.querySelectorAll('div')){if(node.scrollHeight>node.clientHeight&&['auto','scroll'].includes(getComputedStyle(node).overflowY))node.scrollTop=node.scrollHeight;}})()`);
   await scrollToEnd();
-  await until(`Array.from(document.querySelectorAll('[role="button"]')).some(node=>node.innerText.trim()==='Load more')`);
+  // Let any queued restoration run. An offscreen FlashList footer can still accept a synthetic click.
+  await evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
+  await until(`(() => {
+    const button = Array.from(document.querySelectorAll('[role="button"]')).find(node => node.innerText.trim() === 'Load more');
+    if (!button) return false;
+    const rect = button.getBoundingClientRect();
+    return button.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
+  })()`);
   assert.deepEqual(browseRequests.map(request => request.offset), [0], 'programmatic scrolling and restored layouts do not fetch another page');
   await click('Load more');
-  await until(`!Array.from(document.querySelectorAll('[role="button"]')).some(node=>node.innerText.trim()==='Load more')`);
+  await until(`!document.querySelector('[aria-label="Loading more results"]') &&
+    !Array.from(document.querySelectorAll('[role="button"]')).some(node=>node.innerText.trim()==='Load more')`);
   await scrollToEnd();
   await until('document.body.innerText.includes("latest-24")');
   assert.deepEqual(browseRequests.map(request => request.offset), [0, 24]);
@@ -220,7 +228,14 @@ test('actual Explore retains Latest continuation, original Trending cards and br
     if(i) assert.ok(card.top >= onPhone[i-1].bottom, 'mixed results keep their order');
   }
   await click('Lists');await until('document.body.innerText.includes("7 repositories")');
-  await click('Load more');await until('document.body.innerText.includes("A neutral List 2")');assert.equal(requests.at(-1)!.cursor,'page-two');
+  const beforeContinuation = requests.length;
+  await evaluate('window.fixture.tokenOwner="B"');
+  await click('Load more');
+  await until('document.body.innerText.includes("Could not load more results") || document.body.innerText.includes("B neutral List 2")');
+  assert.equal(requests.length, beforeContinuation, 'a foreign token cannot submit the previous viewer’s cursor');
+  assert.equal(await evaluate('document.body.innerText.includes("A neutral List 1")'), true);
+  await evaluate('delete window.fixture.tokenOwner');
+  await click('Try again');await until('document.body.innerText.includes("A neutral List 2")');assert.equal(requests.at(-1)!.cursor,'page-two');
   await evaluate('window.fixture.change({offline:true})');await until('document.body.innerText.includes("Showing previous results")');
   assert.equal(await evaluate('document.body.innerText.includes("A neutral List 1")'),true);
   await evaluate('window.fixture.change({offline:false,owner:"B"})');await until('document.body.innerText.includes("B neutral List 1")');

@@ -1,3 +1,5 @@
+import { SessionChangedError } from './session-lifecycle';
+
 function decodeBase64Url(value: string): string | null {
   const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
   const normalized = value.replace(/-/g, '+').replace(/_/g, '/');
@@ -38,6 +40,11 @@ export function accessTokenOwner(token: string): string | null {
   if (typeof claims?.userId === 'string' && claims.userId) return claims.userId;
   if (typeof claims?.sub === 'string' && claims.sub) return claims.sub;
   return null;
+}
+
+// Bind work to the viewer that opened the UI, even if storage has already switched.
+export function assertTokenOwner(token: string | null, owner: string | undefined): asserts token is string {
+  if (!owner || !token || accessTokenOwner(token) !== owner) throw new SessionChangedError();
 }
 
 // Presentation hint only. The API checks the signed claim against database time.

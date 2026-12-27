@@ -1,3 +1,4 @@
+import { assertTokenOwner } from '@/api/access-token-owner';
 import { retryKeysetQuery } from '@/services/keysetQueryRecovery';
 import { useReducedMotion } from 'react-native-reanimated';
 import { KeyboardSurface } from '@/components/keyboard/keyboard-layout';
@@ -328,13 +329,13 @@ export function CommentSheet({
 
   const submission = useRef<PendingCommentOwner | null>(null);
   const createMutation = useMutation<CommentRecord, Error, CommentSubmission, OptimisticContext>({
-    mutationFn: async ({ text, generation, repoId }) => {
+    mutationFn: async ({ text, generation, repoId, userId }) => {
       authSessionLifecycle.assertCurrent(generation);
       if (!user?.user_id) throw new Error('Sign in to leave a comment');
 
       const token = await SecureStore.getItemAsync('access_token');
       authSessionLifecycle.assertCurrent(generation);
-      if (!token) throw new Error('Your session has expired. Please sign in again.');
+      assertTokenOwner(token, userId);
 
       return createComment(
         {

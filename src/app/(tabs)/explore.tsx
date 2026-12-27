@@ -6,6 +6,7 @@ import { ActivityIndicator, FlatList, Platform, Pressable, ScrollView, StatusBar
 import { FlashList } from '@shopify/flash-list';
 import { router, useFocusEffect } from 'expo-router';
 import { randomUUID } from 'expo-crypto';
+import { createUuid } from '@/utils/uuid';
 import { useNetInfo } from '@react-native-community/netinfo';
 import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -52,7 +53,7 @@ function ExploreScreen() {
   const { user } = useAuth();
   const queryClient = useQueryClient();
   const [activeTab, setActiveTab] = useState<TabName>('Latest');
-  const [sessions] = useState(() => new SearchSessions(randomUUID));
+  const [sessions] = useState(() => new SearchSessions(Platform.OS === 'web' ? createUuid : randomUUID));
   const [searchTiming] = useState(() => new SearchRequestTiming());
   const [searchInput, setSearchInput] = useState({ value: '', group: 'all' as SearchGroup });
   const { value: searchQuery, group } = searchInput;
@@ -76,7 +77,7 @@ function ExploreScreen() {
   const searching = query.length > 0;
   const search = useInfiniteQuery(searchQueryOptions({
     viewer: user?.user_id, query, group, searchId, composing, offline, timing: searchTiming,
-    send: (cursor, signal) => fetchSearch(query, group, searchId, cursor, signal),
+    send: (cursor, signal) => fetchSearch(user?.user_id, query, group, searchId, cursor, signal),
   }));
   const browse = useInfiniteQuery({
     ...exploreBrowseQueryOptions(user?.user_id, activeTab, period),
@@ -147,8 +148,9 @@ function ExploreScreen() {
   }, [listKey]);
   useFocusEffect(useCallback(() => {
     focused.current = true;
-    // The retained list can receive a zero-sized layout while the detail is on
-    // top. Restore after it is visible, without refetching/remounting results.
+    // A retained web list can already be visible. A delayed restore would
+    // overwrite the first scroll after Back. Collapsed lists still wait for layout.
+    if (Platform.OS === 'web') restorePosition();
     const frame = requestAnimationFrame(restorePosition);
     return () => { focused.current = false; scrollIntent.current = null; cancelAnimationFrame(frame); };
   }, [restorePosition]));

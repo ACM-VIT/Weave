@@ -3,6 +3,7 @@ import type { TabName } from '../types';
 import { getStorageItem } from '../utils/storage';
 import type { RepositoryApiPayload } from './repositories';
 import { mapRepositoryList } from '@/utils/repository-mapper';
+import { assertTokenOwner } from './access-token-owner';
 import { apiV2 } from './client';
 import { EXPLORE_PAGE_SIZE, getNextExploreOffset, mapTrendingRepository } from './explore-data';
 import type { ExploreRepoPage } from './explore-data';
@@ -11,6 +12,7 @@ export { EXPLORE_PAGE_SIZE, mergeExplorePages } from './explore-data';
 export type { ExploreRepoPage } from './explore-data';
 
 export async function fetchExploreRepos(
+  viewer: string | undefined,
   tab: TabName,
   searchQuery: string,
   offset = 0,
@@ -18,7 +20,7 @@ export async function fetchExploreRepos(
   period?: string,
 ): Promise<ExploreRepoPage> {
   const token = await getStorageItem('access_token');
-  if (!token) throw new Error('Your session has expired. Please log in again.');
+  assertTokenOwner(token, viewer);
   const query = searchQuery.trim();
   const path = tab === 'Trending'
     ? `/repositories/trending${period ? `?period=${encodeURIComponent(period)}` : ''}`
@@ -36,7 +38,7 @@ export async function fetchExploreRepos(
 export function exploreBrowseQueryOptions(viewer: string | undefined, tab: TabName, period?: string) {
   return {
     queryKey: ['exploreRepos', viewer, tab, tab === 'Trending' ? period : undefined] as const,
-    queryFn: ({pageParam, signal}: {pageParam: number; signal: AbortSignal}) => fetchExploreRepos(tab, '', pageParam, signal, period),
+    queryFn: ({pageParam, signal}: {pageParam: number; signal: AbortSignal}) => fetchExploreRepos(viewer, tab, '', pageParam, signal, period),
     initialPageParam: 0,
     getNextPageParam: (page: ExploreRepoPage) => page.nextOffset,
     staleTime: 60_000,
