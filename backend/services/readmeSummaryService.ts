@@ -1,4 +1,5 @@
 import { isTransientReadmeStorageError } from './readmeStorageErrors.js';
+import { decodeHTMLStrict } from 'entities';
 import { marked } from 'marked';
 import { summarizeDescription } from './summaryService.js';
 import type { Sql, TransactionSql } from 'postgres';
@@ -173,7 +174,8 @@ function readmeExcerpt(prefix: string | null, description: string | null): strin
   const purpose = comparable(description ?? '');
   for (const block of marked.lexer(prefix)) {
     if (block.type !== 'paragraph' || !block.tokens || /<(?:script|style)\b/i.test(block.raw)) continue;
-    const text = parser.parseInline(block.tokens, parser.textRenderer).replace(/\s+/g, ' ').trim();
+    // The card renders plain text. Decode before filtering markup and comparing the description.
+    const text = decodeHTMLStrict(parser.parseInline(block.tokens, parser.textRenderer)).replace(/\s+/g, ' ').trim();
     // Reference-style badges may have their link definitions beyond the bounded prefix.
     if (text.length < 40 || /https?:\/\/|[<>]|!\[|\]\[|\b(?:npm|pip|brew|cargo) install\b/i.test(text)
       || comparable(text) === purpose) continue;
