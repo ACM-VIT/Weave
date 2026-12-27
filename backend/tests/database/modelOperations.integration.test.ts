@@ -437,6 +437,13 @@ integration('new current attributed activity protects an interaction-only tab; d
   await assert.rejects(processInteractionBatchV2(other,[event]),/does not match/);assert.equal(await stamp(),'1');
   await assert.rejects(sqlClient.begin(async tx=>{await processInteractionBatchV2InTransaction(tx,owner,[event]);throw new Error('rollback fixture');}),/rollback fixture/);assert.equal(await stamp(),'1');
   await processInteractionBatchV2(owner,[event]);assert.ok(BigInt(await stamp())>1n);
+  // The ordered model journal has its own frozen wire format. First-occurrence
+  // markers belong only to the ordinary feedback stream.
+  const [operation]=await sqlClient`SELECT operation_json FROM telemetry.ml_outbox
+   WHERE aggregate_id=${owner}::uuid AND operation_json::jsonb->>'kind'='feedback'`;
+  const original=JSON.parse(JSON.parse(operation.operation_json).operation.original_feedback_json);
+  assert.equal(original.event_id,event.event_id);
+  assert.equal('first_occurrence' in original,false);
   await controls.control(owner,{kind:'begin',request_id:crypto.randomUUID(),session_id:crypto.randomUUID()});
   assert.equal((await sqlClient`SELECT status FROM telemetry.feed_intent_sessions WHERE session_id=${session}::uuid`)[0].status,'active');
   assert.equal((await sqlClient`SELECT status FROM telemetry.feed_intent_sessions WHERE session_id=${idle}::uuid`)[0].status,'retired');
