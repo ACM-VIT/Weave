@@ -683,6 +683,23 @@ integration('README excerpt follows the current canonical version until a real d
     assert.deepEqual(await getReadmeSummaryStatus(id), {
       status: 'unavailable', content_version: 3, summary: null, excerpt: null,
     });
+    const contents = [
+      '# Mobile resources', '', '- [Table of contents](#contents)',
+      '  - [Accessibility](#accessibility)', '    - [Android](#android)',
+      '  - [Tools](https://example.org)', '  - [Debug](#debug)',
+      '  - [Testing &amp; QA](#testing)', '  - [Debug](#debug-1)',
+    ].join('\n');
+    await sqlClient`UPDATE app.repo_content SET content_version=4,content_hash='excerpt-v4',
+      readme=${contents} WHERE repo_id=${id}::uuid`;
+    assert.deepEqual(await getReadmeSummaryStatus(id), {
+      status: 'unavailable', content_version: 4, summary: null,
+      excerpt: '• Accessibility\n• Debug\n• Testing & QA',
+    });
+    const intro = 'Compare branches and inspect changes before deploying. Spot affected projects across your workspace.';
+    const quoted = '# Releases\n\n> ' + intro + '\n\n> [!WARNING]\n> Read the instructions before running this tool.';
+    await sqlClient`UPDATE app.repo_content SET content_version=5,content_hash='excerpt-v5',
+      readme=${quoted} WHERE repo_id=${id}::uuid`;
+    assert.equal((await getReadmeSummaryStatus(id))?.excerpt, intro);
   } finally {
     await sqlClient`DELETE FROM app.repos WHERE repo_id=${id}::uuid`;
   }
