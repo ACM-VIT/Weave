@@ -213,6 +213,26 @@ test('deep generation passes the bounded SQL remainder to ranking until confirme
   assert.deepEqual(provider.request?.candidate_repo_ids, []);
 });
 
+function finalWindowPersistence() {
+  return Object.assign(new GenerationPersistence(), {
+    listExcludedRepositoryIds: async () => Array.from({length: 500}, () => crypto.randomUUID()),
+    listUnseenRepositoryIds: async () => [otherRepoId],
+  });
+}
+
+test('an empty ranking cannot confirm exhaustion for a nonempty SQL remainder', async () => {
+  const persistence = finalWindowPersistence();
+  const provider = new CapturingRecommendations();
+  const generate = provider.generate.bind(provider);
+  provider.generate = async request => ({ ...await generate(request), items: [] });
+  const queue = new GenerationQueue();
+  await assert.rejects(new FeedGenerationService(persistence, queue, provider).generate(userId),
+    /ML response does not match the unseen repository window/);
+  assert.deepEqual(provider.request?.candidate_repo_ids, [otherRepoId]);
+  assert.equal(queue.published, false);
+  assert.equal(queue.released, true);
+});
+
 test('a saturated exclusion hint window can reach unseen ranked candidates beyond a rejected prefix', async () => {
   const id = (value: number) => `00000000-0000-4000-8000-${String(value).padStart(12, '0')}`;
   const ranked = Array.from({ length: 100 }, (_, index) => ({ repo_id: id(index + 1000), score: 1 - index / 1000, source: 'semantic' as const }));
@@ -302,10 +322,7 @@ test('feed generation repairs a missing ML persona and retries exactly once', as
 });
 
 test('a missing vector in the final candidate window retries without widening the window', async () => {
-  const persistence = Object.assign(new GenerationPersistence(), {
-    listExcludedRepositoryIds: async () => Array.from({length: 500}, () => crypto.randomUUID()),
-    listUnseenRepositoryIds: async () => [otherRepoId],
-  });
+  const persistence = finalWindowPersistence();
   const provider = new CapturingRecommendations();
   const generate = provider.generate.bind(provider);
   const attempts: string[] = [];

@@ -271,6 +271,25 @@ integration('candidate membership finds older session deliveries beyond generati
   await assert.rejects(persistence.listServedRepositoryIds(f.user, f.session, f.repos), /bounded candidate/);
 });
 
+integration('deep feed defers the first repo index but keeps an indexed project during refresh', async () => {
+  const {user, session, repos: [repo]} = await fixture(1);
+  const persistence = new PostgresFeedPersistence();
+  const others = await sqlClient`SELECT repo_id FROM app.repos WHERE status='active' AND repo_id<>${repo}::uuid`;
+  const unseen = () => persistence.listUnseenRepositoryIds(user, session, others.map(row => row.repo_id));
+  assert.deepEqual(await unseen(), [repo]);
+  await sqlClient`INSERT INTO telemetry.ml_outbox(job_type,aggregate_id,idempotency_key,payload)
+    VALUES ('repo_index',${repo}::uuid,${repo + ':1'},'{"content_version":1}')`;
+  try {
+    assert.deepEqual(await unseen(), []);
+    await sqlClient`UPDATE telemetry.ml_outbox SET status='delivered',delivered_at=now() WHERE aggregate_id=${repo}::uuid`;
+    await sqlClient`INSERT INTO telemetry.ml_outbox(job_type,aggregate_id,idempotency_key,payload)
+      VALUES ('repo_index',${repo}::uuid,${repo + ':2'},'{"content_version":2}')`;
+    assert.deepEqual(await unseen(), [repo]);
+  } finally {
+    await sqlClient`DELETE FROM telemetry.ml_outbox WHERE aggregate_id=${repo}::uuid`;
+  }
+});
+
 integration('durable recovery excludes the current session inside its candidate query', async () => {
   const f = await fixture(2);
   const persistence = new PostgresFeedPersistence();

@@ -278,6 +278,18 @@ export class PostgresFeedPersistence implements FeedPersistencePort, FeedReconci
       SELECT repo.repo_id FROM app.repos repo
       WHERE repo.status='active' AND NOT (repo.repo_id = ANY(${reserved}::uuid[]))
         AND NOT EXISTS (SELECT 1 FROM exposures WHERE exposures.repo_id=repo.repo_id)
+        -- An initial index may still be in flight. A delivered index remains
+        -- rankable during refresh, and ML must still verify its actual vector.
+        AND NOT EXISTS (
+          SELECT 1 FROM telemetry.ml_outbox pending
+          WHERE pending.aggregate_id=repo.repo_id AND pending.job_type='repo_index'
+            AND pending.status IN ('pending','claimed')
+            AND NOT EXISTS (
+              SELECT 1 FROM telemetry.ml_outbox prior
+              WHERE prior.aggregate_id=pending.aggregate_id AND prior.job_type='repo_index'
+                AND prior.status='delivered'
+            )
+        )
       ORDER BY repo.repo_id LIMIT 501
     `;
     return rows.map(row => String(row.repo_id));
