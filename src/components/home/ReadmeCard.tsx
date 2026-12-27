@@ -32,6 +32,7 @@ type ReadmeCardProps = {
   availableWidth: number;
   fontScale?: number;
   isActive?: boolean;
+  prepareReadme?: boolean;
   onReadFullPress: (digest?: ReadmeDigest | null) => void;
   onOpenReadme?: () => void;
   compact?: boolean;
@@ -43,12 +44,13 @@ export default function ReadmeCard({
   repository,
   availableWidth,
   fontScale = 1,
+  prepareReadme = false,
   isActive = true,
   onReadFullPress,
   onOpenReadme,
   compact = false,
 }: ReadmeCardProps) {
-  const summaryQuery = useRepositoryReadmeSummary(repository, isActive);
+  const summaryQuery = useRepositoryReadmeSummary(repository, isActive, prepareReadme);
   const [slotHeight, setSlotHeight] = React.useState(0);
   const preview = useMemo(
     () => summaryQuery.digest

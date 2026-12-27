@@ -87,12 +87,17 @@ describe("readme digest", () => {
     t.mock.timers.enable({ apis: ['setTimeout'] });
     const client = new queries.QueryClient();
     const requests: string[] = [];
-    const { usePrepareNextReadmeSummary, useRepositoryReadmeSummary } = loadActionComponent('src/hooks/use-repository-readme-summary.ts', {
+    let inflight: AbortSignal | undefined;
+    const { useRepositoryReadmeSummary } = loadActionComponent('src/hooks/use-repository-readme-summary.ts', {
       '@tanstack/react-query': queries,
       '@/models/readme-digest': { readmeSummaryQueryKey, resolveReadmeDigest },
       '@/api/session-lifecycle': { authSessionLifecycle },
-      '@/api/repositories': { fetchRepositoryReadmeSummary: async (id: string) => {
+      '@/api/repositories': { fetchRepositoryReadmeSummary: async (id: string, _viewer: string, signal: AbortSignal) => {
         requests.push(id);
+        if (id === 'slow') {
+          inflight = signal;
+          return new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason)));
+        }
         return { status: 'pending', content_version: 4, summary: null, excerpt: 'Cached excerpt' };
       } },
       '@react-native-community/netinfo': { useNetInfo: () => ({ isConnected: true }) },
@@ -100,15 +105,14 @@ describe("readme digest", () => {
       native: { AppState: { currentState: 'active', addEventListener: () => ({ remove() {} }) } },
     });
     const renders: string[] = [];
-    function Card({ id, visible }: { id: string; visible: boolean }) {
+    function Card({ id, visible, next }: { id: string; visible: boolean; next: boolean }) {
       const repo = { id, contentVersion: 4 };
-      usePrepareNextReadmeSummary(visible ? undefined : repo);
-      const result = useRepositoryReadmeSummary(repo, visible);
+      const result = useRepositoryReadmeSummary(repo, visible, next);
       if (visible) renders.push(result.data?.excerpt);
       return null;
     }
-    const card = (id: string, visible = false) => React.createElement(queries.QueryClientProvider, { client },
-      React.createElement(Card, { id, visible }));
+    const card = (id: string, visible = false, next = !visible) => React.createElement(queries.QueryClientProvider, { client },
+      React.createElement(Card, { id, visible, next }));
     let root!: ReturnType<typeof create>;
     await act(async () => { root = create(card('skipped')); });
     try {
@@ -116,7 +120,13 @@ describe("readme digest", () => {
       await act(async () => t.mock.timers.tick(1000));
       await act(async () => root.update(card('next', true)));
       assert.equal(renders[0], 'Cached excerpt');
-      assert.deepEqual(requests, ['next']);
+      await act(async () => root.update(card('slow')));
+      await act(async () => t.mock.timers.tick(1000));
+      await act(async () => root.update(card('slow', true)));
+      assert.equal(inflight?.aborted, false);
+      await act(async () => root.update(card('slow', false, false)));
+      assert.equal(inflight?.aborted, true);
+      assert.deepEqual(requests, ['next', 'slow']);
     } finally {
       await act(async () => root.unmount());
       client.clear();

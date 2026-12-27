@@ -23,7 +23,6 @@ import { useReducedMotion } from 'react-native-reanimated';
 import { getResponsiveContentWidth } from '@/components/responsive-layout';
 import type { RepositoryData } from '@/data/repositories';
 import { RepositoryFeedItem } from '@/components/home/RepositoryFeedItem';
-import { usePrepareNextReadmeSummary } from '@/hooks/use-repository-readme-summary';
 import { FeedHeader } from '@/components/home/FeedHeader';
 import { REFERENCE_THEME } from '@/constants/theme';
 import { router, useFocusEffect, type Href } from 'expo-router';
@@ -425,9 +424,6 @@ function HomeScreen() {
   }, []);
 
   const activeIndex = feedItems.findIndex(item => item.feedId === viewableItems.at(-1));
-  const nextRepository = active && !offline && !expensive && activeIndex >= 0
-    ? feedItems[activeIndex + 1]?.repository : undefined;
-  usePrepareNextReadmeSummary(nextRepository?.viewerReaction === 'dislike' ? undefined : nextRepository);
   const moveTo = (index: number) => {
     if (!active || !feedItems[index] || !authSessionLifecycle.isCurrent(viewerGeneration)) return;
     listRef.current?.scrollToOffset({ offset: index * pageHeight, animated: !reduceMotion });
@@ -609,6 +605,7 @@ function HomeScreen() {
                 router.push(repositoryHref(item.repository.id,navigationToken));
               }}
               isViewable={active && viewableItems.includes(item.feedId)}
+              prepareReadme={active && activeIndex >= 0 && index === activeIndex + 1}
             />
           )}
           style={[styles.feedList, { height: pageHeight }, WEB_FEED_LIST_STYLE]}

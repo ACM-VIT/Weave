@@ -1,7 +1,7 @@
 import { useNetInfo } from '@react-native-community/netinfo';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { useIsFocused } from 'expo-router';
-import { useEffect, useSyncExternalStore } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import { AppState } from 'react-native';
 
 import { fetchRepositoryReadmeSummary, type RepositoryReadmeSummary } from '@/api/repositories';
@@ -18,39 +18,11 @@ const serverSnapshot = () => false;
 
 type SummaryTarget = { id: string; contentVersion?: number | null; readmeDigest?: ReadmeDigest | null; hasReadme?: boolean };
 
-function summaryOptions(viewer: string | undefined, id: string | undefined, version: number | null | undefined, generation: number) {
-  return {
-    queryKey: readmeSummaryQueryKey(viewer, id, version),
-    staleTime: 60_000,
-    queryFn: async ({ signal }: { signal: AbortSignal }) => {
-      authSessionLifecycle.assertCurrent(generation);
-      if (!id || !viewer) throw new Error('Sign in to read repository summaries.');
-      return fetchRepositoryReadmeSummary(id, viewer, signal);
-    },
-  };
-}
-
-/** Only the next card gets a speculative request. Never poll or retry it offscreen. */
-export function usePrepareNextReadmeSummary(repository: SummaryTarget | undefined) {
-  const client = useQueryClient();
-  const viewer = useAuth().user?.user_id;
-  const generation = authSessionLifecycle.currentGeneration();
-  const { id, contentVersion, readmeDigest, hasReadme } = repository ?? {};
-  useEffect(() => {
-    if (!viewer || !id || hasReadme === false || resolveReadmeDigest(readmeDigest, undefined, contentVersion)) return;
-    // Let rapid swipes cancel the lookahead without delaying the visible card.
-    const timer = setTimeout(() => {
-      if (!authSessionLifecycle.isCurrent(generation)) return;
-      void client.prefetchQuery({ ...summaryOptions(viewer, id, contentVersion, generation), retry: false });
-    }, 150);
-    return () => clearTimeout(timer);
-  }, [client, viewer, generation, id, contentVersion, readmeDigest, hasReadme]);
-}
-
 /** Share the polling budget across views of one viewer, project and content version. */
 export function useRepositoryReadmeSummary(
   repository: SummaryTarget | undefined,
   active = true,
+  prepareNext = false,
 ) {
   const { user } = useAuth();
   const focused = useIsFocused();
@@ -58,19 +30,39 @@ export function useRepositoryReadmeSummary(
   const network = useNetInfo();
   const online = network.isConnected !== false && network.isInternetReachable !== false;
   const metered = network.details?.isConnectionExpensive === true;
-  const enabled = active && focused && foreground && online && repository?.hasReadme !== false
+  const available = focused && foreground && online && repository?.hasReadme !== false
     && Boolean(repository?.id && user?.user_id);
   const generation = authSessionLifecycle.currentGeneration();
   const initialDigest = resolveReadmeDigest(repository?.readmeDigest, undefined, repository?.contentVersion);
+  const visible = active && available;
+  const candidate = prepareNext && !active && available && !metered && !initialDigest ? repository?.id : undefined;
+  const [prepared, setPrepared] = useState<string>();
+  useEffect(() => {
+    if (!candidate) return;
+    const timer = setTimeout(() => setPrepared(candidate), 150);
+    return () => {
+      clearTimeout(timer);
+      setPrepared(undefined);
+    };
+  }, [candidate]);
+  const enabled = visible || Boolean(candidate && prepared === candidate);
   const query = useQuery<RepositoryReadmeSummary>({
-    ...summaryOptions(user?.user_id, repository?.id, repository?.contentVersion, generation),
+    queryKey: readmeSummaryQueryKey(user?.user_id, repository?.id, repository?.contentVersion),
     enabled,
+    // Detaching the last observer aborts obsolete requests even if FlatList retains the card.
+    subscribed: enabled,
+    staleTime: 60_000,
+    queryFn: async ({ signal }) => {
+      authSessionLifecycle.assertCurrent(generation);
+      if (!repository?.id || !user?.user_id) throw new Error('Sign in to read repository summaries.');
+      return fetchRepositoryReadmeSummary(repository.id, user.user_id, signal);
+    },
     initialData: initialDigest
       ? { status: 'ready', content_version: initialDigest.content_version, summary: initialDigest }
       : undefined,
-    retry: metered ? false : 1,
+    retry: visible && !metered ? 1 : false,
     refetchInterval: ({ state }) => {
-      if (!enabled || metered || state.status !== 'success') return false;
+      if (!visible || metered || state.status !== 'success') return false;
       if (state.data?.status !== 'pending' && state.data?.status !== 'processing') return false;
       // TanStack keeps this count on the cached query, even across card remounts.
       return state.dataUpdateCount === 1 ? 5_000 : state.dataUpdateCount === 2 ? 15_000 : false;
@@ -80,7 +72,7 @@ export function useRepositoryReadmeSummary(
   return {
     ...query,
     pending,
-    canCheck: enabled && !query.isFetching && (pending || query.isError || query.data?.status === 'failed'),
+    canCheck: visible && !query.isFetching && (pending || query.isError || query.data?.status === 'failed'),
     digest: resolveReadmeDigest(initialDigest, query.data, repository?.contentVersion),
   };
 }

@@ -170,6 +170,7 @@ export function RepositoryScreen({
   pageWidth,
   pageHeight,
   repository,
+  prepareReadme = false,
   isActive,
   reactionsEnabled = true,
   commentCount,
@@ -189,6 +190,7 @@ export function RepositoryScreen({
   pageHeight: number;
   repository: RepositoryData;
   isActive?: boolean;
+  prepareReadme?: boolean;
   reactionsEnabled?: boolean;
   isSaved?: boolean;
   commentCount?: number;
@@ -254,7 +256,8 @@ export function RepositoryScreen({
   const technologies = repository.languages.length
     ? repository.languages
     : repository.primaryLanguage ? [repository.primaryLanguage] : [];
-  const showStack = !hideStack && (technologies.length > 0 || repository.topics.length > 0);
+  const topics = repository.topics ?? [];
+  const showStack = !hideStack && (technologies.length > 0 || topics.length > 0);
   const availableStackWidth = Math.max(pageWidth - bodyLeft - outerRight, 1);
   const availableCardWidth = Math.max(availableStackWidth - railWidth - railGap, 1);
   const bodyStyle: StyleProp<ViewStyle> = {
@@ -507,6 +510,7 @@ export function RepositoryScreen({
               availableWidth={availableCardWidth}
               fontScale={fontScale}
               isActive={reactionsAvailable && !disliked}
+              prepareReadme={prepareReadme && !disliked}
               repository={repository}
               onReadFullPress={onReadFullPress}
               onOpenReadme={onOpenReadme}
@@ -526,7 +530,7 @@ export function RepositoryScreen({
           <DescriptionCard
             availableWidth={availableStackWidth}
             technologies={technologies}
-            topics={repository.topics}
+            topics={topics}
             breakdown={repository.languageBreakdown}
             totalSize={repository.languageTotalSize}
             compact={compact}
