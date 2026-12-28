@@ -23,6 +23,24 @@ test('Home warms the next immutable document without a read event and reuses it 
   } finally { await app.unmount(); }
 });
 
+test('opening during a warm README request recovers a shared version conflict once', async () => {
+  const app = feed(['repo'], true, { ownerId: 'viewer', repository: { readmeFull: null }, warmDocument: true, viewable: true });
+  let rejectWarm!: (reason: Error) => void;
+  app.setReadme(() => new Promise((_, reject) => { rejectWarm = reject; }));
+  app.setMetadata(async () => ({ ...repository('repo'), contentVersion: 2, contentHash: 'v2', readmeFull: null }));
+  await app.mount();
+  try {
+    await waitForReadmeState(() => app.requests.includes('readme:repo'));
+    await app.open(0, 'onOpenReadme');
+    assert.deepEqual(app.requests, ['readme:repo']);
+    app.setReadme(async () => ({ ...repository('repo'), contentVersion: 2, contentHash: 'v2', readmeFull: '# Current README' }));
+    await act(async () => rejectWarm(Object.assign(new Error('Version changed'), { status: 409 })));
+    await waitForReadmeState(() => app.renderedReadmeHtml.includes('Current README'));
+    assert.deepEqual(app.requests, ['readme:repo', 'metadata:repo', 'readme:repo']);
+    assert.equal(app.readmePopupProps.errorMessage, null);
+  } finally { await app.unmount(); }
+});
+
 // Reduced-motion README intentionally skips the close animation altogether.
 test('reduced-motion README dismisses immediately through its existing close callback', async () => {
   const app = feed(['00000000-0000-4000-8000-000000000001'], true);

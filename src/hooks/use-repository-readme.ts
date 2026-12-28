@@ -102,24 +102,24 @@ export function useRepositoryReadme(repository: RepositoryDetail | undefined, ac
           contentVersion:identity.contentVersion,contentHash:identity.contentHash,hasReadme:true} : undefined;
     },
     queryFn:async({signal})=>{
-      try {
-        const value = await fetchRepositoryReadme(identity!.id,identity!.contentVersion,identity!.contentHash,currentViewer(),signal);
-        authSessionLifecycle.assertCurrent(generation);
-        return value;
-      } catch (error) {
-        authSessionLifecycle.assertCurrent(generation);
-        if ((error as {status?:number}).status === 409 && refresh.current.scope===scope && !refresh.current.used) {
-          refresh.current.used = true;
-          await client.fetchQuery({queryKey:metadataKey,queryFn:async({signal})=>readmeMetadata(await loadMetadata(signal)),staleTime:0});
-          authSessionLifecycle.assertCurrent(generation);
-        }
-        throw error;
-      }
+      const value = await fetchRepositoryReadme(identity!.id,identity!.contentVersion,identity!.contentHash,currentViewer(),signal);
+      authSessionLifecycle.assertCurrent(generation);
+      return value;
     },
   });
+  // The warm observer may own the shared request. Recover in the open reader
+  // regardless of which observer started it, once per open or explicit retry.
+  const conflict = (document.error as {status?: number} | null)?.status === 409;
+  const refreshMetadata = metadata.refetch;
+  useEffect(() => {
+    if (!active || !viewer || !identity || !conflict || document.isFetching
+      || refresh.current.scope !== scope || refresh.current.used || !authSessionLifecycle.isCurrent(generation)) return;
+    refresh.current.used = true;
+    void refreshMetadata({ cancelRefetch: false });
+  }, [active, viewer, identity, conflict, document.errorUpdateCount, document.isFetching, scope, generation, refreshMetadata]);
   const missingIdentity = active && !identity && !inline && metadata.isSuccess && !metadata.isFetching
     && source?.hasReadme !== false;
-  const error = metadata.error ?? document.error ?? (metadata.isPaused || document.isPaused
+  const error = metadata.error ?? (conflict && metadata.isFetching ? null : document.error) ?? (metadata.isPaused || document.isPaused
     ? new Error('Connect to the internet to load this README.')
     : missingIdentity ? new Error('Could not verify the README version. Try again.') : null);
   const terminalError = [401,403,404,410].includes((error as {status?:number} | null)?.status ?? 0);
