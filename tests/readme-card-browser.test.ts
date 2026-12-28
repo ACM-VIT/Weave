@@ -33,6 +33,9 @@ test('README layout, linked-image event propagation and independent Tech Stack w
       if(params.has('deferred'))Object.assign(repository,{readmeFull:null,readmeMediaManifest:{
         poster:{alt:'Dashboard screenshot',url:'https://cdn.example.com/dashboard.png'},images:[],
       }});
+      if(params.has('summary-images'))return <ReadmePopup isVisible onClose={()=>{}} title="Reader" contentKind="summary"
+        readmeText="Project overview" mediaMarkdown={'![Open to contributions](./status.png)\\n![Small](./tiny.png)\\n![Product](./screen.png)'}
+        readmeSource={{fullName:'fixture/manual',readmeDefaultBranch:'main'}}/>;
       if(params.has('long-reader'))return <ReadmePopup isVisible onClose={()=>{}} title="Reader" contentKind="readme"
         readmeText={'# Start of manual\\n\\n' + 'A paragraph about testing this project. '.repeat(16).concat('\\n\\n').repeat(36)
           + '## Final section\\n\\n[Open final reference](https://example.com/final)'}
@@ -59,7 +62,7 @@ test('README layout, linked-image event propagation and independent Tech Stack w
       builder.onLoad({filter:/.*/,namespace:'fixture'},args=>({contents:args.path.includes('use-repository-readme-summary')?
         "export const useRepositoryReadmeSummary=()=>({digest:null,data:{status:window.fixture.status,content_version:window.fixture.version,excerpt:window.fixture.excerpt,poster:window.fixture.poster},canCheck:window.fixture.error||window.fixture.status==='failed',isError:window.fixture.error,isLoading:window.fixture.status==='loading',refetch:()=>window.fixture.retries++});":
         args.path==='react-native-reanimated'?"export const useReducedMotion=()=>true;":
-        `import React from'react';import{View}from'react-native';export function Image({source,style,onLoad,loading,priority}){return React.createElement(View,{style},React.createElement('img',{'data-source':source.uri,loading,fetchPriority:priority,src:'data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" width="160" height="90"/%3E',style:{width:'100%',height:'100%'},onLoad:()=>onLoad?.({source:{width:960,height:540}})}));}`,resolveDir:process.cwd()}));
+        `import React from'react';import{View}from'react-native';export function Image({source,style,onLoad,loading,priority}){return React.createElement(View,{style},React.createElement('img',{'data-source':source.uri,loading,fetchPriority:priority,src:'data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" width="160" height="90"/%3E',style:{width:'100%',height:'100%'},onLoad:()=>onLoad?.({source:source.uri.endsWith('tiny.png')?{width:160,height:20}:{width:960,height:540}})}));}`,resolveDir:process.cwd()}));
     }}]});
   if(process.env.RUN_README_CARD_BROWSER!=='1'){
     await rm(directory,{recursive:true,force:true});
@@ -118,6 +121,16 @@ test('README layout, linked-image event propagation and independent Tech Stack w
   };
 
   await send('Page.enable');
+  for (const width of [1024,390]) {
+    await send('Emulation.setDeviceMetricsOverride',{width,height:844,deviceScaleFactor:1,mobile:width===390});
+    await send('Page.navigate',{url:`http://127.0.0.1:${address.port}/?summary-images=1&width=${width}`});
+    await until(`document.querySelector('img[data-source$="screen.png"]')?.complete && !document.querySelector('[aria-label="Enlarge README image: Small"]')`);
+    assert.equal(await evaluate(`document.querySelectorAll('[aria-label^="Enlarge README image:"]').length`),1);
+    await pointerClick('Enlarge README image: Product');
+    await until(`Boolean(document.querySelector('[aria-label="README image viewer"]'))`);
+    await click('Close fixture image');
+  }
+  await send('Emulation.clearDeviceMetricsOverride');
   await send('Page.navigate',{url:`http://127.0.0.1:${address.port}/?linked-image=1`});
   await until(`Boolean(document.querySelector('[aria-label="Enlarge README image: Architecture"]'))`);
   assert.equal(await evaluate(`Boolean(document.querySelector('[aria-label="Enlarge README image: Architecture"]').closest('[role="link"]'))`),true,'the real HTML renderer must retain the surrounding link');

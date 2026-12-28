@@ -205,6 +205,7 @@ function VisibleReadmePopup({
   const reduceMotion = useReducedMotion();
   const opacity = useMemo(() => new Animated.Value(0), []);
   const closingRef = useRef(false);
+  const [discarded, setDiscarded] = useState<string[]>([]);
   const [media, setMedia] = useState<{kind:'video';url:string}|{kind:'image';url:string;alt:string}|null>(null);
   const markdownRenderers = useMemo<CustomTagRendererRecord>(() => ({
     table: WideBlock,
@@ -302,11 +303,12 @@ function VisibleReadmePopup({
   const renderBlock = (block: (typeof blocks)[number], index: number) =>
     block.kind === 'video'
       ? <ReadmeVideo key={block.url} url={block.url} onPress={() => setMedia({kind:'video',url:block.url})} />
-      : block.kind === 'image' ? <Pressable key={block.url} accessibilityRole="button"
+      : block.kind === 'image' ? discarded.includes(block.url) ? null : <Pressable key={block.url} accessibilityRole="button"
           accessibilityLabel={`Enlarge README image: ${block.alt}`}
           accessibilityHint="Opens a larger image viewer with zoom controls"
           onPress={() => setMedia({kind:'image',url:block.url,alt:block.alt})}>
-          <SafeReadmeImage alt={block.alt} url={block.url} maximumWidth={cardWidth - 44} />
+          <SafeReadmeImage alt={block.alt} url={block.url} maximumWidth={cardWidth - 44}
+            onDiscard={() => setDiscarded(previous => [...previous, block.url])} />
         </Pressable>
       : <RenderHtml key={`section-${index}`}
           contentWidth={cardWidth - 44}

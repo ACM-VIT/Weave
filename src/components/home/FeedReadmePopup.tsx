@@ -1,3 +1,4 @@
+import { isReadmeDecoration } from '../../../backend/contracts/readmeMedia.v2';
 import { useMemo } from 'react';
 import { useRepositoryReadme } from '@/hooks/use-repository-readme';
 import type { RepositoryData } from '@/data/repositories';
@@ -19,12 +20,22 @@ export function FeedReadmePopup({ repository, onClose, summaryText, summaryVersi
     && manifest.content_version === expectedVersion && manifest.content_hash === expectedHash
     && manifest.content_version === repository.contentVersion && manifest.content_hash === repository.contentHash
     && manifest.readme_available === repository.hasReadme);
+  const manifestMedia = manifestMatchesSummary ? manifest : null;
+  const manifestImages = useMemo(() => manifestMedia
+    ? [...new Map([...(manifestMedia.poster ? [manifestMedia.poster] : []), ...manifestMedia.images]
+      .filter(image => !isReadmeDecoration(image.url, image.alt))
+      .map(image => [image.url, image])).values()].slice(0, 3)
+    : undefined, [manifestMedia]);
+  // An old manifest can have all its slots consumed by badges. Look beyond
+  // them only when the summary opens and there was actually media to replace.
+  const needsImages = manifestMedia && !manifestImages?.length
+    && Boolean(manifestMedia.poster || manifestMedia.images.length);
   // Older feeds include canonical bytes but omit their content identity. Verify
   // the current detail instead of pairing an unversioned body with a newer digest.
   const mediaRepository = useMemo(() => summaryText !== undefined
     && (!repository.contentVersion || !repository.contentHash)
     ? {...repository,readmeFull:null} : repository, [repository,summaryText]);
-  const query = useRepositoryReadme(mediaRepository, summaryText === undefined || !manifestMatchesSummary);
+  const query = useRepositoryReadme(mediaRepository, summaryText === undefined || !manifestMatchesSummary || Boolean(needsImages));
   const source = query.data ?? (query.terminalError ? {...repository,readmeFull:null} : repository);
   // Keep the Markdown parser's input stable across unrelated feed updates.
   const readmeSource = useMemo(() => ({
@@ -34,14 +45,9 @@ export function FeedReadmePopup({ repository, onClose, summaryText, summaryVersi
   const matchingMedia = summaryText === undefined || source.contentVersion === expectedVersion
     && (!expectedHash || source.contentHash === expectedHash);
   const media = matchingMedia ? source.readmeFull : null;
-  const manifestMedia = manifestMatchesSummary ? manifest : null;
-  const manifestImages = useMemo(() => manifestMedia
-    ? [...new Map([...(manifestMedia.poster ? [manifestMedia.poster] : []), ...manifestMedia.images]
-      .map(image => [image.url, image])).values()].slice(0, 3)
-    : undefined, [manifestMedia]);
   return <ReadmePopup isVisible onClose={onClose} title={repository.name} contentKind={summaryText === undefined ? "readme" : "summary"}
     readmeText={summaryText === undefined ? source.readmeFull : summaryText} mediaMarkdown={media}
-    mediaImages={manifestImages} mediaVideos={manifestMedia?.videos}
+    mediaImages={needsImages ? undefined : manifestImages} mediaVideos={manifestMedia?.videos}
     mediaMessage={summaryText !== undefined && !media && !manifestMedia
       ? query.isFetching || query.isPending ? 'Loading images and videos…' : query.isError ? 'Could not load README images and videos.'
         : !matchingMedia ? 'Repository updated. Reopen its detail for the current summary.' : null : null}

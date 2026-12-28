@@ -96,6 +96,27 @@ test('mapped feed README seeds exact canonical bytes for same-account cache reus
   } finally { await app.unmount(); }
 });
 
+test('Read more looks past an older badge-only manifest on demand', async () => {
+  const app = feed(['repo'], true, { ownerId: 'viewer', repository: {
+    readmeFull: null, contentVersion: 7, contentHash: 'fixture-content-hash', hasReadme: true,
+    readmeMediaManifest: {
+      schema_version: 2, content_version: 7, content_hash: 'fixture-content-hash', readme_available: true,
+      representation: 'deferred', poster: null, videos: [],
+      images: [{ alt: 'Open to contributions', url: 'https://cdn.example.com/status.png' }],
+    },
+  } });
+  app.setReadme(async () => ({ ...repository('repo'), contentVersion: 7, contentHash: 'fixture-content-hash',
+    readmeFull: '![Open to contributions](https://cdn.example.com/status.png)\n![App](https://cdn.example.com/product.png)' }));
+  await app.mount();
+  try {
+    assert.deepEqual(app.requests, []);
+    await app.open(0, 'onReadFullPress');
+    await waitForReadmeState(() => app.previewImages.includes('https://cdn.example.com/product.png'));
+    assert.deepEqual(app.previewImages, ['https://cdn.example.com/product.png']);
+    assert.deepEqual(app.requests, ['readme:repo']);
+  } finally { await app.unmount(); }
+});
+
 test('matching deferred media manifest keeps summary viewer previews without fetching the README until open', async () => {
   const manifest = {
     schema_version: 2 as const, content_version: 7, content_hash: 'fixture-content-hash', readme_available: true,
