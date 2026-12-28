@@ -3,7 +3,7 @@ import { TabScreen } from '@/components/navigation/TabScreen';
 import GitHubIcon from '@/assets/icons/github.svg';
 import { useReducedMotion } from 'react-native-reanimated';
 import { KeyboardForm } from '@/components/keyboard/keyboard-layout';
-import React, { useRef, useState } from "react"
+import { useRef, useState } from "react"
 import { ActivityIndicator, Modal, Pressable, Text, View, useWindowDimensions } from "react-native"
 import { LogOut } from "lucide-react-native"
 import { router, type Href } from "expo-router"

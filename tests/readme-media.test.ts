@@ -1,12 +1,19 @@
 import test from "node:test";
 import { describe } from "node:test";
 import assert from "node:assert/strict";
-import { deriveReadmeMediaManifest, isCurrentReadmeMediaManifest } from "../backend/services/readmeMediaManifest";
+import { excerptPoster, deriveReadmeMediaManifest, isCurrentReadmeMediaManifest } from "../backend/services/readmeMediaManifest";
 import { extractReadmePreviewImage, extractReadmeSummaryImages, renderReadmeMarkdown, resolveReadmeImageUrl, type ReadmeImageContext } from "../src/utils/readme-images";
 import { extractReadmeVideos } from "../src/utils/readme-videos";
 import { readmePopupBlocks } from "../src/utils/readme-popup-content";
 
 describe("readme images", () => {
+  test('long original documents can mount incrementally without splitting nested markup or losing links', () => {
+    const group = '<section><h2>Tools</h2><ul>' + '<li><a href="https://example.com">Tool</a></li>'.repeat(90) + '</ul></section>';
+    const html = group.repeat(4);
+    const blocks = readmePopupBlocks(html, [], false);
+    assert.equal(blocks.length, 4);
+    for (const block of blocks) assert.deepEqual(block, { kind: 'html', content: group });
+  });
   const context: ReadmeImageContext = {
     fullName: 'ACM-VIT/weave',
     githubUrl: 'https://github.com/ACM-VIT/weave',
@@ -134,6 +141,11 @@ describe("readme images", () => {
     assert.equal(manifest.images.length, 3);
     assert.equal(manifest.poster?.alt, 'App screenshot', 'a later poster can be outside the image limit');
     assert.deepEqual(manifest.poster, extractReadmePreviewImage(markdown, context));
+    assert.deepEqual(excerptPoster(manifest, 7, 'canonical-hash-7'), manifest.poster);
+    assert.equal(excerptPoster(manifest, 8, 'changed'), null);
+    assert.deepEqual(excerptPoster({ ...manifest, poster: manifest.images[0] }, 7, 'canonical-hash-7'), manifest.images[1]);
+    assert.equal(excerptPoster({ ...manifest, images: [], poster: manifest.images[0] }, 7, 'canonical-hash-7'), null);
+    assert.equal(excerptPoster({ ...manifest, images: [], poster: { alt: 'Demo', url: 'https://outside.example/demo.png' } }, 7, 'canonical-hash-7'), null);
     const { extractReadmeSummaryImages } = await import('../src/utils/readme-images');
     assert.deepEqual(manifest.images, extractReadmeSummaryImages(markdown, context));
     assert.deepEqual(manifest.videos, extractReadmeVideos(markdown, context));

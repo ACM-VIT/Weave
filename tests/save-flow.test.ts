@@ -40,7 +40,9 @@ describe("Membership and save sheet lifecycle", () => {
       assert.deepEqual((await app.pins()).map((pin: any) => pin.repositoryId), ['repo']);
       assert.deepEqual(await app.pins('different-viewer'), []);
       assert.deepEqual(app.events, [], 'pinning must not emit a List save or feed interaction');
-      await app.requestClose(); await app.finishClose();
+      assert.equal(app.button('Done').props.disabled, false);
+      await app.press('Done'); await app.finishClose();
+      assert.equal(app.events.length, 0);
       metadata.owner = 'renamed-owner';
       await app.rerender(); await app.open(0, 'onSavePress');
       assert.equal(app.button('Pin to profile').props.accessibilityState.checked, true);

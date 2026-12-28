@@ -28,7 +28,6 @@ import { incrementMetric, observeMetric } from '../observability/metrics.js';
 
 class MlTransportTimeoutError extends Error {}
 
-type RecommendationFailureKind = 'dependency' | 'contract';
 type RecommendationCircuitState = 'closed' | 'open' | 'half-open';
 
 interface RecommendationCircuitOptions {
@@ -41,10 +40,6 @@ interface RecommendationCircuitOptions {
 function positiveInt(value: unknown, fallback: number): number {
   const parsed = Number(value);
   return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
-}
-
-function isDependencyStatus(status: number): boolean {
-  return status === 408 || status === 425 || status === 429 || status >= 500;
 }
 
 export type MlRecommendationFailureKind =

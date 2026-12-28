@@ -108,6 +108,7 @@ describe("readme digest", () => {
     function Card({ id, visible, next }: { id: string; visible: boolean; next: boolean }) {
       const repo = { id, contentVersion: 4 };
       const result = useRepositoryReadmeSummary(repo, visible, next);
+      if (visible && result.data?.excerpt) assert.equal(result.canCheck, false);
       if (visible) renders.push(result.data?.excerpt);
       return null;
     }

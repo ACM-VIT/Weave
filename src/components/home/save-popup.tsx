@@ -542,11 +542,14 @@ export function SavePopup({
     else if (confirmingRemoval) setRemovalScope(null);
     else closeAnimated();
   };
-  const saveDisabled = mutationBusy
-    || (selectedIds.size === 0 && !removing)
+  // Pins are committed independently. A pin-only action needs a way to finish
+  // without creating a List or accidentally removing an existing save.
+  const pinOnly = !removing && selectedIds.size === 0 && (isPinned || pinMutation.isSuccess);
+  const saveDisabled = mutationBusy || pinBusy || (!pinOnly && (
+    (selectedIds.size === 0 && !removing)
     || listsQuery.isLoading
     || listsQuery.isFetching
-    || listsQuery.isError;
+    || listsQuery.isError));
 
   if (!isVisible) return null;
 
@@ -589,6 +592,7 @@ export function SavePopup({
               importantForAccessibility={isCreating ? 'no-hide-descendants' : 'auto'}
               {...(Platform.OS === 'web' ? { inert: isCreating } : {})}>
             <FlatList
+              showsVerticalScrollIndicator={false}
               style={{ flexGrow: 0, flexShrink: 1, minHeight: 0 }}
               data={filteredLists}
               keyExtractor={listMembershipKey}
@@ -647,8 +651,8 @@ export function SavePopup({
                     >
                       <Pin color={isPinned ? palette.accent : palette.secondary} size={18} />
                       <View style={styles.pinCopy}>
-                        <Text style={[styles.pinLabel, { color: palette.text }]}>Pin to profile</Text>
-                        <Text style={[styles.pinHint, { color: palette.secondary }]}>On this device only · Updates instantly</Text>
+                        <Text style={[styles.pinLabel, { color: palette.text }]}>{isPinned ? 'Pinned to profile' : 'Pin to profile'}</Text>
+                        <Text style={[styles.pinHint, { color: palette.secondary }]}>{isPinned ? 'On this device · Tap to unpin' : 'On this device only · Updates instantly'}</Text>
                       </View>
                       {pinBusy || pinsQuery.isPending ? <ActivityIndicator color={palette.accent} size="small" /> : (
                         <View style={[styles.checkbox, { backgroundColor: isPinned ? palette.accent : 'transparent', borderColor: isPinned ? palette.accent : palette.tertiary }]}>
@@ -744,6 +748,7 @@ export function SavePopup({
                   {confirmingRemoval ? 'Remove this repository from all your Lists?'
                     : removing ? 'No Lists selected. Removing will clear this save.'
                     : selectedIds.size ? `${selectedIds.size} ${selectedIds.size === 1 ? 'List' : 'Lists'} selected`
+                    : pinOnly ? (isPinned ? 'Pinned to your profile. No List needed.' : 'Removed from your profile.')
                     : 'Choose a List or create a new one to save.'}
                 </Text>
               )}
@@ -806,18 +811,19 @@ export function SavePopup({
                   >
                     {isSaving ? <ActivityIndicator color={palette.saveAccentText} /> : (
                       <Text style={[styles.saveText, { color: palette.saveAccentText, textAlign: 'center' }]}>
-                        {confirmingRemoval ? 'Remove all' : removing ? 'Remove' : 'Save'}
+                        {confirmingRemoval ? 'Remove all' : removing ? 'Remove' : pinOnly ? 'Done' : 'Save'}
                       </Text>
                     )}
                   </View>
                   <Pressable
                     accessibilityLabel={confirmingRemoval ? 'Confirm removal from all Lists'
-                      : removing ? 'Remove repository from Lists' : 'Save repository to selected Lists'}
+                      : removing ? 'Remove repository from Lists' : pinOnly ? 'Done' : 'Save repository to selected Lists'}
                     accessibilityRole="button"
                     accessibilityState={{ disabled: saveDisabled }}
                     disabled={saveDisabled}
                     onPress={() => {
                       if (!repoId || saveDisabled || submitting.current) return;
+                      if (pinOnly) return requestClose();
                       if (removing && !confirmingRemoval) {
                         setMessage(null);
                         setRemovalScope(selectionScope);
@@ -852,7 +858,7 @@ export function SavePopup({
                   onPress={cancelCreation}
                   style={[StyleSheet.absoluteFill, styles.creationDim]}
                 />
-                <ScrollView keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" style={{ maxHeight: "100%", width: "100%", maxWidth: 350 }} contentContainerStyle={[styles.createPanel, { backgroundColor: palette.elevatedStrong, borderColor: palette.border }]}>
+                <ScrollView showsVerticalScrollIndicator={false} bounces={false} overScrollMode="never" keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" style={{ flexGrow: 0, maxHeight: "100%", width: "100%", maxWidth: 350 }} contentContainerStyle={[styles.createPanel, { backgroundColor: palette.elevatedStrong, borderColor: palette.border }]}>
                   <View style={styles.createHeader}>
                     <View style={styles.createHeading}>
                       <Text style={[styles.createTitle, { color: palette.text }]}>New List</Text>

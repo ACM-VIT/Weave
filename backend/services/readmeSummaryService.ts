@@ -1,3 +1,4 @@
+import { excerptPoster } from './readmeMediaManifest.js';
 import { isTransientReadmeStorageError } from './readmeStorageErrors.js';
 import { decodeHTMLStrict } from 'entities';
 import { marked, type Token } from 'marked';
@@ -210,7 +211,7 @@ function readmeExcerpt(prefix: string | null, description: string | null): strin
 
 export async function getReadmeSummaryStatus(repoId: string, db: Sql = sqlClient) {
   const rows = await db.unsafe(`SELECT ${readmeSummaryProjection('repo','content')},content.content_version,
-    LEFT(content.readme,4096) AS readme_prefix,content.description,
+    LEFT(content.readme,4096) AS readme_prefix,content.description,content.content_hash,content.readme_media_manifest,
     (SELECT job.status FROM telemetry.readme_summary_jobs job WHERE job.repo_id=repo.repo_id
       AND job.content_version=content.content_version AND job.content_hash=content.content_hash
       AND job.prompt_version=$2 ORDER BY created_at DESC LIMIT 1) AS job_status
@@ -218,11 +219,14 @@ export async function getReadmeSummaryStatus(repoId: string, db: Sql = sqlClient
     WHERE repo.repo_id=$1::uuid AND repo.status='active'`, [repoId,README_SUMMARY_PROMPT_VERSION]);
   if (!rows[0]) return null;
   const row = rows[0];
+  const excerpt = row.readme_digest ? null : readmeExcerpt(row.readme_prefix, row.description);
+  const poster = excerpt && excerptPoster(row.readme_media_manifest, Number(row.content_version), row.content_hash);
   return {
     status: row.readme_digest ? 'ready' : row.job_status==='pending' ? 'pending'
       : row.job_status==='claimed' ? 'processing' : row.job_status==='failed' ? 'failed' : 'unavailable',
     content_version: Number(row.content_version),
     summary: row.readme_digest ?? null,
-    excerpt: row.readme_digest ? null : readmeExcerpt(row.readme_prefix, row.description),
+    excerpt,
+    ...(poster ? { poster } : {}),
   };
 }

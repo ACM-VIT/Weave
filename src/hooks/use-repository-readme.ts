@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { fetchRepositoryMetadata, fetchRepositoryReadme } from '@/api/repositories';
 import { authSessionLifecycle } from '@/api/session-lifecycle';
@@ -13,6 +13,36 @@ function readmeMetadata(repository: RepositoryDetail): RepositoryReadmeMetadata 
   return {id:repository.id,fullName:repository.fullName,githubUrl:repository.githubUrl,
     contentVersion:repository.contentVersion,contentHash:repository.contentHash,hasReadme:repository.hasReadme,
     readmeSourcePath:repository.readmeSourcePath,readmeDefaultBranch:repository.readmeDefaultBranch,readmeBaseUrl:repository.readmeBaseUrl};
+}
+
+/** A short-lived observer shares the reader's in-flight fetch. Detaching the last
+ * observer cancels the request, including when the viewer scrolls past a row. */
+export function WarmReadme({ repository, delay }: { repository: RepositoryDetail; delay: number }) {
+  const { user } = useAuth();
+  const viewer = user?.user_id;
+  const generation = authSessionLifecycle.currentGeneration();
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    if (ready) return;
+    const timer = setTimeout(() => setReady(true), delay);
+    return () => clearTimeout(timer);
+  }, [delay, ready]);
+  useQuery({
+    queryKey: repositoryReadmeQueryKey(repository.id, viewer, repository.contentVersion),
+    enabled: Boolean(ready && viewer && identified(repository)),
+    subscribed: ready,
+    staleTime: Infinity,
+    gcTime: 30_000,
+    retry: false,
+    queryFn: async ({ signal }) => {
+      authSessionLifecycle.assertCurrent(generation);
+      if (!viewer || !identified(repository)) throw new Error('Missing README identity.');
+      const body = await fetchRepositoryReadme(repository.id, repository.contentVersion, repository.contentHash, viewer, signal);
+      authSessionLifecycle.assertCurrent(generation);
+      return body;
+    },
+  });
+  return null;
 }
 
 /** One immutable document cache shared by original README and summary media. No viewer-state writes. */
@@ -72,22 +102,26 @@ export function useRepositoryReadme(repository: RepositoryDetail | undefined, ac
           contentVersion:identity.contentVersion,contentHash:identity.contentHash,hasReadme:true} : undefined;
     },
     queryFn:async({signal})=>{
-      try {
-        const value = await fetchRepositoryReadme(identity!.id,identity!.contentVersion,identity!.contentHash,currentViewer(),signal);
-        authSessionLifecycle.assertCurrent(generation);
-        return value;
-      } catch (error) {
-        authSessionLifecycle.assertCurrent(generation);
-        if ((error as {status?:number}).status === 409 && refresh.current.scope===scope && !refresh.current.used) {
-          refresh.current.used = true;
-          await client.fetchQuery({queryKey:metadataKey,queryFn:async({signal})=>readmeMetadata(await loadMetadata(signal)),staleTime:0});
-          authSessionLifecycle.assertCurrent(generation);
-        }
-        throw error;
-      }
+      const value = await fetchRepositoryReadme(identity!.id,identity!.contentVersion,identity!.contentHash,currentViewer(),signal);
+      authSessionLifecycle.assertCurrent(generation);
+      return value;
     },
   });
-  const error = metadata.error ?? document.error;
+  // The warm observer may own the shared request. Recover in the open reader
+  // regardless of which observer started it, once per open or explicit retry.
+  const conflict = (document.error as {status?: number} | null)?.status === 409;
+  const refreshMetadata = metadata.refetch;
+  useEffect(() => {
+    if (!active || !viewer || !identity || !conflict || document.isFetching
+      || refresh.current.scope !== scope || refresh.current.used || !authSessionLifecycle.isCurrent(generation)) return;
+    refresh.current.used = true;
+    void refreshMetadata({ cancelRefetch: false });
+  }, [active, viewer, identity, conflict, document.errorUpdateCount, document.isFetching, scope, generation, refreshMetadata]);
+  const missingIdentity = active && !identity && !inline && metadata.isSuccess && !metadata.isFetching
+    && source?.hasReadme !== false;
+  const error = metadata.error ?? (conflict && metadata.isFetching ? null : document.error) ?? (metadata.isPaused || document.isPaused
+    ? new Error('Connect to the internet to load this README.')
+    : missingIdentity ? new Error('Could not verify the README version. Try again.') : null);
   const terminalError = [401,403,404,410].includes((error as {status?:number} | null)?.status ?? 0);
   const confirmedAbsence = source?.hasReadme === false;
   const data = terminalError ? undefined : inline ?? document.data ?? (confirmedAbsence ? source : undefined);
@@ -96,6 +130,6 @@ export function useRepositoryReadme(repository: RepositoryDetail | undefined, ac
     if (!identity) return metadata.refetch();
     return client.resetQueries({queryKey:metadataKey,exact:true}).then(() => document.refetch());
   };
-  return {data,error,terminalError,isError:Boolean(error),isFetching:metadata.isFetching || document.isFetching,isPending:!error && !data && (metadata.isFetching || document.isPending),
+  return {data,error,terminalError,isError:Boolean(error),isFetching:metadata.isFetching || document.isFetching,isPending:!error && !data && (metadata.isFetching || document.isFetching),
     refetch};
 }

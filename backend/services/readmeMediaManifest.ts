@@ -130,6 +130,25 @@ function isBadgeImage(source: string, alt: string): boolean {
   return BADGE_PATTERN.test(`${alt} ${source}`);
 }
 
+/** Prefer screenshots, then a useful illustration from the same validated README. */
+export function excerptPoster(value: unknown, version: number, hash: string): ReadmeMediaImage | null {
+  if (!isCurrentReadmeMediaManifest(value, version, hash) || !value.readme_available) return null;
+  let fallback: ReadmeMediaImage | null = null;
+  for (const image of [value.poster, ...value.images]) {
+    if (!image) continue;
+    const { url, alt } = image;
+    const { hostname, pathname } = new URL(url);
+    if (!['raw.githubusercontent.com', 'user-images.githubusercontent.com', 'github.com'].includes(hostname)) continue;
+    if (hostname === 'github.com' && !pathname.startsWith('/user-attachments/assets/')) continue;
+    const label = alt + ' ' + pathname.split('/').pop();
+    if (isBadgeImage(url, alt) || /logo|avatar|badge|icon|sponsor|tracking|pixel|\.(svg|gif)$/i.test(label)) continue;
+    const candidate = { url, alt: alt.slice(0, 160) };
+    if (PREFERRED_PREVIEW_PATTERN.test(label)) return candidate;
+    if (/\.(png|jpe?g|webp|avif)$/i.test(pathname) || pathname.startsWith('/user-attachments/assets/')) fallback ??= candidate;
+  }
+  return fallback;
+}
+
 function readmeMedia(markdown: string, context: ReadmeMediaContext) {
   const images: ReadmeMediaImage[] = [];
   const seen = new Set<string>();

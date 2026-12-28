@@ -1,3 +1,4 @@
+import { ExcerptImage } from './ExcerptImage';
 import { useRepositoryReadmeSummary } from '@/hooks/use-repository-readme-summary';
 import type { ReadmeDigest } from '@/models/readme-digest';
 import React, { useMemo } from 'react';
@@ -93,7 +94,13 @@ export default function ReadmeCard({
   const minHeight = reader ? Math.min(328, Math.max(0, slotHeight - 20)) : 0;
   // Let the two control rows give back their extra space before clipping any text.
   const expandRows = reader && showLink;
-  const previewLines = readmePreviewLineCount(textSpace, lineHeight, fontScale);
+  const poster = (isActive || prepareReadme) && excerpt ? summaryQuery.data?.poster : null;
+  // Reserve two lines on short phones and keep the original README action visible.
+  const imageHeight = poster ? Math.min(136, Math.floor((textSpace - 8) * 0.56),
+    Math.floor(textSpace - 8 - 2 * lineHeight * Math.max(1, fontScale))) : 0;
+  const showImage = poster && imageHeight >= 56;
+  const [loadedPoster, setLoadedPoster] = React.useState<string>();
+  const previewLines = readmePreviewLineCount(textSpace - (showImage && loadedPoster === poster.url ? imageHeight + 8 : 0), lineHeight, fontScale);
 
   return (
     <View style={styles.slot} onLayout={event => setSlotHeight(event.nativeEvent.layout.height)}>
@@ -124,6 +131,7 @@ export default function ReadmeCard({
           ) : null}
         </View>
 
+        {showImage && <ExcerptImage key={poster.url} poster={poster} height={imageHeight} onReady={setLoadedPoster} />}
         <Text
           ellipsizeMode="tail"
           numberOfLines={hasText ? previewLines : Math.min(3, previewLines)}

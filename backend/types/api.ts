@@ -1,5 +1,3 @@
-import type { Response } from 'express';
-
 export interface ApiSuccessResponse<T = unknown> {
   success: true;
   data: T;

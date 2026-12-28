@@ -1,5 +1,5 @@
 import { pgTable, uuid, varchar, text, date, integer, doublePrecision, jsonb, boolean, timestamp, primaryKey, unique, interval, check, AnyPgColumn, index } from 'drizzle-orm/pg-core';
-import { relations, sql } from 'drizzle-orm';
+import { sql } from 'drizzle-orm';
 
 // 1. USERS
 export const users = pgTable('users', {

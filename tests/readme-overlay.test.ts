@@ -8,6 +8,39 @@ import { decodeFeedPage } from "../src/api/feed-data";
 import { createFeedItemMapper } from "../src/utils/feed-items";
 import { repository, feed, waitForReadmeState } from "./support/feed-harness";
 
+test('Home warms the next immutable document without a read event and reuses it on open', async () => {
+  const app = feed(['repo'], true, { ownerId: 'viewer', repository: { readmeFull: null }, warmDocument: true });
+  await app.mount();
+  try {
+    assert.deepEqual(app.requests, []);
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 410)); });
+    await waitForReadmeState(() => app.requests.includes('readme:repo'));
+    assert.deepEqual(app.events, []);
+    await app.setViewable(true);
+    await app.open(0, 'onOpenReadme');
+    assert.equal(app.readmePopupProps.loading, false);
+    assert.deepEqual(app.requests, ['readme:repo']);
+  } finally { await app.unmount(); }
+});
+
+test('opening during a warm README request recovers a shared version conflict once', async () => {
+  const app = feed(['repo'], true, { ownerId: 'viewer', repository: { readmeFull: null }, warmDocument: true, viewable: true });
+  let rejectWarm!: (reason: Error) => void;
+  app.setReadme(() => new Promise((_, reject) => { rejectWarm = reject; }));
+  app.setMetadata(async () => ({ ...repository('repo'), contentVersion: 2, contentHash: 'v2', readmeFull: null }));
+  await app.mount();
+  try {
+    await waitForReadmeState(() => app.requests.includes('readme:repo'));
+    await app.open(0, 'onOpenReadme');
+    assert.deepEqual(app.requests, ['readme:repo']);
+    app.setReadme(async () => ({ ...repository('repo'), contentVersion: 2, contentHash: 'v2', readmeFull: '# Current README' }));
+    await act(async () => rejectWarm(Object.assign(new Error('Version changed'), { status: 409 })));
+    await waitForReadmeState(() => app.renderedReadmeHtml.includes('Current README'));
+    assert.deepEqual(app.requests, ['readme:repo', 'metadata:repo', 'readme:repo']);
+    assert.equal(app.readmePopupProps.errorMessage, null);
+  } finally { await app.unmount(); }
+});
+
 // Reduced-motion README intentionally skips the close animation altogether.
 test('reduced-motion README dismisses immediately through its existing close callback', async () => {
   const app = feed(['00000000-0000-4000-8000-000000000001'], true);
@@ -314,6 +347,19 @@ test('explicit README retry restarts metadata recovery after its bounded refresh
     assert.equal(bodyAttempts,3);
     assert.equal(metadataAttempts,2);
   }finally{await app.unmount();}
+});
+
+test('incomplete README identity offers retry instead of waiting on a disabled document query',async()=>{
+  const app=feed(['repo'],true,{ownerId:'viewer',repository:{contentVersion:null,contentHash:null,hasReadme:undefined,readmeFull:null}});
+  app.setMetadata(async()=>({...repository('repo'),contentHash:null,hasReadme:true,readmeFull:null}));
+  await app.mount();
+  try {
+    await app.open(0,'onOpenReadme');
+    await waitForReadmeState(()=>Boolean(app.readmePopupProps.errorMessage));
+    assert.equal(app.readmePopupProps.loading,false);
+    assert.match(app.readmePopupProps.errorMessage,/verify the README version/);
+    assert.deepEqual(app.requests,['metadata:repo']);
+  } finally {await app.unmount();}
 });
 
 test('confirmed README absence settles the active popup without a body request',async()=>{

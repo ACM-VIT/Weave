@@ -25,7 +25,7 @@ export function repository(id: string): RepositoryData {
   } as RepositoryData;
 }
 
-export function feed(ids: string[], reducedMotion = false, attribution?: { ownerId: string; repository: Partial<RepositoryData>; boundary?: React.ReactNode; undo?: React.ReactNode; platform?: string; viewable?: boolean; actualScreen?: boolean }) {
+export function feed(ids: string[], reducedMotion = false, attribution?: { ownerId: string; repository: Partial<RepositoryData>; boundary?: React.ReactNode; undo?: React.ReactNode; platform?: string; viewable?: boolean; warmDocument?: boolean; actualScreen?: boolean }) {
   const client = new QueryClient({ defaultOptions: {
     queries: { retry: false, gcTime: Infinity }, mutations: { retry: false },
   } });
@@ -197,7 +197,7 @@ export function feed(ids: string[], reducedMotion = false, attribution?: { owner
   ];
   let viewable = attribution?.viewable ?? false;
   const renderRows = () => React.createElement(QueryClientProvider, { client },
-    ids.map(id => React.createElement(Row, { key: id, isViewable: viewable, repository: { ...repository(id), ...attribution?.repository }, boundary: attribution?.boundary, undo: attribution?.undo, pageWidth: 400, pageHeight: 800,
+    ids.map(id => React.createElement(Row, { key: id, isViewable: viewable, warmDocument: attribution?.warmDocument, repository: { ...repository(id), ...attribution?.repository }, boundary: attribution?.boundary, undo: attribution?.undo, pageWidth: 400, pageHeight: 800,
       onQueueActivity: (event: unknown) => events.push(event) })),
   );
   return {
