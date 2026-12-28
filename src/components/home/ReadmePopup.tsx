@@ -238,6 +238,16 @@ function VisibleReadmePopup({
   );
   const blocks = useMemo(() => readmePopupBlocks(markdownHtml, videos, contentKind === 'summary',images),
     [markdownHtml, videos, contentKind,images]);
+  const virtualized = contentKind === 'readme' && !loading && !errorMessage && blocks.length > 1 && markdownHtml.length >= 12_000;
+  const listRef = useRef<FlatList<(typeof blocks)[number]>>(null);
+  const scrollRef = useRef<ScrollView>(null);
+  useEffect(() => {
+    if (Platform.OS !== 'web' || loading) return;
+    // The modal's default focus target is the backdrop, outside the scroll area.
+    const reader = virtualized ? listRef.current?.getScrollableNode() : scrollRef.current;
+    reader?.focus();
+  }, [loading, virtualized]);
+
   const cardAnimationStyle = useMemo(() => ({
     opacity,
     transform: [
@@ -392,11 +402,13 @@ function VisibleReadmePopup({
             </Pressable>
           </View>
 
-          {contentKind === 'readme' && !loading && !errorMessage && blocks.length > 1 && markdownHtml.length >= 12_000 ? (
+          {virtualized ? (
             <FlatList
+              ref={listRef}
+              tabIndex={Platform.OS === 'web' ? 0 : undefined}
               data={blocks}
               contentContainerStyle={styles.content}
-              showsVerticalScrollIndicator={false}
+              showsVerticalScrollIndicator={Platform.OS === 'web'}
               keyboardShouldPersistTaps="handled"
               initialNumToRender={2}
               maxToRenderPerBatch={2}
@@ -407,10 +419,11 @@ function VisibleReadmePopup({
               keyExtractor={(_, index) => String(index)}
             />
           ) : <ScrollView
+            ref={scrollRef}
             tabIndex={Platform.OS === 'web' ? 0 : undefined}
             contentContainerStyle={styles.content}
             keyboardShouldPersistTaps="handled"
-            showsVerticalScrollIndicator={false}
+            showsVerticalScrollIndicator={Platform.OS === 'web'}
           >
             <>
               {(contentKind === 'summary' || !/<h1\b/i.test(markdownHtml)) && (

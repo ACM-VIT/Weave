@@ -41,7 +41,7 @@ test('README layout, linked-image event propagation and independent Tech Stack w
           + '## Final section\\n\\n[Open final reference](https://example.com/final)'}
         readmeSource={{fullName:'fixture/manual'}}/>;
       if(params.has('linked-image'))return <ReadmePopup isVisible onClose={()=>{}} title="Linked image regression" contentKind="readme"
-        readmeText={'# Original README\\n[![Architecture](https://cdn.example.com/diagram.png)](https://example.com/project)\\n\\n[External project](https://example.com/project)'}
+        readmeText={'# Original README\\n[![Gitter](https://badges.gitter.im/practical-tutorials/community.svg)](https://gitter.im/practical-tutorials/community) [![Link rot sweep](https://github.com/practical-tutorials/project-based-learning/actions/workflows/link-rot.yml/badge.svg)](https://github.com/practical-tutorials/project-based-learning/actions/workflows/link-rot.yml)\\n\\n[![Architecture](https://cdn.example.com/diagram.png)](https://example.com/project)\\n\\n[External project](https://example.com/project)'}
         readmeSource={{fullName:'fixture/project'}}/>;
       const actions={onReadFullPress:()=>window.fixture.summaries++,onOpenReadme:()=>window.fixture.opens++};
       return params.has('parent')?<RepositoryScreen repository={repository} isActive={window.fixture.active} pageWidth={innerWidth} pageHeight={innerHeight-(64+12)} {...actions} onSavePress={()=>{}} onSharePress={()=>window.fixture.shares++} onCommentPress={()=>{}}/>:<ReadmeCard repository={repository} availableWidth={innerWidth-40} compact={window.fixture.compact} isActive={window.fixture.active} {...actions}/>;}
@@ -134,6 +134,8 @@ test('README layout, linked-image event propagation and independent Tech Stack w
   await send('Page.navigate',{url:`http://127.0.0.1:${address.port}/?linked-image=1`});
   await until(`Boolean(document.querySelector('[aria-label="Enlarge README image: Architecture"]'))`);
   assert.equal(await evaluate(`Boolean(document.querySelector('[aria-label="Enlarge README image: Architecture"]').closest('[role="link"]'))`),true,'the real HTML renderer must retain the surrounding link');
+  assert.equal(await evaluate(`document.querySelectorAll('[aria-label^="Enlarge README image:"]').length`),1);
+  assert.equal(await evaluate(`document.querySelectorAll('[role="link"]').length`),2);
   await pointerClick('Enlarge README image: Architecture');
   await until(`Boolean(document.querySelector('[aria-label="README image viewer"]'))`);
   assert.equal(await evaluate(`document.querySelector('[aria-label="README image viewer"]').dataset.url`),'https://cdn.example.com/diagram.png');
@@ -146,6 +148,12 @@ test('README layout, linked-image event propagation and independent Tech Stack w
   await send('Page.navigate',{url:`http://127.0.0.1:${address.port}/?long-reader=1`});
   await until('document.body?.innerText.includes("Start of manual")');
   assert.equal(await evaluate('document.body.innerText.includes("Final section")'),false);
+  await send('Input.dispatchMouseEvent',{type:'mouseWheel',x:195,y:400,deltaX:0,deltaY:300});
+  await until(`[...document.querySelectorAll('div')].some(node=>node.scrollTop>0)`);
+  const beforePageDown = await evaluate('document.activeElement.scrollTop');
+  await send('Input.dispatchKeyEvent',{type:'rawKeyDown',key:'PageDown',code:'PageDown',windowsVirtualKeyCode:34});
+  await send('Input.dispatchKeyEvent',{type:'keyUp',key:'PageDown',code:'PageDown',windowsVirtualKeyCode:34});
+  await until(`document.activeElement.scrollTop > ${beforePageDown}`);
   await until(`(() => {
     const reader = [...document.querySelectorAll('div')].find(node =>
       ['scroll','auto'].includes(getComputedStyle(node).overflowY) && node.scrollHeight > node.clientHeight);

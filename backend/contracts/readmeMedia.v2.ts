@@ -11,10 +11,14 @@ const BADGE_HOST_PATTERN = /(?:^|\.)(?:badge|badges|img\.shields|shields|codecov
 // Apply the same policy before filling media slots and when reading older manifests.
 const DECORATION = /(?:^|[\s/_.-])(?:open[\s_-]*(?:to|for)[\s_-]*contributions?|contributions?[\s_-]*welcome|contributors?|community[\s_-]*project|star[\s_-]*history|stargazers[\s_-]*over[\s_-]*time|buy[\s_-]*me[\s_-]*a[\s_-]*coffee|sponsors?|donate|fossa[\s_-]*status|circleci|godoc|logo|avatar|icon)(?:$|[\s/_.-])/i;
 
+export function isReadmeBadge(url: URL, alt: string): boolean {
+  return BADGE_HOST_PATTERN.test(url.hostname + '.') || BADGE_PATTERN.test(alt + ' ' + url.href);
+}
+
 export function isReadmeDecoration(source: string, alt: string): boolean {
   try {
     const url = new URL(source);
-    if (BADGE_HOST_PATTERN.test(url.hostname + '.') || BADGE_PATTERN.test(alt + ' ' + source)) return true;
+    if (isReadmeBadge(url, alt)) return true;
     const filename = url.pathname.split('/').pop() ?? '';
     return DECORATION.test(alt + ' ' + decodeURIComponent(filename))
       || /(?:^|\.)(?:star-history\.com|contrib\.rocks|opencollective\.com|buymeacoffee\.com)$/i.test(url.hostname);

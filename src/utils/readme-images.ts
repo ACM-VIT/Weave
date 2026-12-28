@@ -1,5 +1,5 @@
 import { Renderer, marked } from 'marked';
-import { isReadmeDecoration, scanReadmeHtmlMediaCandidates } from '../../backend/contracts/readmeMedia.v2';
+import { isReadmeBadge, isReadmeDecoration, scanReadmeHtmlMediaCandidates } from '../../backend/contracts/readmeMedia.v2';
 
 export type ReadmeImageContext = {
   fullName?: string | null;
@@ -249,6 +249,7 @@ function sanitizeHtmlImageTag(tag: string, context: ReadmeImageContext): string 
   ).trim();
   const source = sourceMatch?.[1] ?? sourceMatch?.[2] ?? sourceMatch?.[3] ?? '';
   const resolved = resolveReadmeImageUrl(source, context);
+  if (resolved && isReadmeBadge(new URL(resolved), alt)) return '';
   return resolved
     ? `<img src="${escapeHtml(resolved)}" alt="${escapeHtml(alt)}">`
     : alt ? `<span>${escapeHtml(alt)}</span>` : '';
@@ -267,7 +268,10 @@ export function renderReadmeMarkdown(
   };
 
   const html = marked.parse(markdown, { async: false, gfm: true, renderer }) as string;
-  return html.replace(/<img\b[^>]*>/gi, (tag) => sanitizeHtmlImageTag(tag, context));
+  return html.replace(/<img\b[^>]*>/gi, (tag) => sanitizeHtmlImageTag(tag, context))
+    // Remove link-only badge wrappers without dropping named section anchors.
+    .replace(/<a\s+href="[^"]*">\s*<\/a>/gi, '')
+    .replace(/<p>\s*<\/p>/gi, '');
 }
 
 /** Bounded original README media for the digest, excluding badges and code examples. */
