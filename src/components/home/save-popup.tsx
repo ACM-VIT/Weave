@@ -589,6 +589,7 @@ export function SavePopup({
               importantForAccessibility={isCreating ? 'no-hide-descendants' : 'auto'}
               {...(Platform.OS === 'web' ? { inert: isCreating } : {})}>
             <FlatList
+              showsVerticalScrollIndicator={false}
               style={{ flexGrow: 0, flexShrink: 1, minHeight: 0 }}
               data={filteredLists}
               keyExtractor={listMembershipKey}
@@ -852,7 +853,7 @@ export function SavePopup({
                   onPress={cancelCreation}
                   style={[StyleSheet.absoluteFill, styles.creationDim]}
                 />
-                <ScrollView keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" style={{ maxHeight: "100%", width: "100%", maxWidth: 350 }} contentContainerStyle={[styles.createPanel, { backgroundColor: palette.elevatedStrong, borderColor: palette.border }]}>
+                <ScrollView showsVerticalScrollIndicator={false} bounces={false} overScrollMode="never" keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" style={{ flexGrow: 0, maxHeight: "100%", width: "100%", maxWidth: 350 }} contentContainerStyle={[styles.createPanel, { backgroundColor: palette.elevatedStrong, borderColor: palette.border }]}>
                   <View style={styles.createHeader}>
                     <View style={styles.createHeading}>
                       <Text style={[styles.createTitle, { color: palette.text }]}>New List</Text>

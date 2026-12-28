@@ -55,7 +55,7 @@ export function CreateListPopup({ owner, onClose }: { owner: string; onClose: ()
   return <Modal visible transparent animationType="fade" onRequestClose={close}>
     <KeyboardSurface style={{ backgroundColor:'rgba(0,0,0,0.72)' }}>
       <View style={{ flex:1,justifyContent:'center',alignItems:'center',padding:24 }}>
-        <ScrollView keyboardShouldPersistTaps="handled" style={{ flexGrow:0,width:'100%',maxWidth:350 }}
+        <ScrollView showsVerticalScrollIndicator={false} bounces={false} overScrollMode="never" keyboardShouldPersistTaps="handled" style={{ flexGrow:0,width:'100%',maxWidth:350 }}
           contentContainerStyle={{ backgroundColor:'#1D1D1F',borderColor:'#333336',borderWidth:1,borderRadius:20,padding:20,gap:16 }}>
           <View style={{ flexDirection:'row',alignItems:'center',gap:12 }}>
             <FolderPlus size={24} color="#63E08A" />
