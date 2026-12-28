@@ -33,6 +33,10 @@ test('README layout, linked-image event propagation and independent Tech Stack w
       if(params.has('deferred'))Object.assign(repository,{readmeFull:null,readmeMediaManifest:{
         poster:{alt:'Dashboard screenshot',url:'https://cdn.example.com/dashboard.png'},images:[],
       }});
+      if(params.has('long-reader'))return <ReadmePopup isVisible onClose={()=>{}} title="Reader" contentKind="readme"
+        readmeText={'# Start of manual\\n\\n' + 'A paragraph about testing this project. '.repeat(16).concat('\\n\\n').repeat(36)
+          + '## Final section\\n\\n[Open final reference](https://example.com/final)'}
+        readmeSource={{fullName:'fixture/manual'}}/>;
       if(params.has('linked-image'))return <ReadmePopup isVisible onClose={()=>{}} title="Linked image regression" contentKind="readme"
         readmeText={'# Original README\\n[![Architecture](https://cdn.example.com/diagram.png)](https://example.com/project)\\n\\n[External project](https://example.com/project)'}
         readmeSource={{fullName:'fixture/project'}}/>;
@@ -125,6 +129,22 @@ test('README layout, linked-image event propagation and independent Tech Stack w
   await until(`!document.querySelector('[aria-label="README image viewer"]')`);
   await evaluate(`document.querySelectorAll('[role="link"]')[1].click()`);
   assert.deepEqual(await evaluate('window.fixture.externalLinks'),['https://example.com/project'],'the real link still reaches the external-navigation boundary');
+  await send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
+  await send('Page.navigate',{url:`http://127.0.0.1:${address.port}/?long-reader=1`});
+  await until('document.body?.innerText.includes("Start of manual")');
+  assert.equal(await evaluate('document.body.innerText.includes("Final section")'),false);
+  await until(`(() => {
+    const reader = [...document.querySelectorAll('div')].find(node =>
+      ['scroll','auto'].includes(getComputedStyle(node).overflowY) && node.scrollHeight > node.clientHeight);
+    if (!reader) return false;
+    reader.scrollTop += reader.clientHeight;
+    const link = [...reader.querySelectorAll('[role="link"]')].find(node => node.textContent.includes('Open final reference'));
+    if (!link) return false;
+    const rect = link.getBoundingClientRect();
+    return rect.top >= reader.getBoundingClientRect().top && rect.bottom <= reader.getBoundingClientRect().bottom;
+  })()`);
+  await evaluate(`[...document.querySelectorAll('[role="link"]')].find(node => node.textContent.includes('Open final reference')).click()`);
+  await until(`window.fixture.externalLinks.includes('https://example.com/final')`);
   for(const width of [360,412]){
     await send('Emulation.setDeviceMetricsOverride',{width,height:915,deviceScaleFactor:1,mobile:true});
     await send('Page.navigate',{url:`http://127.0.0.1:${address.port}/?parent=1&preview=1&stack=1${width===412?'&deferred=1':''}`});
