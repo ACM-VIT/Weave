@@ -143,8 +143,9 @@ describe("readme images", () => {
     assert.deepEqual(manifest.poster, extractReadmePreviewImage(markdown, context));
     assert.deepEqual(excerptPoster(manifest, 7, 'canonical-hash-7'), manifest.poster);
     assert.equal(excerptPoster(manifest, 8, 'changed'), null);
-    assert.equal(excerptPoster({ ...manifest, poster: manifest.images[0] }, 7, 'canonical-hash-7'), null);
-    assert.equal(excerptPoster({ ...manifest, poster: { alt: 'Demo', url: 'https://outside.example/demo.png' } }, 7, 'canonical-hash-7'), null);
+    assert.deepEqual(excerptPoster({ ...manifest, poster: manifest.images[0] }, 7, 'canonical-hash-7'), manifest.images[1]);
+    assert.equal(excerptPoster({ ...manifest, images: [], poster: manifest.images[0] }, 7, 'canonical-hash-7'), null);
+    assert.equal(excerptPoster({ ...manifest, images: [], poster: { alt: 'Demo', url: 'https://outside.example/demo.png' } }, 7, 'canonical-hash-7'), null);
     const { extractReadmeSummaryImages } = await import('../src/utils/readme-images');
     assert.deepEqual(manifest.images, extractReadmeSummaryImages(markdown, context));
     assert.deepEqual(manifest.videos, extractReadmeVideos(markdown, context));
