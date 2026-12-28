@@ -36,6 +36,7 @@
     "expo-web-browser": "~57.0.3",
     "express": "^5.3.0",
     "gh-lang-colors": "0.1.41",
+    "htmlparser2": "10",
     "lucide-react-native": "^1.96.0",
     "marked": "^18.4.4",
     "nativewind": "^4.2.7",

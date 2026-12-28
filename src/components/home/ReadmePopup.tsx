@@ -4,6 +4,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Animated,
   Easing,
+  FlatList,
   Modal,
   Platform,
   Pressable,
@@ -54,9 +55,7 @@ interface ReadmePopupProps {
   readmeSource: ReadmeImageContext;
 }
 
-const POPUP_OPEN_DURATION = 200;
-const CONTENT_REVEAL_DELAY = 35;
-const CONTENT_REVEAL_DURATION = 115;
+const POPUP_OPEN_DURATION = 140;
 const POPUP_CLOSE_DURATION = 160;
 
 const markdownFonts = [
@@ -205,7 +204,6 @@ function VisibleReadmePopup({
   const insets = useSafeAreaInsets();
   const reduceMotion = useReducedMotion();
   const opacity = useMemo(() => new Animated.Value(0), []);
-  const contentProgress = useMemo(() => new Animated.Value(0), []);
   const closingRef = useRef(false);
   const [media, setMedia] = useState<{kind:'video';url:string}|{kind:'image';url:string;alt:string}|null>(null);
   const markdownRenderers = useMemo<CustomTagRendererRecord>(() => ({
@@ -256,86 +254,41 @@ function VisibleReadmePopup({
       },
     ],
   }), [opacity]);
-  const contentAnimationStyle = useMemo(() => ({
-    opacity: contentProgress,
-    transform: [
-      {
-        translateY: contentProgress.interpolate({
-          inputRange: [0, 1],
-          outputRange: [6, 0],
-        }),
-      },
-    ],
-  }), [contentProgress]);
-
   useEffect(() => {
     if (!isVisible) return;
-
     closingRef.current = false;
-    opacity.stopAnimation();
-    contentProgress.stopAnimation();
-    opacity.setValue(0);
-    contentProgress.setValue(0);
-
     if (reduceMotion) {
       opacity.setValue(1);
-      contentProgress.setValue(1);
       return;
     }
-
-    Animated.parallel([
-      Animated.timing(opacity, {
-        toValue: 1,
-        duration: POPUP_OPEN_DURATION,
-        easing: Easing.out(Easing.cubic),
-        useNativeDriver: true,
-      }),
-      Animated.sequence([
-        Animated.delay(CONTENT_REVEAL_DELAY),
-        Animated.timing(contentProgress, {
-          toValue: 1,
-          duration: CONTENT_REVEAL_DURATION,
-          easing: Easing.out(Easing.cubic),
-          useNativeDriver: true,
-        }),
-      ]),
-    ]).start();
-
-    return () => {
-      opacity.stopAnimation();
-      contentProgress.stopAnimation();
-    };
-  }, [contentProgress, isVisible, opacity, reduceMotion]);
+    Animated.timing(opacity, {
+      toValue: 1,
+      duration: POPUP_OPEN_DURATION,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: true,
+    }).start();
+    return () => opacity.stopAnimation();
+  }, [isVisible, opacity, reduceMotion]);
 
   const closeAnimated = () => {
     if (closingRef.current) return;
     closingRef.current = true;
     setMedia(null);
     opacity.stopAnimation();
-    contentProgress.stopAnimation();
 
     if (reduceMotion) {
       opacity.setValue(0);
-      contentProgress.setValue(0);
       closingRef.current = false;
       onClose();
       return;
     }
 
-    Animated.parallel([
-      Animated.timing(opacity, {
-        toValue: 0,
-        duration: POPUP_CLOSE_DURATION,
-        easing: Easing.in(Easing.cubic),
-        useNativeDriver: true,
-      }),
-      Animated.timing(contentProgress, {
-        toValue: 0,
-        duration: 80,
-        easing: Easing.in(Easing.quad),
-        useNativeDriver: true,
-      }),
-    ]).start(({ finished }) => {
+    Animated.timing(opacity, {
+      toValue: 0,
+      duration: POPUP_CLOSE_DURATION,
+      easing: Easing.in(Easing.cubic),
+      useNativeDriver: true,
+    }).start(({ finished }) => {
       closingRef.current = false;
       if (finished) onClose();
     });
@@ -345,6 +298,47 @@ function VisibleReadmePopup({
   const top = compact ? Math.max(insets.top + 10, 20) : Math.max(74, insets.top + 20);
   const bottom = compact ? Math.max(insets.bottom + 12, 20) : Math.max(52, insets.bottom + 24);
   const cardWidth = Math.min(width - 32, 720);
+
+  const renderBlock = (block: (typeof blocks)[number], index: number) =>
+    block.kind === 'video'
+      ? <ReadmeVideo key={block.url} url={block.url} onPress={() => setMedia({kind:'video',url:block.url})} />
+      : block.kind === 'image' ? <Pressable key={block.url} accessibilityRole="button"
+          accessibilityLabel={`Enlarge README image: ${block.alt}`}
+          accessibilityHint="Opens a larger image viewer with zoom controls"
+          onPress={() => setMedia({kind:'image',url:block.url,alt:block.alt})}>
+          <SafeReadmeImage alt={block.alt} url={block.url} maximumWidth={cardWidth - 44} />
+        </Pressable>
+      : <RenderHtml key={`section-${index}`}
+          contentWidth={cardWidth - 44}
+          defaultTextProps={{ selectable: true }}
+          enableExperimentalMarginCollapsing
+          ignoredDomTags={[
+            'script',
+            'style',
+            'iframe',
+            'object',
+            'embed',
+            'form',
+            'input',
+            'button',
+            'link',
+            'meta',
+            'video',
+            'audio',
+            'source',
+          ]}
+          renderers={markdownRenderers}
+          renderersProps={{
+            a: {
+              onPress: (_event, href) => {
+                openReadmeExternalLink(href);
+              },
+            },
+          }}
+          source={{ html: block.content }}
+          systemFonts={markdownFonts}
+          tagsStyles={markdownTagStyles}
+                    />;
 
   return (
     <Modal
@@ -396,13 +390,27 @@ function VisibleReadmePopup({
             </Pressable>
           </View>
 
-          <ScrollView
+          {contentKind === 'readme' && !loading && !errorMessage && blocks.length > 1 && markdownHtml.length >= 12_000 ? (
+            <FlatList
+              data={blocks}
+              contentContainerStyle={styles.content}
+              showsVerticalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
+              initialNumToRender={2}
+              maxToRenderPerBatch={2}
+              windowSize={5}
+              ListHeaderComponent={!/<h1\b/i.test(markdownHtml)
+                ? <Text accessibilityRole="header" style={styles.repoTitle}>{title}</Text> : null}
+              renderItem={({ item, index }) => renderBlock(item, index)}
+              keyExtractor={(_, index) => String(index)}
+            />
+          ) : <ScrollView
             tabIndex={Platform.OS === 'web' ? 0 : undefined}
             contentContainerStyle={styles.content}
             keyboardShouldPersistTaps="handled"
             showsVerticalScrollIndicator={false}
           >
-            <Animated.View style={contentAnimationStyle}>
+            <>
               {(contentKind === 'summary' || !/<h1\b/i.test(markdownHtml)) && (
                 <Text accessibilityRole="header" style={styles.repoTitle}>{title}</Text>
               )}
@@ -411,53 +419,15 @@ function VisibleReadmePopup({
                   <Text style={styles.repoTitle} accessibilityRole="alert">{errorMessage}</Text>
                   {onRetry ? <Pressable accessibilityRole="button" accessibilityLabel="Retry loading README"
                     onPress={onRetry} style={styles.retryButton}><Text style={styles.headerText}>Retry</Text></Pressable> : null}
-                </View> : blocks.map((block, index) => block.kind === 'video'
-                  ? <ReadmeVideo key={block.url} url={block.url} onPress={() => setMedia({kind:'video',url:block.url})} />
-                  : block.kind === 'image' ? <Pressable key={block.url} accessibilityRole="button"
-                      accessibilityLabel={`Enlarge README image: ${block.alt}`}
-                      accessibilityHint="Opens a larger image viewer with zoom controls"
-                      onPress={() => setMedia({kind:'image',url:block.url,alt:block.alt})}>
-                      <SafeReadmeImage alt={block.alt} url={block.url} maximumWidth={cardWidth - 44} />
-                    </Pressable>
-                  : <RenderHtml key={`section-${index}`}
-                contentWidth={cardWidth - 44}
-                defaultTextProps={{ selectable: true }}
-                enableExperimentalMarginCollapsing
-                ignoredDomTags={[
-                  'script',
-                  'style',
-                  'iframe',
-                  'object',
-                  'embed',
-                  'form',
-                  'input',
-                  'button',
-                  'link',
-                  'meta',
-                  'video',
-                  'audio',
-                  'source',
-                ]}
-                renderers={markdownRenderers}
-                renderersProps={{
-                  a: {
-                    onPress: (_event, href) => {
-                      openReadmeExternalLink(href);
-                    },
-                  },
-                }}
-                source={{ html: block.content }}
-                systemFonts={markdownFonts}
-                tagsStyles={markdownTagStyles}
-              />)}
+                </View> : blocks.map(renderBlock)}
               {mediaMessage ? <View>
                 <Text style={{ color: REFERENCE_THEME.textSecondary }}>{mediaMessage}</Text>
                 {onRetry ? <Pressable accessibilityRole="button" accessibilityLabel="Retry loading README media" onPress={onRetry} style={styles.retryButton}>
                   <Text style={styles.headerText}>Retry loading images and videos</Text>
                 </Pressable> : null}
               </View> : null}
-            </Animated.View>
-          </ScrollView>
+            </>
+          </ScrollView>}
         </Animated.View>
         {media?.kind === 'video' && isVisible ? <ReadmeVideoPopup key={media.url} url={media.url} onClose={() => setMedia(null)} /> : null}
         {media?.kind === 'image' && isVisible ? <ReadmeImagePopup key={media.url} url={media.url} alt={media.alt} onClose={() => setMedia(null)} /> : null}

@@ -7,6 +7,13 @@ import { extractReadmeVideos } from "../src/utils/readme-videos";
 import { readmePopupBlocks } from "../src/utils/readme-popup-content";
 
 describe("readme images", () => {
+  test('long original documents can mount incrementally without splitting nested markup or losing links', () => {
+    const group = '<section><h2>Tools</h2><ul>' + '<li><a href="https://example.com">Tool</a></li>'.repeat(90) + '</ul></section>';
+    const html = group.repeat(4);
+    const blocks = readmePopupBlocks(html, [], false);
+    assert.equal(blocks.length, 4);
+    for (const block of blocks) assert.deepEqual(block, { kind: 'html', content: group });
+  });
   const context: ReadmeImageContext = {
     fullName: 'ACM-VIT/weave',
     githubUrl: 'https://github.com/ACM-VIT/weave',
