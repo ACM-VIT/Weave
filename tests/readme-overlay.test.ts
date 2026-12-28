@@ -8,6 +8,21 @@ import { decodeFeedPage } from "../src/api/feed-data";
 import { createFeedItemMapper } from "../src/utils/feed-items";
 import { repository, feed, waitForReadmeState } from "./support/feed-harness";
 
+test('Home warms the next immutable document without a read event and reuses it on open', async () => {
+  const app = feed(['repo'], true, { ownerId: 'viewer', repository: { readmeFull: null }, warmDocument: true });
+  await app.mount();
+  try {
+    assert.deepEqual(app.requests, []);
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 410)); });
+    await waitForReadmeState(() => app.requests.includes('readme:repo'));
+    assert.deepEqual(app.events, []);
+    await app.setViewable(true);
+    await app.open(0, 'onOpenReadme');
+    assert.equal(app.readmePopupProps.loading, false);
+    assert.deepEqual(app.requests, ['readme:repo']);
+  } finally { await app.unmount(); }
+});
+
 // Reduced-motion README intentionally skips the close animation altogether.
 test('reduced-motion README dismisses immediately through its existing close callback', async () => {
   const app = feed(['00000000-0000-4000-8000-000000000001'], true);

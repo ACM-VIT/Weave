@@ -12,6 +12,7 @@ import { scheduleOnRN } from 'react-native-worklets';
 
 import type { RepositoryData } from '../../data/repositories';
 import type { ActivityInput } from '../../api/activity';
+import { WarmReadme } from '@/hooks/use-repository-readme';
 import { usePrepareRepositoryLists } from '@/hooks/use-repository-lists';
 import {useQueryClient} from '@tanstack/react-query';
 import {useAuth} from '@/store/AuthContext';
@@ -48,6 +49,7 @@ export function RepositoryFeedItem({
   pageWidth,
   pageHeight,
   prepareReadme = false,
+  warmDocument = false,
   isViewable = false,
   boundary,
   undo,
@@ -61,6 +63,7 @@ export function RepositoryFeedItem({
   pageHeight: number;
   isViewable?: boolean;
   prepareReadme?: boolean;
+  warmDocument?: boolean;
   boundary?: React.ReactNode;
   undo?: React.ReactNode;
   onOwnerPress?: () => void;
@@ -252,6 +255,10 @@ export function RepositoryFeedItem({
       {...(Platform.OS === 'web' ? { inert: !isViewable } : {})}
       style={[styles.feedItem, { width: pageWidth, height: pageHeight }, WEB_FEED_ITEM_STYLE]}
     >
+      {warmDocument && isAppActive && ownerId && repository.hasReadme && !repository.readmeFull
+        && repository.contentHash && repository.contentVersion && repository.viewerReaction !== 'dislike' ? (
+          <WarmReadme key={`${ownerId}:${repoId}:${repository.contentVersion}`} repository={repository} delay={isViewable ? 120 : 400} />
+        ) : null}
       <GestureDetector
         gesture={saveSwipeGesture}
         touchAction={Platform.OS === 'web' ? 'pan-y' : undefined}

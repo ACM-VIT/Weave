@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { fetchRepositoryMetadata, fetchRepositoryReadme } from '@/api/repositories';
 import { authSessionLifecycle } from '@/api/session-lifecycle';
@@ -13,6 +13,36 @@ function readmeMetadata(repository: RepositoryDetail): RepositoryReadmeMetadata 
   return {id:repository.id,fullName:repository.fullName,githubUrl:repository.githubUrl,
     contentVersion:repository.contentVersion,contentHash:repository.contentHash,hasReadme:repository.hasReadme,
     readmeSourcePath:repository.readmeSourcePath,readmeDefaultBranch:repository.readmeDefaultBranch,readmeBaseUrl:repository.readmeBaseUrl};
+}
+
+/** A short-lived observer shares the reader's in-flight fetch. Detaching the last
+ * observer cancels the request, including when the viewer scrolls past a row. */
+export function WarmReadme({ repository, delay }: { repository: RepositoryDetail; delay: number }) {
+  const { user } = useAuth();
+  const viewer = user?.user_id;
+  const generation = authSessionLifecycle.currentGeneration();
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    if (ready) return;
+    const timer = setTimeout(() => setReady(true), delay);
+    return () => clearTimeout(timer);
+  }, [delay, ready]);
+  useQuery({
+    queryKey: repositoryReadmeQueryKey(repository.id, viewer, repository.contentVersion),
+    enabled: Boolean(ready && viewer && identified(repository)),
+    subscribed: ready,
+    staleTime: Infinity,
+    gcTime: 30_000,
+    retry: false,
+    queryFn: async ({ signal }) => {
+      authSessionLifecycle.assertCurrent(generation);
+      if (!viewer || !identified(repository)) throw new Error('Missing README identity.');
+      const body = await fetchRepositoryReadme(repository.id, repository.contentVersion, repository.contentHash, viewer, signal);
+      authSessionLifecycle.assertCurrent(generation);
+      return body;
+    },
+  });
+  return null;
 }
 
 /** One immutable document cache shared by original README and summary media. No viewer-state writes. */

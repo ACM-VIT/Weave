@@ -605,6 +605,8 @@ function HomeScreen() {
                 router.push(repositoryHref(item.repository.id,navigationToken));
               }}
               isViewable={active && viewableItems.includes(item.feedId)}
+              warmDocument={active && !offline && !network.details?.isConnectionExpensive && activeIndex >= 0
+                && (index === activeIndex || index === activeIndex + 1)}
               prepareReadme={active && activeIndex >= 0 && index === activeIndex + 1}
             />
           )}
