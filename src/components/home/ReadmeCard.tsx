@@ -94,11 +94,13 @@ export default function ReadmeCard({
   const minHeight = reader ? Math.min(328, Math.max(0, slotHeight - 20)) : 0;
   // Let the two control rows give back their extra space before clipping any text.
   const expandRows = reader && showLink;
-  const poster = isActive && excerpt && !compact ? summaryQuery.data?.poster : null;
-  // Keep the actions and at least four lines of text in the available space.
-  const imageHeight = poster ? Math.min(128, Math.floor(textSpace - 8 - 4 * lineHeight * fontScale)) : 0;
-  const showImage = poster && imageHeight >= 80;
-  const previewLines = readmePreviewLineCount(textSpace - (showImage ? imageHeight + 8 : 0), lineHeight, fontScale);
+  const poster = (isActive || prepareReadme) && excerpt ? summaryQuery.data?.poster : null;
+  // Reserve two lines on short phones and keep the original README action visible.
+  const imageHeight = poster ? Math.min(136, Math.floor((textSpace - 8) * 0.56),
+    Math.floor(textSpace - 8 - 2 * lineHeight * Math.max(1, fontScale))) : 0;
+  const showImage = poster && imageHeight >= 56;
+  const [loadedPoster, setLoadedPoster] = React.useState<string>();
+  const previewLines = readmePreviewLineCount(textSpace - (showImage && loadedPoster === poster.url ? imageHeight + 8 : 0), lineHeight, fontScale);
 
   return (
     <View style={styles.slot} onLayout={event => setSlotHeight(event.nativeEvent.layout.height)}>
@@ -129,7 +131,7 @@ export default function ReadmeCard({
           ) : null}
         </View>
 
-        {showImage && <ExcerptImage poster={poster} height={imageHeight} />}
+        {showImage && <ExcerptImage key={poster.url} poster={poster} height={imageHeight} onReady={setLoadedPoster} />}
         <Text
           ellipsizeMode="tail"
           numberOfLines={hasText ? previewLines : Math.min(3, previewLines)}

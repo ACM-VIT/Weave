@@ -166,7 +166,7 @@ test('README layout, linked-image event propagation and independent Tech Stack w
     assert.equal(await evaluate('window.fixture.opens'),8);
     assert.equal(await evaluate('window.fixture.summaries'),0,'canonical README action does not open summary popup');
     assert.equal(await evaluate('window.fixture.retries'),4);
-    await evaluate(`Object.assign(window.fixture,{status:'pending',compact:false,error:false,version:4,poster:{url:'https://raw.githubusercontent.com/books/app/main/screenshot.png',alt:'Books screenshot'},excerpt:'Readers can compare editions before saving a book to their library.'});window.fixture.refresh()`);
+    await evaluate(`Object.assign(window.fixture,{status:'pending',compact:innerWidth<500,error:false,version:4,poster:{url:'https://raw.githubusercontent.com/books/app/main/screenshot.png',alt:'Books screenshot'},excerpt:'Readers can compare editions before saving a book to their library.'});window.fixture.refresh()`);
     await until(`Boolean(document.querySelector('[aria-label="README excerpt"]'))`);
     assert.ok(await evaluate('document.body.innerText.includes("Readers can compare editions")'));
     assert.equal(await evaluate('document.querySelectorAll("img[data-source*=screenshot]").length'),1);
