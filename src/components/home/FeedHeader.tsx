@@ -58,7 +58,7 @@ export function FeedHeader({
           {pageWidth >= 330 && (
             <View style={[styles.logoFrame, { width: logoSize, height: logoSize }]}>
               <WeaveSymbol
-                accessible={false}
+                {...(Platform.OS === 'web' ? { 'aria-hidden': true } : { accessible: false })}
                 width={logoSize * 0.76}
                 height={logoSize * 0.76 * (650 / 740)}
               />
