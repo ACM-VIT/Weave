@@ -100,7 +100,7 @@ export class FeedV2Service {
     private readonly generateOnMiss?: (userId: string, limit: number, excludeRepoIds: string[], sessionId?: string) => Promise<FeedGenerationOutcome>,
     private readonly fallbackEnabled = false,
     private readonly reservationWaitMs = 1_500,
-    private readonly reservationPollMs = 25,
+    reservationPollMs = 25,
     cursorSecret?: string,
     private readonly generationWaitMs = 5_000,
     refill?: FeedRefillOptions,
