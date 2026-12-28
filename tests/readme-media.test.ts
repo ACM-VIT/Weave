@@ -1,7 +1,7 @@
 import test from "node:test";
 import { describe } from "node:test";
 import assert from "node:assert/strict";
-import { deriveReadmeMediaManifest, isCurrentReadmeMediaManifest } from "../backend/services/readmeMediaManifest";
+import { excerptPoster, deriveReadmeMediaManifest, isCurrentReadmeMediaManifest } from "../backend/services/readmeMediaManifest";
 import { extractReadmePreviewImage, extractReadmeSummaryImages, renderReadmeMarkdown, resolveReadmeImageUrl, type ReadmeImageContext } from "../src/utils/readme-images";
 import { extractReadmeVideos } from "../src/utils/readme-videos";
 import { readmePopupBlocks } from "../src/utils/readme-popup-content";
@@ -134,6 +134,10 @@ describe("readme images", () => {
     assert.equal(manifest.images.length, 3);
     assert.equal(manifest.poster?.alt, 'App screenshot', 'a later poster can be outside the image limit');
     assert.deepEqual(manifest.poster, extractReadmePreviewImage(markdown, context));
+    assert.deepEqual(excerptPoster(manifest, 7, 'canonical-hash-7'), manifest.poster);
+    assert.equal(excerptPoster(manifest, 8, 'changed'), null);
+    assert.equal(excerptPoster({ ...manifest, poster: manifest.images[0] }, 7, 'canonical-hash-7'), null);
+    assert.equal(excerptPoster({ ...manifest, poster: { alt: 'Demo', url: 'https://outside.example/demo.png' } }, 7, 'canonical-hash-7'), null);
     const { extractReadmeSummaryImages } = await import('../src/utils/readme-images');
     assert.deepEqual(manifest.images, extractReadmeSummaryImages(markdown, context));
     assert.deepEqual(manifest.videos, extractReadmeVideos(markdown, context));

@@ -130,6 +130,18 @@ function isBadgeImage(source: string, alt: string): boolean {
   return BADGE_PATTERN.test(`${alt} ${source}`);
 }
 
+/** Only automatically load recognizable screenshots from GitHub's own media hosts. */
+export function excerptPoster(value: unknown, version: number, hash: string): ReadmeMediaImage | null {
+  if (!isCurrentReadmeMediaManifest(value, version, hash) || !value.readme_available || !value.poster) return null;
+  const { url, alt } = value.poster;
+  const { hostname, pathname } = new URL(url);
+  if (!['raw.githubusercontent.com', 'user-images.githubusercontent.com', 'github.com'].includes(hostname)) return null;
+  if (hostname === 'github.com' && !pathname.startsWith('/user-attachments/assets/')) return null;
+  const label = alt + ' ' + pathname.split('/').pop();
+  if (!PREFERRED_PREVIEW_PATTERN.test(label) || /logo|avatar|badge|icon|\.(svg|gif)$/i.test(label)) return null;
+  return { url, alt: alt.slice(0, 160) };
+}
+
 function readmeMedia(markdown: string, context: ReadmeMediaContext) {
   const images: ReadmeMediaImage[] = [];
   const seen = new Set<string>();
