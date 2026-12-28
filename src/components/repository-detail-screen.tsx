@@ -36,6 +36,7 @@ import {
   repositoryDetailQueryKey,
   repositoryMetadataQueryKey,
 } from '@/api/repositories';
+import { ExcerptImage } from '@/components/home/ExcerptImage';
 import { ReadmePopup } from '@/components/home/ReadmePopup';
 import { SavePopup } from '@/components/home/save-popup';
 import { ShareRepositorySheet } from '@/components/home/share-repository-sheet';
@@ -360,6 +361,9 @@ export function RepositoryDetailScreen({ repositoryId,navigationToken }: { repos
 
         {(canRead || preparedSummary.source === 'summary') && <View style={styles.section}>
           <Text style={styles.sectionTitle}>{excerpt ? 'README excerpt' : 'README summary'}</Text>
+          {excerpt && summaryQuery.data?.poster && (
+            <ExcerptImage poster={summaryQuery.data.poster} height={Math.min(220, contentWidth * 0.5)} />
+          )}
           <Text selectable style={styles.summary}>{summary}</Text>
           {preparedSummary.source==='summary' ? (
             <Pressable accessibilityRole="button" accessibilityLabel={`Read more about ${repository.name}`}

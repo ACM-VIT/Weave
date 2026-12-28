@@ -63,6 +63,8 @@ export function useRepositoryReadmeSummary(
     retry: visible && !metered ? 1 : false,
     refetchInterval: ({ state }) => {
       if (!visible || metered || state.status !== 'success') return false;
+      // An excerpt is already readable. Revalidate on future visits instead of polling pending jobs.
+      if (state.data?.excerpt && state.data.content_version === repository?.contentVersion && state.data.status === 'pending') return false;
       if (state.data?.status !== 'pending' && state.data?.status !== 'processing') return false;
       // TanStack keeps this count on the cached query, even across card remounts.
       return state.dataUpdateCount === 1 ? 5_000 : state.dataUpdateCount === 2 ? 15_000 : false;
@@ -72,7 +74,8 @@ export function useRepositoryReadmeSummary(
   return {
     ...query,
     pending,
-    canCheck: visible && !query.isFetching && (pending || query.isError || query.data?.status === 'failed'),
+    canCheck: visible && !query.isFetching && !(query.data?.excerpt && query.data.content_version === repository?.contentVersion)
+      && (pending || query.isError || query.data?.status === 'failed'),
     digest: resolveReadmeDigest(initialDigest, query.data, repository?.contentVersion),
   };
 }

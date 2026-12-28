@@ -53,10 +53,10 @@ test('README layout, linked-image event propagation and independent Tech Stack w
       builder.onLoad({filter:/.*/,namespace:'parent-boundary'},args=>({contents:args.path.includes('AuthContext')?"export const useAuth=()=>({user:{user_id:'viewer'}});":args.path==='react-native-safe-area-context'?"export const useSafeAreaInsets=()=>window.fixture.insets;":args.path.includes('follow-button')?"export const FollowButton=()=>null;":"const chain=new Proxy({},{get:()=>()=>chain});export const Gesture={Native:()=>chain,Tap:()=>chain};export const GestureDetector=({children})=>children;"}));
       builder.onResolve({filter:/use-repository-readme-summary$|use-typewriter-text$|^react-native-reanimated$|^expo-image$/},args=>({path:args.path,namespace:'fixture'}));
       builder.onLoad({filter:/.*/,namespace:'fixture'},args=>({contents:args.path.includes('use-repository-readme-summary')?
-        "export const useRepositoryReadmeSummary=()=>({digest:null,data:{status:window.fixture.status,content_version:window.fixture.version,excerpt:window.fixture.excerpt},canCheck:window.fixture.error||window.fixture.status==='failed',isError:window.fixture.error,isLoading:window.fixture.status==='loading',refetch:()=>window.fixture.retries++});":
+        "export const useRepositoryReadmeSummary=()=>({digest:null,data:{status:window.fixture.status,content_version:window.fixture.version,excerpt:window.fixture.excerpt,poster:window.fixture.poster},canCheck:window.fixture.error||window.fixture.status==='failed',isError:window.fixture.error,isLoading:window.fixture.status==='loading',refetch:()=>window.fixture.retries++});":
         args.path.includes('use-typewriter-text')?"export const useTypewriterText=text=>({text,isTyping:false});":
         args.path==='react-native-reanimated'?"export const useReducedMotion=()=>true;":
-        `import React from'react';import{View}from'react-native';export function Image({source,style,onLoad,loading,priority}){return React.createElement(View,{style},React.createElement('img',{'data-source':source.uri,loading,fetchPriority:priority,src:'data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" width="160" height="90"/%3E',style:{width:'100%',height:'100%'},onLoad:()=>onLoad({source:{width:960,height:540}})}));}`,resolveDir:process.cwd()}));
+        `import React from'react';import{View}from'react-native';export function Image({source,style,onLoad,loading,priority}){return React.createElement(View,{style},React.createElement('img',{'data-source':source.uri,loading,fetchPriority:priority,src:'data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" width="160" height="90"/%3E',style:{width:'100%',height:'100%'},onLoad:()=>onLoad?.({source:{width:960,height:540}})}));}`,resolveDir:process.cwd()}));
     }}]});
   if(process.env.RUN_README_CARD_BROWSER!=='1'){
     await rm(directory,{recursive:true,force:true});
@@ -166,15 +166,17 @@ test('README layout, linked-image event propagation and independent Tech Stack w
     assert.equal(await evaluate('window.fixture.opens'),8);
     assert.equal(await evaluate('window.fixture.summaries'),0,'canonical README action does not open summary popup');
     assert.equal(await evaluate('window.fixture.retries'),4);
-    await evaluate(`Object.assign(window.fixture,{status:'pending',error:false,version:4,excerpt:'Readers can compare editions before saving a book to their library.'});window.fixture.refresh()`);
+    await evaluate(`Object.assign(window.fixture,{status:'pending',compact:false,error:false,version:4,poster:{url:'https://raw.githubusercontent.com/books/app/main/screenshot.png',alt:'Books screenshot'},excerpt:'Readers can compare editions before saving a book to their library.'});window.fixture.refresh()`);
     await until(`Boolean(document.querySelector('[aria-label="README excerpt"]'))`);
     assert.ok(await evaluate('document.body.innerText.includes("Readers can compare editions")'));
+    assert.equal(await evaluate('document.querySelectorAll("img[data-source*=screenshot]").length'),1);
     assert.equal(await evaluate(`Boolean(document.querySelector('[aria-label="Read more about Books"]'))`),false);
     await click('Open README for Books');
     assert.equal(await evaluate('window.fixture.opens'),9);
     await evaluate('window.fixture.version=5;window.fixture.refresh()');
     await until(`Boolean(document.querySelector('[aria-label="README summary"]'))`);
     assert.equal(await evaluate('document.body.innerText.includes("Readers can compare editions")'),false);
+    assert.equal(await evaluate('document.querySelectorAll("img[data-source*=screenshot]").length'),0);
   }
   // Match the web tab bar: 64px plus its 12px minimum bottom inset.
   // At zero safe-area insets, these short viewports allocate 492–644px to a feed page.

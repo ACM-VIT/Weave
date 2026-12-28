@@ -74,6 +74,7 @@ export function loadActionComponent(path: string, overrides: Record<string, any>
     '@/services/activityOutboxClient': { queueActivityForViewer: async () => {} },
     '@/utils/format-count': { formatCompactCount: String },
     '@/utils/readme': { prepareReadmePreview: () => ({ markdown: '', source: 'unavailable' }), prepareReadmeSummaryDocument: () => '' },
+    '@/components/home/ExcerptImage': { ExcerptImage: 'ExcerptImage' },
     '@/components/home/ReadmePopup': { ReadmePopup: () => null }, '@/components/home/save-popup': { SavePopup: () => null },
     '@/components/home/share-repository-sheet': { ShareRepositorySheet: () => null },
     ...overrides,

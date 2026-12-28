@@ -87,7 +87,11 @@ export function useRepositoryReadme(repository: RepositoryDetail | undefined, ac
       }
     },
   });
-  const error = metadata.error ?? document.error;
+  const missingIdentity = active && !identity && !inline && metadata.isSuccess && !metadata.isFetching
+    && source?.hasReadme !== false;
+  const error = metadata.error ?? document.error ?? (metadata.isPaused || document.isPaused
+    ? new Error('Connect to the internet to load this README.')
+    : missingIdentity ? new Error('Could not verify the README version. Try again.') : null);
   const terminalError = [401,403,404,410].includes((error as {status?:number} | null)?.status ?? 0);
   const confirmedAbsence = source?.hasReadme === false;
   const data = terminalError ? undefined : inline ?? document.data ?? (confirmedAbsence ? source : undefined);
@@ -96,6 +100,6 @@ export function useRepositoryReadme(repository: RepositoryDetail | undefined, ac
     if (!identity) return metadata.refetch();
     return client.resetQueries({queryKey:metadataKey,exact:true}).then(() => document.refetch());
   };
-  return {data,error,terminalError,isError:Boolean(error),isFetching:metadata.isFetching || document.isFetching,isPending:!error && !data && (metadata.isFetching || document.isPending),
+  return {data,error,terminalError,isError:Boolean(error),isFetching:metadata.isFetching || document.isFetching,isPending:!error && !data && (metadata.isFetching || document.isFetching),
     refetch};
 }

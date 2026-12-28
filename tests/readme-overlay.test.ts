@@ -316,6 +316,19 @@ test('explicit README retry restarts metadata recovery after its bounded refresh
   }finally{await app.unmount();}
 });
 
+test('incomplete README identity offers retry instead of waiting on a disabled document query',async()=>{
+  const app=feed(['repo'],true,{ownerId:'viewer',repository:{contentVersion:null,contentHash:null,hasReadme:undefined,readmeFull:null}});
+  app.setMetadata(async()=>({...repository('repo'),contentHash:null,hasReadme:true,readmeFull:null}));
+  await app.mount();
+  try {
+    await app.open(0,'onOpenReadme');
+    await waitForReadmeState(()=>Boolean(app.readmePopupProps.errorMessage));
+    assert.equal(app.readmePopupProps.loading,false);
+    assert.match(app.readmePopupProps.errorMessage,/verify the README version/);
+    assert.deepEqual(app.requests,['metadata:repo']);
+  } finally {await app.unmount();}
+});
+
 test('confirmed README absence settles the active popup without a body request',async()=>{
   const app=feed(['repo'],true,{ownerId:'viewer',repository:{contentVersion:null,contentHash:null,hasReadme:undefined,readmeFull:null}});
   app.setMetadata(async()=>({...repository('repo'),contentVersion:null,contentHash:null,hasReadme:false,readmeFull:null}));

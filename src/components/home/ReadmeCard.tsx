@@ -1,3 +1,4 @@
+import { ExcerptImage } from './ExcerptImage';
 import { useRepositoryReadmeSummary } from '@/hooks/use-repository-readme-summary';
 import type { ReadmeDigest } from '@/models/readme-digest';
 import React, { useMemo } from 'react';
@@ -93,7 +94,11 @@ export default function ReadmeCard({
   const minHeight = reader ? Math.min(328, Math.max(0, slotHeight - 20)) : 0;
   // Let the two control rows give back their extra space before clipping any text.
   const expandRows = reader && showLink;
-  const previewLines = readmePreviewLineCount(textSpace, lineHeight, fontScale);
+  const poster = isActive && excerpt && !compact ? summaryQuery.data?.poster : null;
+  // Keep the actions and at least four lines of text in the available space.
+  const imageHeight = poster ? Math.min(128, Math.floor(textSpace - 8 - 4 * lineHeight * fontScale)) : 0;
+  const showImage = poster && imageHeight >= 80;
+  const previewLines = readmePreviewLineCount(textSpace - (showImage ? imageHeight + 8 : 0), lineHeight, fontScale);
 
   return (
     <View style={styles.slot} onLayout={event => setSlotHeight(event.nativeEvent.layout.height)}>
@@ -124,6 +129,7 @@ export default function ReadmeCard({
           ) : null}
         </View>
 
+        {showImage && <ExcerptImage poster={poster} height={imageHeight} />}
         <Text
           ellipsizeMode="tail"
           numberOfLines={hasText ? previewLines : Math.min(3, previewLines)}

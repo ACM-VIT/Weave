@@ -26,6 +26,11 @@ export function FeedReadmePopup({ repository, onClose, summaryText, summaryVersi
     ? {...repository,readmeFull:null} : repository, [repository,summaryText]);
   const query = useRepositoryReadme(mediaRepository, summaryText === undefined || !manifestMatchesSummary);
   const source = query.data ?? (query.terminalError ? {...repository,readmeFull:null} : repository);
+  // Keep the Markdown parser's input stable across unrelated feed updates.
+  const readmeSource = useMemo(() => ({
+    fullName: source.fullName, githubUrl: source.githubUrl, readmeBaseUrl: source.readmeBaseUrl,
+    readmeDefaultBranch: source.readmeDefaultBranch, readmeSourcePath: source.readmeSourcePath,
+  }), [source.fullName, source.githubUrl, source.readmeBaseUrl, source.readmeDefaultBranch, source.readmeSourcePath]);
   const matchingMedia = summaryText === undefined || source.contentVersion === expectedVersion
     && (!expectedHash || source.contentHash === expectedHash);
   const media = matchingMedia ? source.readmeFull : null;
@@ -42,7 +47,5 @@ export function FeedReadmePopup({ repository, onClose, summaryText, summaryVersi
         : !matchingMedia ? 'Repository updated. Reopen its detail for the current summary.' : null : null}
     loading={summaryText === undefined && !source.readmeFull && query.isPending}
     errorMessage={summaryText === undefined && !source.readmeFull && query.error instanceof Error ? query.error.message : null}
-    onRetry={summaryText === undefined || (query.isError && !query.isFetching) ? () => void query.refetch() : undefined} readmeSource={{ fullName: source.fullName, githubUrl: source.githubUrl,
-      readmeBaseUrl: source.readmeBaseUrl, readmeDefaultBranch: source.readmeDefaultBranch,
-      readmeSourcePath: source.readmeSourcePath }} />;
+    onRetry={summaryText === undefined || (query.isError && !query.isFetching) ? () => void query.refetch() : undefined} readmeSource={readmeSource} />;
 }
