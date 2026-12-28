@@ -664,7 +664,7 @@ function patchConfirmedProfileRepositories(
     const override = overrides?.[activity.repo_id];
     if (!override || override.eventId !== activity.event_id) continue;
     const liked = activity.action === 'like';
-    pages = pages.map((page, index) => ({
+    pages = pages.map(page => ({
       ...page,
       items: page.items.filter(item => item.id !== activity.repo_id),
     }));

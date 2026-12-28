@@ -1,4 +1,3 @@
-import React from 'react';
 import { StyleSheet, Text } from 'react-native';
 import { recommendationReason, type RecommendationSource } from '../../models/recommendation';
 import { REFERENCE_THEME } from '../../constants/theme';

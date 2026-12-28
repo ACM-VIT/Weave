@@ -1,5 +1,5 @@
 import { assertTokenOwner } from '@/api/access-token-owner';
-import React, { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Modal, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { FolderPlus, X } from 'lucide-react-native';
 import { useMutation, useQueryClient } from '@tanstack/react-query';

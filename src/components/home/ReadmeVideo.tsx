@@ -1,4 +1,3 @@
-import React from 'react';
 import { Pressable, Text, View } from 'react-native';
 import { Play } from 'lucide-react-native';
 import { REFERENCE_THEME } from '@/constants/theme';
