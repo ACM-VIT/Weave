@@ -7,6 +7,7 @@ import {
   README_MEDIA_SCHEMA_VERSION,
   README_MEDIA_URL_LIMIT as MAX_README_MEDIA_URL_LENGTH,
   isCanonicalReadmeMediaUrl,
+  isReadmeDecoration,
   scanReadmeHtmlMediaCandidates,
   type ReadmeMediaImage,
   type ReadmeMediaManifest,
@@ -20,8 +21,6 @@ export interface ReadmeMediaContext {
   baseUrl: string | null;
 }
 
-const BADGE_PATTERN = /(?:^|[\s/_-])(?:badge|badges|build[\s_-]?status|ci|coverage|license|npm[\s_-]?version|pypi|quality[\s_-]?gate)(?:$|[\s/_.-])/i;
-const BADGE_HOST_PATTERN = /(?:^|\.)(?:badge|badges|img\.shields|shields|codecov|coveralls)\./i;
 const PREFERRED_PREVIEW_PATTERN = /(?:screenshot|preview|demo|hero|showcase|interface|dashboard|app[-_ ]?view)/i;
 // Reuse the accepted source and metadata bounds: README ingestion is capped at
 // 1,000,000 characters, repository URLs/base paths at 2,048, and descriptions at 10,000.
@@ -124,11 +123,6 @@ function resolveMediaUrl(source: string | null | undefined, context: ReadmeMedia
   } catch { return null; }
 }
 
-function isBadgeImage(source: string, alt: string): boolean {
-  try { if (BADGE_HOST_PATTERN.test(`${new URL(source).hostname}.`)) return true; }
-  catch { return true; }
-  return BADGE_PATTERN.test(`${alt} ${source}`);
-}
 
 /** Prefer screenshots, then a useful illustration from the same validated README. */
 export function excerptPoster(value: unknown, version: number, hash: string): ReadmeMediaImage | null {
@@ -141,7 +135,7 @@ export function excerptPoster(value: unknown, version: number, hash: string): Re
     if (!['raw.githubusercontent.com', 'user-images.githubusercontent.com', 'github.com'].includes(hostname)) continue;
     if (hostname === 'github.com' && !pathname.startsWith('/user-attachments/assets/')) continue;
     const label = alt + ' ' + pathname.split('/').pop();
-    if (isBadgeImage(url, alt) || /logo|avatar|badge|icon|sponsor|tracking|pixel|\.(svg|gif)$/i.test(label)) continue;
+    if (isReadmeDecoration(url, alt) || /logo|avatar|badge|icon|sponsor|tracking|pixel|\.(svg|gif)$/i.test(label)) continue;
     const candidate = { url, alt: alt.slice(0, 160) };
     if (PREFERRED_PREVIEW_PATTERN.test(label)) return candidate;
     if (/\.(png|jpe?g|webp|avif)$/i.test(pathname) || pathname.startsWith('/user-attachments/assets/')) fallback ??= candidate;
@@ -160,7 +154,7 @@ function readmeMedia(markdown: string, context: ReadmeMediaContext) {
     if (preferred && images.length >= MAX_README_MEDIA_ITEMS) return;
     const url = resolveMediaUrl(source, context);
     const alt = decodeBasicHtmlEntities(text).trim();
-    if (!url || isBadgeImage(url, alt)) return;
+    if (!url || isReadmeDecoration(url, alt)) return;
     // A later image can be the best poster even beyond the summary limit.
     if (!preferred) {
       preferred = PREFERRED_PREVIEW_PATTERN.test(`${alt} ${url}`);

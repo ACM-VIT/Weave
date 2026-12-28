@@ -1,5 +1,4 @@
-import test from "node:test";
-import { describe } from "node:test";
+import test, { describe } from "node:test";
 import assert from "node:assert/strict";
 import { excerptPoster, deriveReadmeMediaManifest, isCurrentReadmeMediaManifest } from "../backend/services/readmeMediaManifest";
 import { extractReadmePreviewImage, extractReadmeSummaryImages, renderReadmeMarkdown, resolveReadmeImageUrl, type ReadmeImageContext } from "../src/utils/readme-images";
@@ -104,6 +103,7 @@ describe("readme images", () => {
   test('summary media keeps real screenshots and GIFs while excluding badges and code examples', async () => {
     const {extractReadmeSummaryImages}=await import('../src/utils/readme-images');
     const markdown='![build](https://img.shields.io/badge/build-green)\n'
+      +'![Open to contributions](./strip.png)\n![Contributors](./people.png)\n![Star History Chart](./stars.png)\n'
       +'![Screenshot](./images/screen.png)\n<img src="./demo.gif" alt="Demo">\n'
       +'```md\n![Example](https://cdn.example.com/fake.png)\n```\n'
       +'![duplicate](./images/screen.png)';
@@ -119,6 +119,7 @@ describe("readme images", () => {
       '![logo](./images/logo.png)',
       '![Diagram](./images/diagram.png)',
       '![Structure](./images/structure.png)',
+      '![Workflow](./images/workflow.png)',
       '![App screenshot](./images/screenshot.png)',
       '<video src="./demo.mp4"></video>',
       '[Attachment](https://github.com/user-attachments/assets/1234-abcd)',
@@ -143,8 +144,8 @@ describe("readme images", () => {
     assert.deepEqual(manifest.poster, extractReadmePreviewImage(markdown, context));
     assert.deepEqual(excerptPoster(manifest, 7, 'canonical-hash-7'), manifest.poster);
     assert.equal(excerptPoster(manifest, 8, 'changed'), null);
-    assert.deepEqual(excerptPoster({ ...manifest, poster: manifest.images[0] }, 7, 'canonical-hash-7'), manifest.images[1]);
-    assert.equal(excerptPoster({ ...manifest, images: [], poster: manifest.images[0] }, 7, 'canonical-hash-7'), null);
+    assert.deepEqual(excerptPoster({ ...manifest, poster: { alt: 'Logo', url: 'https://raw.githubusercontent.com/org/repo/main/logo.png' } }, 7, 'canonical-hash-7'), manifest.images[0]);
+    assert.equal(excerptPoster({ ...manifest, images: [], poster: { alt: 'Logo', url: 'https://raw.githubusercontent.com/org/repo/main/logo.png' } }, 7, 'canonical-hash-7'), null);
     assert.equal(excerptPoster({ ...manifest, images: [], poster: { alt: 'Demo', url: 'https://outside.example/demo.png' } }, 7, 'canonical-hash-7'), null);
     const { extractReadmeSummaryImages } = await import('../src/utils/readme-images');
     assert.deepEqual(manifest.images, extractReadmeSummaryImages(markdown, context));
