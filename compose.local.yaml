@@ -1,0 +1,216 @@
+# Local development only. Start with ./scripts/local-stack up -d
+name: weave-local
+
+x-api-env: &api-env
+  NODE_ENV: development
+  DATABASE_URL: &db postgres://postgres:${LOCAL_DB_PASSWORD:?}@db:5432/weave
+  REDIS_URL: redis://cache:6379
+  SUPABASE_URL: http://gateway:8000
+  SUPABASE_KEY: ${LOCAL_ANON_KEY:?}
+  SUPABASE_SERVICE_ROLE_KEY: ${LOCAL_SERVICE_KEY:?}
+  JWT_SECRET: ${LOCAL_API_JWT:?}
+  INTERNAL_API_SECRET: ${LOCAL_INTERNAL:?}
+  ML_SERVICE_URL: http://ml:8000
+  BACKEND_URL: ${LOCAL_API_ORIGIN:-http://localhost:${LOCAL_API_PORT:-5000}}
+  CLIENT_URL: ${LOCAL_WEB_ORIGIN:-http://localhost:8081}/callback
+  CORS_ORIGINS: ${LOCAL_WEB_ORIGIN:-http://localhost:8081}
+  TRENDING_INGESTION: "false"
+
+x-api: &api
+  image: weave-local-api:${LOCAL_API_REV:?}
+  pull_policy: never
+  depends_on:
+    migrate: {condition: service_completed_successfully}
+    cache: {condition: service_healthy}
+    gateway: {condition: service_started}
+    ml: {condition: service_healthy}
+
+x-ml: &ml
+  image: weave-local-ml:${LOCAL_ML_REV:?}
+  pull_policy: never
+  environment:
+    APP_ENV: development
+    REDIS_URL: redis://streams:6379
+    QDRANT_URL: http://qdrant:6333
+    INTERNAL_API_SECRET: ${LOCAL_INTERNAL:?}
+    V2_FEEDBACK_CONSUMER_REQUIRED: "true"
+    FEEDBACK_ALLOW_MEMORY_FALLBACK: "false"
+    V2_HEAVY_RANKER_ENABLED: "true"
+    V2_HEAVY_RANKER_REQUIRED: "true"
+    # Only the isolated preview uses the bundled synthetic ranker.
+    V2_ALLOW_UNQUALIFIED_HEAVY_RANKER: "true"
+    MIN_ELIGIBLE_REPOSITORIES: "1"
+  depends_on:
+    bootstrap: {condition: service_completed_successfully}
+    streams: {condition: service_healthy}
+
+x-redis: &redis
+  image: redis:7.4-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+  command: ["redis-server", "--appendonly", "yes", "--appendfsync", "always", "--maxmemory-policy", "noeviction"]
+  healthcheck:
+    test: ["CMD", "redis-cli", "ping"]
+    interval: 3s
+    timeout: 2s
+    retries: 20
+
+services:
+  db:
+    image: postgres:16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
+    environment:
+      POSTGRES_DB: weave
+      POSTGRES_PASSWORD: ${LOCAL_DB_PASSWORD:?}
+      AUTH_DB_PASSWORD: ${LOCAL_AUTH_DB_PASSWORD:?}
+    volumes:
+      - database:/var/lib/postgresql/data
+      - ./deploy/local/auth.sh:/docker-entrypoint-initdb.d/auth.sh:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "weave"]
+      interval: 3s
+      timeout: 2s
+      retries: 30
+  mail:
+    image: axllent/mailpit:v1.27.8@sha256:6abc8e633df15eaf785cfcf38bae48e66f64beecdc03121e249d0f9ec15f0707
+    ports: ["127.0.0.1:${LOCAL_MAIL_PORT:-8025}:8025"]
+  auth:
+    image: supabase/gotrue:v2.177.0@sha256:6a916b47af0386b7e0152ca84f3d45d050bf056e449a75a5460b48742fd67822
+    depends_on:
+      db: {condition: service_healthy}
+      mail: {condition: service_started}
+    environment:
+      GOTRUE_API_HOST: 0.0.0.0
+      GOTRUE_API_PORT: "9999"
+      API_EXTERNAL_URL: http://localhost:${LOCAL_AUTH_PORT:-8001}/auth/v1
+      GOTRUE_DB_DRIVER: postgres
+      GOTRUE_DB_DATABASE_URL: postgres://auth_owner:${LOCAL_AUTH_DB_PASSWORD:?}@db:5432/weave?sslmode=disable
+      GOTRUE_SITE_URL: ${LOCAL_WEB_ORIGIN:-http://localhost:8081}
+      GOTRUE_URI_ALLOW_LIST: ${LOCAL_WEB_ORIGIN:-http://localhost:8081}/confirm-email,${LOCAL_WEB_ORIGIN:-http://localhost:8081}/reset-password
+      GOTRUE_JWT_SECRET: ${LOCAL_AUTH_JWT:?}
+      GOTRUE_JWT_ADMIN_ROLES: service_role
+      GOTRUE_JWT_AUD: authenticated
+      GOTRUE_EXTERNAL_EMAIL_ENABLED: "true"
+      GOTRUE_MAILER_AUTOCONFIRM: "false"
+      GOTRUE_MAILER_URLPATHS_CONFIRMATION: /auth/v1/verify
+      GOTRUE_MAILER_URLPATHS_RECOVERY: /auth/v1/verify
+      GOTRUE_SMTP_HOST: mail
+      GOTRUE_SMTP_PORT: "1025"
+      GOTRUE_SMTP_ADMIN_EMAIL: noreply@weave.local
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:9999/health"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+  gateway:
+    image: caddy:2.10-alpine@sha256:4c6e91c6ed0e2fa03efd5b44747b625fec79bc9cd06ac5235a779726618e530d
+    depends_on:
+      auth: {condition: service_healthy}
+    volumes: ["./deploy/local/Caddyfile:/etc/caddy/Caddyfile:ro"]
+    ports: ["127.0.0.1:${LOCAL_AUTH_PORT:-8001}:8000"]
+  migrate:
+    image: weave-local-api:${LOCAL_API_REV:?}
+    pull_policy: never
+    depends_on:
+      auth: {condition: service_healthy}
+    environment:
+      DATABASE_URL: *db
+    command: ["sh", "-ec", "node dist/scripts/migrate.js && node dist/scripts/schema-audit.js"]
+  cache:
+    <<: *redis
+    volumes: ["cache:/data"]
+  streams:
+    <<: *redis
+    volumes: ["streams:/data"]
+  qdrant:
+    image: qdrant/qdrant:v1.18.0@sha256:b3063c673f3973877c038eeecc392bad5011f072ee7892b56c9a8e204a3bdea9
+    environment:
+      QDRANT__TELEMETRY_DISABLED: "true"
+    volumes: ["vectors:/qdrant/storage"]
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/6333"]
+      interval: 3s
+      timeout: 2s
+      retries: 30
+  bootstrap:
+    image: weave-local-ml:${LOCAL_ML_REV:?}
+    pull_policy: never
+    healthcheck: {disable: true}
+    depends_on:
+      qdrant: {condition: service_healthy}
+    environment:
+      QDRANT_URL: http://qdrant:6333
+      APP_ENV: development
+    command:
+      - python
+      - -c
+      - |
+        from embedding.user_profile_store import QdrantUserProfileStore
+        from scripts.bootstrap_qdrant import bootstrap
+        QdrantUserProfileStore().ensure_collection()
+        print(bootstrap())
+  ml:
+    <<: *ml
+  feedback:
+    <<: *ml
+    healthcheck: {disable: true}
+    command: ["python", "-m", "feedback.v2"]
+  api:
+    <<: *api
+    environment: *api-env
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:5000/healthz').then(r => process.exit(r.ok ? 0 : 1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    ports: ["127.0.0.1:${LOCAL_API_PORT:-5000}:5000"]
+  outbox:
+    <<: *api
+    environment:
+      <<: *api-env
+      WORKER_ROLE: outbox
+    command: ["node", "dist/worker.js"]
+  feed:
+    <<: *api
+    environment:
+      <<: *api-env
+      WORKER_ROLE: feed
+    command: ["node", "dist/worker.js"]
+  maintenance:
+    <<: *api
+    environment:
+      <<: *api-env
+      WORKER_ROLE: maintenance
+    command: ["node", "dist/worker.js"]
+  # Manual jobs only. Online ML never receives the offline GitHub credential.
+  intake:
+    profiles: [intake]
+    image: weave-local-ml:${LOCAL_ML_REV:?}
+    pull_policy: never
+    healthcheck: {disable: true}
+    depends_on:
+      api: {condition: service_healthy}
+    environment:
+      GITHUB_TOKEN: ${LOCAL_INTAKE_TOKEN:-}
+      BACKEND_URL: http://api:5000
+      INTERNAL_API_SECRET: ${LOCAL_INTERNAL:?}
+      ACQUISITION_CHECKPOINT_PATH: /home/gh-social/checkpoint.json
+    volumes: ["intake:/home/gh-social"]
+    entrypoint: ["python", "main.py"]
+    command: ["--limit", "20"]
+  digests:
+    profiles: [digests]
+    image: weave-local-api:${LOCAL_API_REV:?}
+    pull_policy: never
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+    environment:
+      DATABASE_URL: *db
+      README_SUMMARY_PROVIDER: openai-compatible
+      README_SUMMARY_MODEL_ID: gpt-6-luna
+      README_SUMMARY_BASE_URL: https://api.openai.com/v1
+      README_SUMMARY_API_KEY: ${LOCAL_LUNA_KEY:-}
+    entrypoint: ["node", "dist/scripts/process-readme-summaries.js"]
+volumes:
+  database:
+  cache:
+  streams:
+  vectors:
+  intake:
