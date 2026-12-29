@@ -201,3 +201,52 @@ test('an explicit backend scope isolates new work while preserving the unscoped 
     Object.defineProperty(globalThis,'localStorage',{value:previousStorage,configurable:true});
   }
 });
+
+test('long native backend scopes persist independently and delete only the selected owner', async t => {
+  const { loadSource } = await import('./support/startup-harness');
+  const fs = await import('node:fs');
+  const { createHash } = await import('node:crypto');
+  const root = mkdtempSync(join(tmpdir(), 'weave-scope-'));
+  const previous = process.env.EXPO_PUBLIC_ACTIVITY_STORAGE_SCOPE;
+  t.after(() => {
+    rmSync(root, { recursive: true, force: true });
+    if (previous === undefined) delete process.env.EXPO_PUBLIC_ACTIVITY_STORAGE_SCOPE;
+    else process.env.EXPO_PUBLIC_ACTIVITY_STORAGE_SCOPE = previous;
+  });
+  class Directory {
+    path: string;
+    constructor(parent: string, name: string) { this.path = join(parent, name); }
+    create() { fs.mkdirSync(this.path, { recursive: true }); }
+    list() { return fs.readdirSync(this.path).map(name => new File(this, name)); }
+    get exists() { return fs.existsSync(this.path); }
+    delete() { rmSync(this.path, { recursive: true }); }
+  }
+  class File {
+    path: string;
+    constructor(parent: Directory, readonly name: string) { this.path = join(parent.path, name); }
+    get exists() { return fs.existsSync(this.path); }
+    create() { fs.writeFileSync(this.path, ''); }
+    write(data: string) { fs.writeFileSync(this.path, data); }
+    text() { return fs.readFileSync(this.path, 'utf8'); }
+    move(destination: File) { fs.renameSync(this.path, destination.path); }
+  }
+  const load = (scope: string) => {
+    process.env.EXPO_PUBLIC_ACTIVITY_STORAGE_SCOPE = scope;
+    return loadSource('src/services/activityOutboxStorage.ts', {
+      'react-native': { Platform: { OS: 'android' } },
+      'expo-file-system': { Directory, File, Paths: { document: root } },
+      'expo-crypto': { CryptoDigestAlgorithm: { SHA256: 'sha256' },
+        digestStringAsync: (alg: string, data: string) => createHash(alg).update(data).digest('hex') },
+    });
+  };
+  const owner = event(1).repo_id, peer = event(2).repo_id;
+  const scope = 'preview-backend-001-local';
+  const app = load(scope);
+  await app.appendActivityOutboxEvent(owner, event(1));
+  await app.appendActivityOutboxEvent(peer, event(2));
+  assert.deepEqual(await load(scope).loadActivityOutbox(owner), [event(1)]);
+  assert.deepEqual(await load(scope + '-other').loadActivityOutbox(owner), []);
+  await app.removeDeletedAccountActivity(owner);
+  assert.deepEqual(await load(scope).loadActivityOutbox(owner), []);
+  assert.deepEqual(await load(scope).loadActivityOutbox(peer), [event(2)]);
+});
