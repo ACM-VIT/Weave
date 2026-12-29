@@ -30,8 +30,8 @@ test('README layout, linked-image event propagation and independent Tech Stack w
         summarySource:'generated',readmeSummary:'Inspect changes before they reach production. Compare two database schemas, flag locks and slow operations, and share a migration plan your team can review in a pull request.',
       });
       if(params.has('preview'))Object.assign(repository,{languages:['TypeScript','Shell'],languageBreakdown:[{name:'TypeScript',percentage:75},{name:'Shell',percentage:25}],summarySource:'generated',readmeSummary:'Forward CloudWatch logs with NR_LAMBDA_LOG_GROUP_PREFIX and configure an AWS Serverless application for infrastructure integrations.',readmeFull:'![Community Project screenshot](https://github.com/newrelic/open-source-office/raw/master/examples/categories/images/Community_Project.png)'});
-      if(params.has('deferred'))Object.assign(repository,{readmeFull:null,readmeMediaManifest:{
-        poster:{alt:'Dashboard screenshot',url:'https://cdn.example.com/dashboard.png'},images:[],
+      if(params.has('deferred'))Object.assign(repository,{readmeFull:null,contentHash:'v4',readmeMediaManifest:{content_version:4,content_hash:'v4',readme_available:true,
+        poster:{alt:'Dashboard screenshot',url:'https://github.com/org/project/assets/72076328/bd6ea757-64de-486e-bd67-cd3a9fac8580'},images:[],
       }});
       if(params.has('summary-images'))return <ReadmePopup isVisible onClose={()=>{}} title="Reader" contentKind="summary"
         readmeText="Project overview" mediaMarkdown={'![Open to contributions](./status.png)\\n![Small](./tiny.png)\\n![Product](./screen.png)'}
@@ -179,7 +179,7 @@ test('README layout, linked-image event propagation and independent Tech Stack w
         open:box('Open README for Books').bottom,stack:stack.getBoundingClientRect().top,
         share:bar.firstElementChild.getBoundingClientRect().width/bar.getBoundingClientRect().width};
     })()`);
-    assert.equal(layout.images,0,'Home never loads a README cover');
+    assert.equal(layout.images,width===412?1:0,'use one current GitHub image with the generated summary, never the community badge');
     assert.deepEqual(layout.colors,['rgb(49, 120, 198)','rgb(137, 224, 81)']);
     assert.ok(layout.title<=layout.summary && layout.open<=layout.stack && Math.abs(layout.share-.75)<.01,JSON.stringify(layout));
   }

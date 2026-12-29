@@ -607,7 +607,7 @@ function HomeScreen() {
               isViewable={active && viewableItems.includes(item.feedId)}
               warmDocument={active && !offline && !network.details?.isConnectionExpensive && activeIndex >= 0
                 && (index === activeIndex || index === activeIndex + 1)}
-              prepareReadme={active && activeIndex >= 0 && index === activeIndex + 1}
+              prepareReadme={active && !offline && !network.details?.isConnectionExpensive && activeIndex >= 0 && index === activeIndex + 1}
             />
           )}
           style={[styles.feedList, { height: pageHeight }, WEB_FEED_LIST_STYLE]}

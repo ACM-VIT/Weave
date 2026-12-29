@@ -1,4 +1,4 @@
-import { isReadmeDecoration } from '../../../backend/contracts/readmeMedia.v2';
+import { isReadmeDecoration, selectReadmePoster } from '../../../backend/contracts/readmeMedia.v2';
 import { useMemo } from 'react';
 import { useRepositoryReadme } from '@/hooks/use-repository-readme';
 import type { RepositoryData } from '@/data/repositories';
@@ -22,7 +22,7 @@ export function FeedReadmePopup({ repository, onClose, summaryText, summaryVersi
     && manifest.readme_available === repository.hasReadme);
   const manifestMedia = manifestMatchesSummary ? manifest : null;
   const manifestImages = useMemo(() => manifestMedia
-    ? [...new Map([...(manifestMedia.poster ? [manifestMedia.poster] : []), ...manifestMedia.images]
+    ? [...new Map([...[selectReadmePoster(manifestMedia) ?? manifestMedia.poster].filter(image => image !== null), ...manifestMedia.images]
       .filter(image => !isReadmeDecoration(image.url, image.alt))
       .map(image => [image.url, image])).values()].slice(0, 3)
     : undefined, [manifestMedia]);
