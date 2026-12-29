@@ -60,7 +60,7 @@ test('README layout, linked-image event propagation and independent Tech Stack w
       builder.onLoad({filter:/.*/,namespace:'parent-boundary'},args=>({contents:args.path.includes('AuthContext')?"export const useAuth=()=>({user:{user_id:'viewer'}});":args.path==='react-native-safe-area-context'?"export const useSafeAreaInsets=()=>window.fixture.insets;":args.path.includes('follow-button')?"export const FollowButton=()=>null;":"const chain=new Proxy({},{get:()=>()=>chain});export const Gesture={Native:()=>chain,Tap:()=>chain};export const GestureDetector=({children})=>children;"}));
       builder.onResolve({filter:/use-repository-readme-summary$|^react-native-reanimated$|^expo-image$/},args=>({path:args.path,namespace:'fixture'}));
       builder.onLoad({filter:/.*/,namespace:'fixture'},args=>({contents:args.path.includes('use-repository-readme-summary')?
-        "export const useRepositoryReadmeSummary=()=>({digest:null,data:{status:window.fixture.status,content_version:window.fixture.version,excerpt:window.fixture.excerpt,poster:window.fixture.poster},canCheck:window.fixture.error||window.fixture.status==='failed',isError:window.fixture.error,isLoading:window.fixture.status==='loading',refetch:()=>window.fixture.retries++});":
+        "export const useRepositoryReadmeSummary=()=>({digest:window.fixture.digest,data:{summary:window.fixture.digest,status:window.fixture.status,content_version:window.fixture.version,excerpt:window.fixture.excerpt,poster:window.fixture.poster},canCheck:window.fixture.error||window.fixture.status==='failed',isError:window.fixture.error,isLoading:window.fixture.status==='loading',refetch:()=>window.fixture.retries++});":
         args.path==='react-native-reanimated'?"export const useReducedMotion=()=>true;":
         `import React from'react';import{View}from'react-native';export function Image({source,style,onLoad,loading,priority}){return React.createElement(View,{style},React.createElement('img',{'data-source':source.uri,loading,fetchPriority:priority,src:'data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" width="160" height="90"/%3E',style:{width:'100%',height:'100%'},onLoad:()=>onLoad?.({source:source.uri.endsWith('tiny.png')?{width:160,height:20}:{width:960,height:540}})}));}`,resolveDir:process.cwd()}));
     }}]});
@@ -170,6 +170,9 @@ test('README layout, linked-image event propagation and independent Tech Stack w
     await send('Emulation.setDeviceMetricsOverride',{width,height:915,deviceScaleFactor:1,mobile:true});
     await send('Page.navigate',{url:`http://127.0.0.1:${address.port}/?parent=1&preview=1&stack=1${width===412?'&deferred=1':''}`});
     await until(`Boolean(document.querySelector('[aria-label="Read more about Books"]'))`);
+    // The button mounts before onLayout measures the space for an image.
+    if (width === 412) await until(`[...document.images].some(image =>
+      image.dataset.source?.includes('/org/project/assets/') && image.complete && image.getBoundingClientRect().height >= 56)`);
     const layout=await evaluate(`(()=>{
       const box=label=>document.querySelector('[aria-label="'+label+'"]').getBoundingClientRect();
       const stack=[...document.querySelectorAll('[dir="auto"]')].find(n=>n.textContent==='TECH STACK').parentElement.parentElement;
@@ -180,6 +183,14 @@ test('README layout, linked-image event propagation and independent Tech Stack w
         share:bar.firstElementChild.getBoundingClientRect().width/bar.getBoundingClientRect().width};
     })()`);
     assert.equal(layout.images,width===412?1:0,'use one current GitHub image with the generated summary, never the community badge');
+    if (width === 412) {
+      await evaluate(`window.fixture.version=5;window.fixture.digest={content_version:5,content_hash:'v5',overview:'A newly generated project overview.'};window.fixture.refresh()`);
+      await until(`document.body.innerText.includes('A newly generated project overview.')`);
+      assert.equal(await evaluate('document.images.length'), 0, 'a refreshed summary must not keep the old screenshot');
+      await evaluate(`window.fixture.poster={url:'https://raw.githubusercontent.com/books/app/main/new.png',alt:'New screenshot'};window.fixture.refresh()`);
+      await until(`Boolean(document.querySelector('img[data-source$="/new.png"]'))`);
+      assert.equal(await evaluate('document.images.length'), 1);
+    }
     assert.deepEqual(layout.colors,['rgb(49, 120, 198)','rgb(137, 224, 81)']);
     assert.ok(layout.title<=layout.summary && layout.open<=layout.stack && Math.abs(layout.share-.75)<.01,JSON.stringify(layout));
   }

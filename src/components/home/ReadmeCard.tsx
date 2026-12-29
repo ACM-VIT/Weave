@@ -98,14 +98,20 @@ export default function ReadmeCard({
   // Let the two control rows give back their extra space before clipping any text.
   const expandRows = reader && showLink;
   const manifest = repository.readmeMediaManifest;
+  const digest = summaryQuery.digest;
   const poster = useMemo(() => {
     if (noReadme || (!isActive && !prepareReadme)) return null;
-    if (manifest?.readme_available && manifest.content_version === repository.contentVersion
+    const version = digest?.content_version ?? repository.contentVersion;
+    if (manifest?.readme_available && manifest.content_version === version
+      && (!digest || manifest.content_hash === digest.content_hash)
+      && manifest.content_version === repository.contentVersion
       && manifest.content_hash === repository.contentHash) return selectReadmePoster(manifest);
     const data = summaryQuery.data;
-    return data?.poster && data.content_version === repository.contentVersion
+    // A refreshed digest can be newer than the retained feed row.
+    return data?.poster && data.content_version === version
+      && (!digest || data.summary?.content_hash === digest.content_hash)
       ? selectReadmePoster({ poster: data.poster, images: [] }) : null;
-  }, [isActive, prepareReadme, manifest, repository.contentVersion, repository.contentHash, noReadme, summaryQuery.data]);
+  }, [isActive, prepareReadme, manifest, repository.contentVersion, repository.contentHash, noReadme, digest, summaryQuery.data]);
   // Reserve two lines on short phones and keep the original README action visible.
   const imageHeight = poster ? Math.min(136, Math.floor((textSpace - 8) * 0.56),
     Math.floor(textSpace - 8 - 2 * lineHeight * Math.max(1, fontScale))) : 0;

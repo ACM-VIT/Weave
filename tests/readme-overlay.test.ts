@@ -105,15 +105,20 @@ test('Read more looks past an older badge-only manifest on demand', async () => 
       images: [{ alt: 'Open to contributions', url: 'https://cdn.example.com/status.png' }],
     },
   } });
-  app.setReadme(async () => ({ ...repository('repo'), contentVersion: 7, contentHash: 'fixture-content-hash',
-    readmeFull: '![Open to contributions](https://cdn.example.com/status.png)\n![App](https://cdn.example.com/product.png)' }));
+  app.setReadme(async () => { throw new Error('Temporarily unavailable'); });
   await app.mount();
   try {
     assert.deepEqual(app.requests, []);
     await app.open(0, 'onReadFullPress');
+    await waitForReadmeState(() => Boolean(app.readmePopupProps?.onRetry));
+    assert.match(app.readmePopupProps.mediaMessage, /Could not load/);
+    app.setReadme(async () => ({ ...repository('repo'), contentVersion: 7, contentHash: 'fixture-content-hash',
+      readmeFull: '![Open to contributions](https://cdn.example.com/status.png)\n![App](https://cdn.example.com/product.png)' }));
+    await app.press('Retry loading README media');
     await waitForReadmeState(() => app.previewImages.includes('https://cdn.example.com/product.png'));
     assert.deepEqual(app.previewImages, ['https://cdn.example.com/product.png']);
-    assert.deepEqual(app.requests, ['readme:repo']);
+    assert.equal(app.readmePopupProps.mediaMessage, null);
+    assert.deepEqual(app.requests, ['readme:repo', 'readme:repo']);
   } finally { await app.unmount(); }
 });
 
@@ -122,7 +127,7 @@ test('matching deferred media manifest keeps summary viewer previews without fet
     schema_version: 2 as const, content_version: 7, content_hash: 'fixture-content-hash', readme_available: true,
     representation: 'deferred' as const,
     poster: { alt: 'Repository poster', url: 'https://cdn.example.com/poster.png' },
-    images: [{ alt: 'Architecture', url: 'https://cdn.example.com/architecture.png' },
+    images: [{ alt: 'Architecture', url: 'https://raw.githubusercontent.com/org/repo/main/architecture.png' },
       {alt:'Diagram',url:'https://cdn.example.com/diagram.png'}, {alt:'Extra',url:'https://cdn.example.com/extra.png'}],
     videos: ['https://cdn.example.com/demo.mp4'],
   };
@@ -134,10 +139,10 @@ test('matching deferred media manifest keeps summary viewer previews without fet
   await app.mount();
   try {
     await app.open(0, 'onReadFullPress');
-    await waitForReadmeState(() => app.previewImages.includes('https://cdn.example.com/architecture.png')
+    await waitForReadmeState(() => app.previewImages.includes('https://raw.githubusercontent.com/org/repo/main/architecture.png')
       && app.videoUrls.includes('https://cdn.example.com/demo.mp4'));
     assert.deepEqual(app.requests, [], 'the summary manifest avoids an eager canonical body request');
-    assert.deepEqual(app.previewImages,['https://cdn.example.com/poster.png','https://cdn.example.com/architecture.png','https://cdn.example.com/diagram.png'], 'include the manifest poster while keeping summary images bounded');
+    assert.deepEqual(app.previewImages,['https://cdn.example.com/poster.png','https://raw.githubusercontent.com/org/repo/main/architecture.png','https://cdn.example.com/diagram.png'], 'include the manifest poster while keeping summary images bounded');
     assert.equal(app.readmePopupProps.mediaMessage, null);
     assert.equal(app.videoPopup, undefined, 'manifest videos remain previews until tapped');
     await app.openVideo();

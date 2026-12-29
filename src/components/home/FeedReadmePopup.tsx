@@ -1,4 +1,4 @@
-import { isReadmeDecoration, selectReadmePoster } from '../../../backend/contracts/readmeMedia.v2';
+import { isReadmeDecoration, selectReadmePoster, type ReadmeMediaImage } from '../../../backend/contracts/readmeMedia.v2';
 import { useMemo } from 'react';
 import { useRepositoryReadme } from '@/hooks/use-repository-readme';
 import type { RepositoryData } from '@/data/repositories';
@@ -21,11 +21,16 @@ export function FeedReadmePopup({ repository, onClose, summaryText, summaryVersi
     && manifest.content_version === repository.contentVersion && manifest.content_hash === repository.contentHash
     && manifest.readme_available === repository.hasReadme);
   const manifestMedia = manifestMatchesSummary ? manifest : null;
-  const manifestImages = useMemo(() => manifestMedia
-    ? [...new Map([...[selectReadmePoster(manifestMedia) ?? manifestMedia.poster].filter(image => image !== null), ...manifestMedia.images]
-      .filter(image => !isReadmeDecoration(image.url, image.alt))
-      .map(image => [image.url, image])).values()].slice(0, 3)
-    : undefined, [manifestMedia]);
+  const manifestImages = useMemo(() => {
+    if (!manifestMedia) return undefined;
+    const candidates = [manifestMedia.poster, selectReadmePoster(manifestMedia), ...manifestMedia.images];
+    const images = new Map<string, ReadmeMediaImage>();
+    for (const image of candidates) {
+      if (image && !isReadmeDecoration(image.url, image.alt)) images.set(image.url, image);
+      if (images.size === 3) break;
+    }
+    return [...images.values()];
+  }, [manifestMedia]);
   // An old manifest can have all its slots consumed by badges. Look beyond
   // them only when the summary opens and there was actually media to replace.
   const needsImages = manifestMedia && !manifestImages?.length
@@ -48,7 +53,7 @@ export function FeedReadmePopup({ repository, onClose, summaryText, summaryVersi
   return <ReadmePopup isVisible onClose={onClose} title={repository.name} contentKind={summaryText === undefined ? "readme" : "summary"}
     readmeText={summaryText === undefined ? source.readmeFull : summaryText} mediaMarkdown={media}
     mediaImages={needsImages ? undefined : manifestImages} mediaVideos={manifestMedia?.videos}
-    mediaMessage={summaryText !== undefined && !media && !manifestMedia
+    mediaMessage={summaryText !== undefined && !media && (!manifestMedia || needsImages)
       ? query.isFetching || query.isPending ? 'Loading images and videos…' : query.isError ? 'Could not load README images and videos.'
         : !matchingMedia ? 'Repository updated. Reopen its detail for the current summary.' : null : null}
     loading={summaryText === undefined && !source.readmeFull && query.isPending}
