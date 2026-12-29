@@ -184,3 +184,25 @@ export function isReadmeMediaVideoUrl(value: unknown): value is string {
   const attachment = parsed.hostname === 'github.com' && /^\/user-attachments\/assets\/[a-z0-9-]+\/?$/i.test(parsed.pathname);
   return direct || attachment;
 }
+
+export const PREFERRED_PREVIEW_PATTERN = /(?:screenshot|preview|demo|hero|showcase|interface|dashboard|app[-_ ]?view)/i;
+
+/** Only use GitHub-hosted assets for automatic requests while scrolling. */
+export function selectReadmePoster(value: Pick<ReadmeMediaManifest, 'poster' | 'images'>): ReadmeMediaImage | null {
+  let fallback: ReadmeMediaImage | null = null;
+  for (const image of [value.poster, ...value.images]) {
+    if (!image || !isCanonicalReadmeMediaUrl(image.url)) continue;
+    const { url, alt } = image;
+    const { hostname, pathname } = new URL(url);
+    if (!['raw.githubusercontent.com', 'user-images.githubusercontent.com', 'github.com'].includes(hostname)) continue;
+    const attachment = hostname === 'github.com' &&
+      /^\/(?:user-attachments\/assets|[^/]+\/[^/]+\/assets\/\d+)\/[a-f0-9-]+\/?$/i.test(pathname);
+    if (hostname === 'github.com' && !attachment) continue;
+    const label = alt + ' ' + pathname.split('/').pop();
+    if (isReadmeDecoration(url, alt) || /logo|avatar|badge|icon|sponsor|tracking|pixel|\.(svg|gif)$/i.test(label)) continue;
+    const candidate = { url, alt: alt.slice(0, 160) };
+    if (PREFERRED_PREVIEW_PATTERN.test(label)) return candidate;
+    if (/\.(png|jpe?g|webp|avif)$/i.test(pathname) || attachment) fallback ??= candidate;
+  }
+  return fallback;
+}

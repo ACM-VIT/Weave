@@ -206,7 +206,23 @@ function readmeExcerpt(prefix: string | null, description: string | null): strin
     }
     if (sections.size >= 3) outline = [...sections].map(title => `• ${title}`).join('\n');
   });
-  return outline;
+  if (outline) return outline;
+  // Reading lists can have no prose beyond the repository description.
+  // Quote article titles, without advertising links or inventing a summary.
+  for (const block of blocks) {
+    if (block.type !== 'list') continue;
+    const titles = new Set<string>();
+    for (const item of block.items) {
+      const link = item.tokens[0]?.tokens?.[0];
+      if (link?.type !== 'link' || !/^https?:\/\//i.test(link.href)) continue;
+      const title = plainText(link.tokens);
+      if (title.length < 12 || title.length > 150 || /https?:|[<>]|\b(?:sponsor|donate|subscribe)\b/i.test(title)) continue;
+      titles.add(title);
+      if (titles.size === 3) break;
+    }
+    if (titles.size >= 2) return summarizeDescription([...titles].map(title => '• ' + title).join('\n'));
+  }
+  return null;
 }
 
 export async function getReadmeSummaryStatus(repoId: string, db: Sql = sqlClient) {
@@ -220,7 +236,7 @@ export async function getReadmeSummaryStatus(repoId: string, db: Sql = sqlClient
   if (!rows[0]) return null;
   const row = rows[0];
   const excerpt = row.readme_digest ? null : readmeExcerpt(row.readme_prefix, row.description);
-  const poster = excerpt && excerptPoster(row.readme_media_manifest, Number(row.content_version), row.content_hash);
+  const poster = excerptPoster(row.readme_media_manifest, Number(row.content_version), row.content_hash);
   return {
     status: row.readme_digest ? 'ready' : row.job_status==='pending' ? 'pending'
       : row.job_status==='claimed' ? 'processing' : row.job_status==='failed' ? 'failed' : 'unavailable',

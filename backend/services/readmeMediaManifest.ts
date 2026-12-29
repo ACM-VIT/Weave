@@ -8,6 +8,8 @@ import {
   README_MEDIA_URL_LIMIT as MAX_README_MEDIA_URL_LENGTH,
   isCanonicalReadmeMediaUrl,
   isReadmeDecoration,
+  PREFERRED_PREVIEW_PATTERN,
+  selectReadmePoster,
   scanReadmeHtmlMediaCandidates,
   type ReadmeMediaImage,
   type ReadmeMediaManifest,
@@ -21,7 +23,7 @@ export interface ReadmeMediaContext {
   baseUrl: string | null;
 }
 
-const PREFERRED_PREVIEW_PATTERN = /(?:screenshot|preview|demo|hero|showcase|interface|dashboard|app[-_ ]?view)/i;
+
 // Reuse the accepted source and metadata bounds: README ingestion is capped at
 // 1,000,000 characters, repository URLs/base paths at 2,048, and descriptions at 10,000.
 const MEDIA_IMAGE_KEYS = ['alt', 'url'] as const;
@@ -127,20 +129,7 @@ function resolveMediaUrl(source: string | null | undefined, context: ReadmeMedia
 /** Prefer screenshots, then a useful illustration from the same validated README. */
 export function excerptPoster(value: unknown, version: number, hash: string): ReadmeMediaImage | null {
   if (!isCurrentReadmeMediaManifest(value, version, hash) || !value.readme_available) return null;
-  let fallback: ReadmeMediaImage | null = null;
-  for (const image of [value.poster, ...value.images]) {
-    if (!image) continue;
-    const { url, alt } = image;
-    const { hostname, pathname } = new URL(url);
-    if (!['raw.githubusercontent.com', 'user-images.githubusercontent.com', 'github.com'].includes(hostname)) continue;
-    if (hostname === 'github.com' && !pathname.startsWith('/user-attachments/assets/')) continue;
-    const label = alt + ' ' + pathname.split('/').pop();
-    if (isReadmeDecoration(url, alt) || /logo|avatar|badge|icon|sponsor|tracking|pixel|\.(svg|gif)$/i.test(label)) continue;
-    const candidate = { url, alt: alt.slice(0, 160) };
-    if (PREFERRED_PREVIEW_PATTERN.test(label)) return candidate;
-    if (/\.(png|jpe?g|webp|avif)$/i.test(pathname) || pathname.startsWith('/user-attachments/assets/')) fallback ??= candidate;
-  }
-  return fallback;
+  return selectReadmePoster(value);
 }
 
 function readmeMedia(markdown: string, context: ReadmeMediaContext) {
