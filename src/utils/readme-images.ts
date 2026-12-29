@@ -1,5 +1,5 @@
 import { Renderer, marked } from 'marked';
-import { scanReadmeHtmlMediaCandidates } from '../../backend/contracts/readmeMedia.v2';
+import { isReadmeBadge, isReadmeDecoration, scanReadmeHtmlMediaCandidates } from '../../backend/contracts/readmeMedia.v2';
 
 export type ReadmeImageContext = {
   fullName?: string | null;
@@ -9,8 +9,6 @@ export type ReadmeImageContext = {
   readmeBaseUrl?: string | null;
 };
 
-const BADGE_PATTERN = /(?:^|[\s/_-])(?:badge|badges|build[\s_-]?status|ci|coverage|license|npm[\s_-]?version|pypi|quality[\s_-]?gate)(?:$|[\s/_.-])/i;
-const BADGE_HOST_PATTERN = /(?:^|\.)(?:badge|badges|img\.shields|shields|codecov|coveralls)\./i;
 const PREFERRED_PREVIEW_PATTERN = /(?:screenshot|preview|demo|hero|showcase|interface|dashboard|app[-_ ]?view)/i;
 
 function escapeHtml(value: string): string {
@@ -206,15 +204,6 @@ export function resolveReadmeImageUrl(
   }
 }
 
-function isBadgeImage(source: string, alt: string): boolean {
-  try {
-    const url = new URL(source);
-    if (BADGE_HOST_PATTERN.test(`${url.hostname}.`)) return true;
-  } catch {
-    return true;
-  }
-  return BADGE_PATTERN.test(`${alt} ${source}`);
-}
 
 type ImageCandidate = { alt: string; source: string };
 
@@ -240,7 +229,7 @@ export function extractReadmePreviewImage(
       url: resolveReadmeImageUrl(candidate.source, context),
     }))
     .filter((candidate): candidate is { alt: string; index: number; url: string } => (
-      Boolean(candidate.url) && !isBadgeImage(candidate.url ?? '', candidate.alt)
+      Boolean(candidate.url) && !isReadmeDecoration(candidate.url ?? '', candidate.alt)
     ));
   if (candidates.length === 0) return null;
 
@@ -260,6 +249,7 @@ function sanitizeHtmlImageTag(tag: string, context: ReadmeImageContext): string 
   ).trim();
   const source = sourceMatch?.[1] ?? sourceMatch?.[2] ?? sourceMatch?.[3] ?? '';
   const resolved = resolveReadmeImageUrl(source, context);
+  if (resolved && isReadmeBadge(new URL(resolved), alt)) return '';
   return resolved
     ? `<img src="${escapeHtml(resolved)}" alt="${escapeHtml(alt)}">`
     : alt ? `<span>${escapeHtml(alt)}</span>` : '';
@@ -278,7 +268,10 @@ export function renderReadmeMarkdown(
   };
 
   const html = marked.parse(markdown, { async: false, gfm: true, renderer }) as string;
-  return html.replace(/<img\b[^>]*>/gi, (tag) => sanitizeHtmlImageTag(tag, context));
+  return html.replace(/<img\b[^>]*>/gi, (tag) => sanitizeHtmlImageTag(tag, context))
+    // Remove link-only badge wrappers without dropping named section anchors.
+    .replace(/<a\s+href="[^"]*">\s*<\/a>/gi, '')
+    .replace(/<p>\s*<\/p>/gi, '');
 }
 
 /** Bounded original README media for the digest, excluding badges and code examples. */
@@ -288,7 +281,7 @@ export function extractReadmeSummaryImages(markdown: string | null | undefined, 
   const add=(candidate: ImageCandidate)=>{
     const url=resolveReadmeImageUrl(candidate.source,context);
     const alt=decodeBasicHtmlEntities(candidate.alt).trim();
-    if (!url || seen.has(url) || isBadgeImage(url,alt) || images.length>=3) return;
+    if (!url || seen.has(url) || isReadmeDecoration(url,alt) || images.length>=3) return;
     seen.add(url);images.push({alt:alt||'Repository image',url});
   };
   marked.walkTokens(marked.lexer((markdown??'').slice(0,1_000_000)),token=>{

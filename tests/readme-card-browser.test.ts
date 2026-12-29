@@ -30,15 +30,18 @@ test('README layout, linked-image event propagation and independent Tech Stack w
         summarySource:'generated',readmeSummary:'Inspect changes before they reach production. Compare two database schemas, flag locks and slow operations, and share a migration plan your team can review in a pull request.',
       });
       if(params.has('preview'))Object.assign(repository,{languages:['TypeScript','Shell'],languageBreakdown:[{name:'TypeScript',percentage:75},{name:'Shell',percentage:25}],summarySource:'generated',readmeSummary:'Forward CloudWatch logs with NR_LAMBDA_LOG_GROUP_PREFIX and configure an AWS Serverless application for infrastructure integrations.',readmeFull:'![Community Project screenshot](https://github.com/newrelic/open-source-office/raw/master/examples/categories/images/Community_Project.png)'});
-      if(params.has('deferred'))Object.assign(repository,{readmeFull:null,readmeMediaManifest:{
-        poster:{alt:'Dashboard screenshot',url:'https://cdn.example.com/dashboard.png'},images:[],
+      if(params.has('deferred'))Object.assign(repository,{readmeFull:null,contentHash:'v4',readmeMediaManifest:{content_version:4,content_hash:'v4',readme_available:true,
+        poster:{alt:'Dashboard screenshot',url:'https://github.com/org/project/assets/72076328/bd6ea757-64de-486e-bd67-cd3a9fac8580'},images:[],
       }});
+      if(params.has('summary-images'))return <ReadmePopup isVisible onClose={()=>{}} title="Reader" contentKind="summary"
+        readmeText="Project overview" mediaMarkdown={'![Open to contributions](./status.png)\\n![Small](./tiny.png)\\n![Product](./screen.png)'}
+        readmeSource={{fullName:'fixture/manual',readmeDefaultBranch:'main'}}/>;
       if(params.has('long-reader'))return <ReadmePopup isVisible onClose={()=>{}} title="Reader" contentKind="readme"
         readmeText={'# Start of manual\\n\\n' + 'A paragraph about testing this project. '.repeat(16).concat('\\n\\n').repeat(36)
           + '## Final section\\n\\n[Open final reference](https://example.com/final)'}
         readmeSource={{fullName:'fixture/manual'}}/>;
       if(params.has('linked-image'))return <ReadmePopup isVisible onClose={()=>{}} title="Linked image regression" contentKind="readme"
-        readmeText={'# Original README\\n[![Architecture](https://cdn.example.com/diagram.png)](https://example.com/project)\\n\\n[External project](https://example.com/project)'}
+        readmeText={'# Original README\\n[![Gitter](https://badges.gitter.im/practical-tutorials/community.svg)](https://gitter.im/practical-tutorials/community) [![Link rot sweep](https://github.com/practical-tutorials/project-based-learning/actions/workflows/link-rot.yml/badge.svg)](https://github.com/practical-tutorials/project-based-learning/actions/workflows/link-rot.yml)\\n\\n[![Architecture](https://cdn.example.com/diagram.png)](https://example.com/project)\\n\\n[External project](https://example.com/project)'}
         readmeSource={{fullName:'fixture/project'}}/>;
       const actions={onReadFullPress:()=>window.fixture.summaries++,onOpenReadme:()=>window.fixture.opens++};
       return params.has('parent')?<RepositoryScreen repository={repository} isActive={window.fixture.active} pageWidth={innerWidth} pageHeight={innerHeight-(64+12)} {...actions} onSavePress={()=>{}} onSharePress={()=>window.fixture.shares++} onCommentPress={()=>{}}/>:<ReadmeCard repository={repository} availableWidth={innerWidth-40} compact={window.fixture.compact} isActive={window.fixture.active} {...actions}/>;}
@@ -57,9 +60,9 @@ test('README layout, linked-image event propagation and independent Tech Stack w
       builder.onLoad({filter:/.*/,namespace:'parent-boundary'},args=>({contents:args.path.includes('AuthContext')?"export const useAuth=()=>({user:{user_id:'viewer'}});":args.path==='react-native-safe-area-context'?"export const useSafeAreaInsets=()=>window.fixture.insets;":args.path.includes('follow-button')?"export const FollowButton=()=>null;":"const chain=new Proxy({},{get:()=>()=>chain});export const Gesture={Native:()=>chain,Tap:()=>chain};export const GestureDetector=({children})=>children;"}));
       builder.onResolve({filter:/use-repository-readme-summary$|^react-native-reanimated$|^expo-image$/},args=>({path:args.path,namespace:'fixture'}));
       builder.onLoad({filter:/.*/,namespace:'fixture'},args=>({contents:args.path.includes('use-repository-readme-summary')?
-        "export const useRepositoryReadmeSummary=()=>({digest:null,data:{status:window.fixture.status,content_version:window.fixture.version,excerpt:window.fixture.excerpt,poster:window.fixture.poster},canCheck:window.fixture.error||window.fixture.status==='failed',isError:window.fixture.error,isLoading:window.fixture.status==='loading',refetch:()=>window.fixture.retries++});":
+        "export const useRepositoryReadmeSummary=()=>({digest:window.fixture.digest,data:{summary:window.fixture.digest,status:window.fixture.status,content_version:window.fixture.version,excerpt:window.fixture.excerpt,poster:window.fixture.poster},canCheck:window.fixture.error||window.fixture.status==='failed',isError:window.fixture.error,isLoading:window.fixture.status==='loading',refetch:()=>window.fixture.retries++});":
         args.path==='react-native-reanimated'?"export const useReducedMotion=()=>true;":
-        `import React from'react';import{View}from'react-native';export function Image({source,style,onLoad,loading,priority}){return React.createElement(View,{style},React.createElement('img',{'data-source':source.uri,loading,fetchPriority:priority,src:'data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" width="160" height="90"/%3E',style:{width:'100%',height:'100%'},onLoad:()=>onLoad?.({source:{width:960,height:540}})}));}`,resolveDir:process.cwd()}));
+        `import React from'react';import{View}from'react-native';export function Image({source,style,onLoad,loading,priority}){return React.createElement(View,{style},React.createElement('img',{'data-source':source.uri,loading,fetchPriority:priority,src:'data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" width="160" height="90"/%3E',style:{width:'100%',height:'100%'},onLoad:()=>onLoad?.({source:source.uri.endsWith('tiny.png')?{width:160,height:20}:{width:960,height:540}})}));}`,resolveDir:process.cwd()}));
     }}]});
   if(process.env.RUN_README_CARD_BROWSER!=='1'){
     await rm(directory,{recursive:true,force:true});
@@ -118,9 +121,21 @@ test('README layout, linked-image event propagation and independent Tech Stack w
   };
 
   await send('Page.enable');
+  for (const width of [1024,390]) {
+    await send('Emulation.setDeviceMetricsOverride',{width,height:844,deviceScaleFactor:1,mobile:width===390});
+    await send('Page.navigate',{url:`http://127.0.0.1:${address.port}/?summary-images=1&width=${width}`});
+    await until(`document.querySelector('img[data-source$="screen.png"]')?.complete && !document.querySelector('[aria-label="Enlarge README image: Small"]')`);
+    assert.equal(await evaluate(`document.querySelectorAll('[aria-label^="Enlarge README image:"]').length`),1);
+    await pointerClick('Enlarge README image: Product');
+    await until(`Boolean(document.querySelector('[aria-label="README image viewer"]'))`);
+    await click('Close fixture image');
+  }
+  await send('Emulation.clearDeviceMetricsOverride');
   await send('Page.navigate',{url:`http://127.0.0.1:${address.port}/?linked-image=1`});
   await until(`Boolean(document.querySelector('[aria-label="Enlarge README image: Architecture"]'))`);
   assert.equal(await evaluate(`Boolean(document.querySelector('[aria-label="Enlarge README image: Architecture"]').closest('[role="link"]'))`),true,'the real HTML renderer must retain the surrounding link');
+  assert.equal(await evaluate(`document.querySelectorAll('[aria-label^="Enlarge README image:"]').length`),1);
+  assert.equal(await evaluate(`document.querySelectorAll('[role="link"]').length`),2);
   await pointerClick('Enlarge README image: Architecture');
   await until(`Boolean(document.querySelector('[aria-label="README image viewer"]'))`);
   assert.equal(await evaluate(`document.querySelector('[aria-label="README image viewer"]').dataset.url`),'https://cdn.example.com/diagram.png');
@@ -133,6 +148,12 @@ test('README layout, linked-image event propagation and independent Tech Stack w
   await send('Page.navigate',{url:`http://127.0.0.1:${address.port}/?long-reader=1`});
   await until('document.body?.innerText.includes("Start of manual")');
   assert.equal(await evaluate('document.body.innerText.includes("Final section")'),false);
+  await send('Input.dispatchMouseEvent',{type:'mouseWheel',x:195,y:400,deltaX:0,deltaY:300});
+  await until(`[...document.querySelectorAll('div')].some(node=>node.scrollTop>0)`);
+  const beforePageDown = await evaluate('document.activeElement.scrollTop');
+  await send('Input.dispatchKeyEvent',{type:'rawKeyDown',key:'PageDown',code:'PageDown',windowsVirtualKeyCode:34});
+  await send('Input.dispatchKeyEvent',{type:'keyUp',key:'PageDown',code:'PageDown',windowsVirtualKeyCode:34});
+  await until(`document.activeElement.scrollTop > ${beforePageDown}`);
   await until(`(() => {
     const reader = [...document.querySelectorAll('div')].find(node =>
       ['scroll','auto'].includes(getComputedStyle(node).overflowY) && node.scrollHeight > node.clientHeight);
@@ -149,6 +170,9 @@ test('README layout, linked-image event propagation and independent Tech Stack w
     await send('Emulation.setDeviceMetricsOverride',{width,height:915,deviceScaleFactor:1,mobile:true});
     await send('Page.navigate',{url:`http://127.0.0.1:${address.port}/?parent=1&preview=1&stack=1${width===412?'&deferred=1':''}`});
     await until(`Boolean(document.querySelector('[aria-label="Read more about Books"]'))`);
+    // The button mounts before onLayout measures the space for an image.
+    if (width === 412) await until(`[...document.images].some(image =>
+      image.dataset.source?.includes('/org/project/assets/') && image.complete && image.getBoundingClientRect().height >= 56)`);
     const layout=await evaluate(`(()=>{
       const box=label=>document.querySelector('[aria-label="'+label+'"]').getBoundingClientRect();
       const stack=[...document.querySelectorAll('[dir="auto"]')].find(n=>n.textContent==='TECH STACK').parentElement.parentElement;
@@ -158,7 +182,15 @@ test('README layout, linked-image event propagation and independent Tech Stack w
         open:box('Open README for Books').bottom,stack:stack.getBoundingClientRect().top,
         share:bar.firstElementChild.getBoundingClientRect().width/bar.getBoundingClientRect().width};
     })()`);
-    assert.equal(layout.images,0,'Home never loads a README cover');
+    assert.equal(layout.images,width===412?1:0,'use one current GitHub image with the generated summary, never the community badge');
+    if (width === 412) {
+      await evaluate(`window.fixture.version=5;window.fixture.digest={content_version:5,content_hash:'v5',overview:'A newly generated project overview.'};window.fixture.refresh()`);
+      await until(`document.body.innerText.includes('A newly generated project overview.')`);
+      assert.equal(await evaluate('document.images.length'), 0, 'a refreshed summary must not keep the old screenshot');
+      await evaluate(`window.fixture.poster={url:'https://raw.githubusercontent.com/books/app/main/new.png',alt:'New screenshot'};window.fixture.refresh()`);
+      await until(`Boolean(document.querySelector('img[data-source$="/new.png"]'))`);
+      assert.equal(await evaluate('document.images.length'), 1);
+    }
     assert.deepEqual(layout.colors,['rgb(49, 120, 198)','rgb(137, 224, 81)']);
     assert.ok(layout.title<=layout.summary && layout.open<=layout.stack && Math.abs(layout.share-.75)<.01,JSON.stringify(layout));
   }

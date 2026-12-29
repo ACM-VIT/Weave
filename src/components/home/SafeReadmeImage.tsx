@@ -13,6 +13,7 @@ const DEFAULT_ASPECT_RATIO = 16 / 9;
 type SafeReadmeImageProps = {
   alt: string;
   maximumWidth: number;
+  onDiscard?: () => void;
   url: string;
 };
 
@@ -24,6 +25,7 @@ export function SafeReadmeImage(props: SafeReadmeImageProps) {
 function ReadmeImageSource({
   alt,
   maximumWidth,
+  onDiscard,
   url,
 }: SafeReadmeImageProps) {
   const [aspectRatio, setAspectRatio] = useState(DEFAULT_ASPECT_RATIO);
@@ -44,6 +46,11 @@ function ReadmeImageSource({
 
   const handleLoad = (event: ImageLoadEventData) => {
     const { width, height: sourceHeight } = event.source;
+    // Unlabelled status strips often use opaque CDN URLs.
+    if (onDiscard && width > 0 && sourceHeight > 0 && (width < 120 || sourceHeight < 72 || width / sourceHeight > 6)) {
+      onDiscard();
+      return;
+    }
     if (width > 0 && sourceHeight > 0) setAspectRatio(width / sourceHeight);
     setLoading(false);
   };
@@ -61,6 +68,7 @@ function ReadmeImageSource({
         loading="lazy"
         contentFit="contain"
         onError={() => {
+          if (onDiscard) return onDiscard();
           setFailed(true);
           setLoading(false);
         }}

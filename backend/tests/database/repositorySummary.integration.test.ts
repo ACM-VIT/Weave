@@ -700,6 +700,10 @@ integration('README excerpt follows the current canonical version until a real d
     await sqlClient`UPDATE app.repo_content SET content_version=5,content_hash='excerpt-v5',
       readme=${quoted} WHERE repo_id=${id}::uuid`;
     assert.equal((await getReadmeSummaryStatus(id))?.excerpt, intro);
+    const resources = '# Getting started\n\n- [Introduction to Generative AI](https://example.org/intro)\n- [Generative AI Learning Roadmap](https://example.org/roadmap)';
+    await sqlClient`UPDATE app.repo_content SET content_version=6,content_hash='excerpt-v6',
+      readme=${resources} WHERE repo_id=${id}::uuid`;
+    assert.match((await getReadmeSummaryStatus(id))?.excerpt ?? '', /Introduction to Generative AI.*Generative AI Learning Roadmap/s);
   } finally {
     await sqlClient`DELETE FROM app.repos WHERE repo_id=${id}::uuid`;
   }

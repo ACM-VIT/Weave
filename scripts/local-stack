@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+# Docker Compose v2 and Git. Run ./scripts/local-stack up -d from a clean checkout.
+# Use the same launcher for ps, logs, down and other Compose commands.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+umask 077
+export LOCAL_ML_REV=aa78148d7ba039bebf94c19854b084714f3bbf5b
+LOCAL_API_REV=$(git ls-tree HEAD backend database .dockerignore | git hash-object --stdin)
+export LOCAL_API_REV
+api="weave-local-api:$LOCAL_API_REV"
+ml="weave-local-ml:$LOCAL_ML_REV"
+# Keep server credentials outside the Expo project and Metro source tree.
+settings="${XDG_CONFIG_HOME:-$HOME/.config}/weave/local-stack.env"
+
+if [[ $# == 0 || $1 == --help ]]; then
+  cat <<'HELP'
+Local development only. Requires Git, Docker Compose v2 and a sibling Weave-ml
+clone containing the pinned commit (override its location with WEAVE_ML_ROOT).
+
+  ./scripts/local-stack up -d --wait --wait-timeout 300
+  ./scripts/local-stack run --rm intake --limit 20
+  npm ci
+  ./scripts/local-stack web
+  ./scripts/local-stack down
+
+Export LOCAL_INTAKE_TOKEN only for intake. Use a public-only GitHub credential.
+Mailpit at http://localhost:8025 captures verification links. The API listens
+on http://localhost:5000 and its readiness requires indexed projects.
+Override LOCAL_API_PORT, LOCAL_AUTH_PORT, LOCAL_MAIL_PORT or LOCAL_WEB_ORIGIN
+before starting. Protect ~/.config/weave/local-stack.env and retain it with the volumes.
+The optional digests profile uses LOCAL_LUNA_KEY and incurs API charges.
+GitHub OAuth, object storage and public TLS are outside this local setup.
+HELP
+  exit 0
+fi
+if [[ $1 == web ]]; then
+  export EXPO_PUBLIC_BACKEND_URL="${LOCAL_API_ORIGIN:-http://localhost:${LOCAL_API_PORT:-5000}}/api"
+  export EXPO_PUBLIC_WEB_URL="${LOCAL_WEB_ORIGIN:-http://localhost:8081}"
+  export EXPO_PUBLIC_BYPASS_AUTH=false
+  exec npm run web -- --localhost
+fi
+if [[ $1 == up ]]; then
+  if ! docker image inspect "$api" >/dev/null 2>&1; then
+    git archive HEAD backend database .dockerignore | docker build -t "$api" -f backend/Dockerfile -
+  fi
+  if ! docker image inspect "$ml" >/dev/null 2>&1; then
+    git -C "${WEAVE_ML_ROOT:-../Weave-ml}" archive "$LOCAL_ML_REV" | docker build -t "$ml" -
+  fi
+  if [[ ! -e $settings ]]; then
+    # Generate independent credentials once, with the API's installed JWT library.
+    mkdir -p "$(dirname "$settings")"
+    tmp=$(mktemp "$settings.XXXXXX")
+    trap 'rm -f "$tmp"' EXIT
+    docker run --rm -i --network none "$api" node - >"$tmp" <<'JS'
+const crypto = require('node:crypto');
+const jwt = require('jsonwebtoken');
+const secret = () => crypto.randomBytes(32).toString('hex');
+const auth = secret();
+for (const name of ['DB_PASSWORD', 'AUTH_DB_PASSWORD', 'API_JWT', 'INTERNAL'])
+  console.log('LOCAL_' + name + '=' + secret());
+console.log('LOCAL_AUTH_JWT=' + auth);
+for (const [name, role] of [['ANON', 'anon'], ['SERVICE', 'service_role']])
+  console.log('LOCAL_' + name + '_KEY=' + jwt.sign({role, iss:'supabase'}, auth, {expiresIn:'365d'}));
+JS
+    ln "$tmp" "$settings"
+    rm "$tmp"
+    trap - EXIT
+  fi
+fi
+exec docker compose --env-file "$settings" -f compose.local.yaml "$@"

@@ -108,7 +108,7 @@ export async function fetchRepositoryReadmeSummary(repositoryId: string, viewer:
   const excerpt = !summary && typeof payload.excerpt === 'string' && payload.excerpt.length <= README_PREVIEW_MAX_CHARACTERS
     ? payload.excerpt.trim() || null : null;
   const image = payload.poster;
-  const poster = excerpt && image && typeof image.alt === 'string' && isCanonicalReadmeMediaUrl(image.url) ? image : null;
+  const poster = image && typeof image.alt === 'string' && isCanonicalReadmeMediaUrl(image.url) ? image : null;
   return {...payload,summary,excerpt,poster};
 }
 

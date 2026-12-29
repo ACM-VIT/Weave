@@ -12,7 +12,8 @@ export function ExcerptImage({ poster, height, onReady }: { poster: ReadmeMediaI
       recyclingKey={poster.url}
       cachePolicy="memory-disk"
       contentFit="contain"
-      onLoad={() => {
+      onLoad={({ source }) => {
+        if (source.width < 120 || source.height < 72 || source.width / source.height > 6) return;
         setLoaded(poster.url);
         onReady?.(poster.url);
       }}

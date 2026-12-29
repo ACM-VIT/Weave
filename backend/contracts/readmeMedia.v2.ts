@@ -5,6 +5,28 @@ export const README_MEDIA_ALT_LIMIT = 10_000;
 export const README_MEDIA_HASH_LIMIT = 256;
 export const README_MEDIA_MANIFEST_BYTE_LIMIT = 1_000_000;
 
+const BADGE_PATTERN = /(?:^|[\s/_-])(?:badge|badges|build[\s_-]?status|ci|coverage|license|npm[\s_-]?version|pypi|quality[\s_-]?gate)(?:$|[\s/_.-])/i;
+const BADGE_HOST_PATTERN = /(?:^|\.)(?:badge|badges|img\.shields|shields|codecov|coveralls)\./i;
+
+// Apply the same policy before filling media slots and when reading older manifests.
+const DECORATION = /(?:^|[\s/_.-])(?:open[\s_-]*(?:to|for)[\s_-]*contributions?|contributions?[\s_-]*welcome|contributors?|community[\s_-]*project|star[\s_-]*history|stargazers[\s_-]*over[\s_-]*time|buy[\s_-]*me[\s_-]*a[\s_-]*coffee|sponsors?|donate|fossa[\s_-]*status|circleci|godoc|logo|avatar|icon)(?:$|[\s/_.-])/i;
+
+export function isReadmeBadge(url: URL, alt: string): boolean {
+  return BADGE_HOST_PATTERN.test(url.hostname + '.') || BADGE_PATTERN.test(alt + ' ' + url.href);
+}
+
+export function isReadmeDecoration(source: string, alt: string): boolean {
+  try {
+    const url = new URL(source);
+    if (isReadmeBadge(url, alt)) return true;
+    const filename = url.pathname.split('/').pop() ?? '';
+    return DECORATION.test(alt + ' ' + decodeURIComponent(filename))
+      || /(?:^|\.)(?:star-history\.com|contrib\.rocks|opencollective\.com|buymeacoffee\.com)$/i.test(url.hostname);
+  } catch {
+    return true;
+  }
+}
+
 export interface ReadmeMediaImage {
   alt: string;
   url: string;
@@ -161,4 +183,26 @@ export function isReadmeMediaVideoUrl(value: unknown): value is string {
     && /\.(?:mp4|webm|mov|m4v|ogv)$/i.test(parsed.pathname);
   const attachment = parsed.hostname === 'github.com' && /^\/user-attachments\/assets\/[a-z0-9-]+\/?$/i.test(parsed.pathname);
   return direct || attachment;
+}
+
+export const PREFERRED_PREVIEW_PATTERN = /(?:screenshot|preview|demo|hero|showcase|interface|dashboard|app[-_ ]?view)/i;
+
+/** Only use GitHub-hosted assets for automatic requests while scrolling. */
+export function selectReadmePoster(value: Pick<ReadmeMediaManifest, 'poster' | 'images'>): ReadmeMediaImage | null {
+  let fallback: ReadmeMediaImage | null = null;
+  for (const image of [value.poster, ...value.images]) {
+    if (!image || !isCanonicalReadmeMediaUrl(image.url)) continue;
+    const { url, alt } = image;
+    const { hostname, pathname } = new URL(url);
+    if (!['raw.githubusercontent.com', 'user-images.githubusercontent.com', 'github.com'].includes(hostname)) continue;
+    const attachment = hostname === 'github.com' &&
+      /^\/(?:user-attachments\/assets|[^/]+\/[^/]+\/assets\/\d+)\/[a-f0-9-]+\/?$/i.test(pathname);
+    if (hostname === 'github.com' && !attachment) continue;
+    const label = alt + ' ' + pathname.split('/').pop();
+    if (isReadmeDecoration(url, alt) || /logo|avatar|badge|icon|sponsor|tracking|pixel|\.(svg|gif)$/i.test(label)) continue;
+    const candidate = { url, alt: alt.slice(0, 160) };
+    if (PREFERRED_PREVIEW_PATTERN.test(label)) return candidate;
+    if (/\.(png|jpe?g|webp|avif)$/i.test(pathname) || attachment) fallback ??= candidate;
+  }
+  return fallback;
 }

@@ -1,4 +1,4 @@
-import { View } from "react-native";
+import { Platform, View } from "react-native";
 import WeaveSymbol from '@/assets/images/logo/weave-symbol.svg';
 
 interface LogoCircleProps {
@@ -17,7 +17,8 @@ export default function LogoCircle({ size = 190 }: LogoCircleProps) {
         overflow: 'hidden',
       }}
     >
-      <WeaveSymbol width={size * 0.7} height={size * 0.7 * (650 / 740)} accessible={false} />
+      <WeaveSymbol width={size * 0.7} height={size * 0.7 * (650 / 740)}
+        {...(Platform.OS === "web" ? { "aria-hidden": true } : { accessible: false })} />
     </View>
   );
 }

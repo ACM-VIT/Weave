@@ -31,6 +31,15 @@ function activityNamespace(userId: string): string {
   return `${RECORD_KEY_PREFIX}${encodedScope ? `.scope.${encodedScope}` : ''}.${encodedUser}`;
 }
 
+// The namespace is ASCII. Preserve every usable existing directory, but
+// avoid exceeding Android's 255-byte filename limit for long backend scopes.
+async function nativeDirectoryName(namespace: string): Promise<string> {
+  if (namespace.length <= 255) return namespace;
+  const { CryptoDigestAlgorithm, digestStringAsync } = await import('expo-crypto');
+  const key = await digestStringAsync(CryptoDigestAlgorithm.SHA256, namespace);
+  return `${RECORD_KEY_PREFIX}.sha256.${key}`;
+}
+
 async function createStorage(userId: string): Promise<IncrementalActivityStorage> {
   const namespace = activityNamespace(userId);
   if (Platform.OS === 'web') {
@@ -72,7 +81,7 @@ async function createStorage(userId: string): Promise<IncrementalActivityStorage
   }
 
   const { Directory, File, Paths } = await import('expo-file-system');
-  const directory = new Directory(Paths.document, namespace);
+  const directory = new Directory(Paths.document, await nativeDirectoryName(namespace));
   directory.create({ intermediates: true, idempotent: true });
   const snapshotFileSystem = (root: typeof directory): ActivitySnapshotFileSystem => ({
     exists: path => new File(root, path).exists,
@@ -157,7 +166,7 @@ export async function removeDeletedAccountActivity(userId: string) {
     return;
   }
   const { Directory, File, Paths } = await import('expo-file-system');
-  const directory = new Directory(Paths.document, namespace);
+  const directory = new Directory(Paths.document, await nativeDirectoryName(namespace));
   if (directory.exists) directory.delete();
   if (!STORAGE_SCOPE) {
     for (const suffix of ['.json', '.json.tmp']) {

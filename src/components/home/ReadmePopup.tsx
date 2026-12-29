@@ -205,6 +205,7 @@ function VisibleReadmePopup({
   const reduceMotion = useReducedMotion();
   const opacity = useMemo(() => new Animated.Value(0), []);
   const closingRef = useRef(false);
+  const [discarded, setDiscarded] = useState<string[]>([]);
   const [media, setMedia] = useState<{kind:'video';url:string}|{kind:'image';url:string;alt:string}|null>(null);
   const markdownRenderers = useMemo<CustomTagRendererRecord>(() => ({
     table: WideBlock,
@@ -237,6 +238,16 @@ function VisibleReadmePopup({
   );
   const blocks = useMemo(() => readmePopupBlocks(markdownHtml, videos, contentKind === 'summary',images),
     [markdownHtml, videos, contentKind,images]);
+  const virtualized = contentKind === 'readme' && !loading && !errorMessage && blocks.length > 1 && markdownHtml.length >= 12_000;
+  const listRef = useRef<FlatList<(typeof blocks)[number]>>(null);
+  const scrollRef = useRef<ScrollView>(null);
+  useEffect(() => {
+    if (Platform.OS !== 'web' || loading) return;
+    // The modal's default focus target is the backdrop, outside the scroll area.
+    const reader = virtualized ? listRef.current?.getScrollableNode() : scrollRef.current;
+    reader?.focus();
+  }, [loading, virtualized]);
+
   const cardAnimationStyle = useMemo(() => ({
     opacity,
     transform: [
@@ -302,11 +313,12 @@ function VisibleReadmePopup({
   const renderBlock = (block: (typeof blocks)[number], index: number) =>
     block.kind === 'video'
       ? <ReadmeVideo key={block.url} url={block.url} onPress={() => setMedia({kind:'video',url:block.url})} />
-      : block.kind === 'image' ? <Pressable key={block.url} accessibilityRole="button"
+      : block.kind === 'image' ? discarded.includes(block.url) ? null : <Pressable key={block.url} accessibilityRole="button"
           accessibilityLabel={`Enlarge README image: ${block.alt}`}
           accessibilityHint="Opens a larger image viewer with zoom controls"
           onPress={() => setMedia({kind:'image',url:block.url,alt:block.alt})}>
-          <SafeReadmeImage alt={block.alt} url={block.url} maximumWidth={cardWidth - 44} />
+          <SafeReadmeImage alt={block.alt} url={block.url} maximumWidth={cardWidth - 44}
+            onDiscard={() => setDiscarded(previous => [...previous, block.url])} />
         </Pressable>
       : <RenderHtml key={`section-${index}`}
           contentWidth={cardWidth - 44}
@@ -390,11 +402,13 @@ function VisibleReadmePopup({
             </Pressable>
           </View>
 
-          {contentKind === 'readme' && !loading && !errorMessage && blocks.length > 1 && markdownHtml.length >= 12_000 ? (
+          {virtualized ? (
             <FlatList
+              ref={listRef}
+              tabIndex={Platform.OS === 'web' ? 0 : undefined}
               data={blocks}
               contentContainerStyle={styles.content}
-              showsVerticalScrollIndicator={false}
+              showsVerticalScrollIndicator={Platform.OS === 'web'}
               keyboardShouldPersistTaps="handled"
               initialNumToRender={2}
               maxToRenderPerBatch={2}
@@ -405,10 +419,11 @@ function VisibleReadmePopup({
               keyExtractor={(_, index) => String(index)}
             />
           ) : <ScrollView
+            ref={scrollRef}
             tabIndex={Platform.OS === 'web' ? 0 : undefined}
             contentContainerStyle={styles.content}
             keyboardShouldPersistTaps="handled"
-            showsVerticalScrollIndicator={false}
+            showsVerticalScrollIndicator={Platform.OS === 'web'}
           >
             <>
               {(contentKind === 'summary' || !/<h1\b/i.test(markdownHtml)) && (

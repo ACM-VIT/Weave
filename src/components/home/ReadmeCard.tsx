@@ -1,3 +1,4 @@
+import { selectReadmePoster, type ReadmeMediaManifest } from '../../../backend/contracts/readmeMedia.v2';
 import { ExcerptImage } from './ExcerptImage';
 import { useRepositoryReadmeSummary } from '@/hooks/use-repository-readme-summary';
 import type { ReadmeDigest } from '@/models/readme-digest';
@@ -25,6 +26,8 @@ type RepositoryData = {
   summarySource?: 'generated' | 'description_fallback' | null;
   readmeFull: string | null;
   contentVersion?: number | null;
+  contentHash?: string | null;
+  readmeMediaManifest?: ReadmeMediaManifest | null;
   hasReadme?: boolean;
 };
 
@@ -79,7 +82,7 @@ export default function ReadmeCard({
     : summaryQuery.isError ? "Couldn’t load the README summary."
     : summaryQuery.data?.status === 'failed' ? 'README summary unavailable.'
     : summaryQuery.data?.status === 'processing' ? 'Summary in progress.'
-    : summaryQuery.data?.status === 'pending' ? 'No preview available yet.'
+    : summaryQuery.data?.status === 'pending' ? 'Summary queued. Open the README to read it now.'
       : !isActive || summaryQuery.isLoading ? 'Checking for a summary…' : 'README summary unavailable.';
   const roomy = !compact && slotHeight >= 320;
   const reader = summaryAvailable && !compact && !noReadme;
@@ -94,7 +97,21 @@ export default function ReadmeCard({
   const minHeight = reader ? Math.min(328, Math.max(0, slotHeight - 20)) : 0;
   // Let the two control rows give back their extra space before clipping any text.
   const expandRows = reader && showLink;
-  const poster = (isActive || prepareReadme) && excerpt ? summaryQuery.data?.poster : null;
+  const manifest = repository.readmeMediaManifest;
+  const digest = summaryQuery.digest;
+  const poster = useMemo(() => {
+    if (noReadme || (!isActive && !prepareReadme)) return null;
+    const version = digest?.content_version ?? repository.contentVersion;
+    if (manifest?.readme_available && manifest.content_version === version
+      && (!digest || manifest.content_hash === digest.content_hash)
+      && manifest.content_version === repository.contentVersion
+      && manifest.content_hash === repository.contentHash) return selectReadmePoster(manifest);
+    const data = summaryQuery.data;
+    // A refreshed digest can be newer than the retained feed row.
+    return data?.poster && data.content_version === version
+      && (!digest || data.summary?.content_hash === digest.content_hash)
+      ? selectReadmePoster({ poster: data.poster, images: [] }) : null;
+  }, [isActive, prepareReadme, manifest, repository.contentVersion, repository.contentHash, noReadme, digest, summaryQuery.data]);
   // Reserve two lines on short phones and keep the original README action visible.
   const imageHeight = poster ? Math.min(136, Math.floor((textSpace - 8) * 0.56),
     Math.floor(textSpace - 8 - 2 * lineHeight * Math.max(1, fontScale))) : 0;
